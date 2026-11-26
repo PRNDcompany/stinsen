@@ -355,6 +355,42 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.count, 1)
     }
 
+    /// The presentation that shows its screen after the wait is over. The route has been
+    /// taken back by then, so the screen is nobody's route: it is not reported as one
+    /// appearing, and it is a stranger among the coordinator's places, which `popLast` closes.
+    func testScreenArrivingAfterATimeoutFailure_isNotReportedAsTheRoute_andIsAStranger() {
+        let coordinator = makeCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        coordinator.host.transitionTimeoutForTesting = 0.3
+        let late = UIViewController()
+        let pushesLate = AnyPresentationType(
+            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+            present: { parent, viewController in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    parent.navigationController?.pushViewController(viewController, animated: false)
+                }
+            },
+            dismiss: { _ in }
+        )
+
+        coordinator.route(pushesLate, to: late)
+        fixture.settle(until: { !coordinator.failures.isEmpty }, timeout: 2)
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.timedOut])
+
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 }, timeout: 2)
+        fixture.settle(0.2)
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 2, "it did arrive, late")
+        XCTAssertFalse(coordinator.appeared.contains { $0 === late }, "and is not reported as the route that failed")
+        XCTAssertEqual(coordinator.stack.value.count, 1, "it is a stranger among the places now")
+        XCTAssertNil(coordinator.stack.currentRouteKey)
+
+        coordinator.popLast()
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 1 })
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1, "and the coordinator can close it")
+    }
+
     // MARK: - An app's presentation that is merely late
 
     /// The closure that attaches on the next turn. After it returns the screen is not
@@ -509,6 +545,14 @@ private final class FailureAwareCoordinator: NavigationCoordinatable, Coordinato
     @Root var main = makeMain
 
     private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
+
+    /// The screens reported as appearing. The coordinator's own anchor is among them, so a test
+    /// asks about the screen it cares about, not whether the list is empty.
+    private(set) var appeared: [UIViewController] = []
+
+    func screenDidAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {
+        appeared.append(viewController)
+    }
 
     /// Called as the first thing `screenDidFailToAppear` does, to see where it falls among
     /// the other things a failure sets off.

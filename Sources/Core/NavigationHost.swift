@@ -717,10 +717,20 @@ final class NavigationHost {
     ///
     /// Idempotent: a record that is no longer on the books (a teardown or an unwind took it
     /// first) is not failed, so it is never reported or dismissed twice.
+    ///
+    /// A screen that arrives after its route failed is no longer watched. Without that it
+    /// went on reporting its appearance as the route that had been taken back, and (before it
+    /// was a stranger in `records`) could not be closed by `popLast` or `popToRoot`.
     private func fail(_ id: UUID, reason: ScreenPresentationFailure, hint: String = "", cause: String? = nil) {
         guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
         let record = routeRecords.remove(at: index)
         let token = transitionRecordID == id ? transitionToken : nil
+
+        // The screen is no longer ours. One that gets on screen later anyway (a presentation
+        // that took longer than the wait) must not go on reporting itself as this route.
+        if let viewController = record.viewController {
+            detachProbe(from: viewController)
+        }
 
         let what: String
         switch (cause, reason) {
@@ -744,6 +754,17 @@ final class NavigationHost {
         record.child?.parent = nil
 
         if let token { endTransition(token) }
+    }
+
+    /// Takes this host's probe off a screen it has stopped watching.
+    ///
+    /// Only a probe: a library container reports for itself and cannot be told to stop, but
+    /// a container is not what an app's presentation hands over late.
+    private func detachProbe(from viewController: UIViewController) {
+        guard let probe = ScreenProbe.attached(to: viewController, receiver: self) else { return }
+        probe.willMove(toParent: nil)
+        probe.view.removeFromSuperview()
+        probe.removeFromParent()
     }
 
     /// `fail`, one run loop turn from now.
