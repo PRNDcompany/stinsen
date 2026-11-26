@@ -493,6 +493,40 @@ final class NavigationHost {
 
         let record = routeRecords[index]
 
+        // Where this screen goes is decided here, before anything is built or shown, so a
+        // screen that has nowhere to go costs nothing and never reaches the app's closure.
+        //
+        // A push-shaped presentation is not asked to find a navigation controller: the core
+        // picks it and hands it over, and if there is none the closure is not called at all.
+        // There is no second place to look. A modal that is not inside a navigation
+        // controller covers the one underneath, and a push onto that one would be on
+        // screen to nobody and out of order with what UIKit shows.
+        let push: ((UIViewController) -> Void)?
+        switch record.presentation.target {
+        case .frontmostScreen:
+            push = nil
+        case .navigationContainer(let pushOntoContainer):
+            guard let navigationContainer = ScreenChain.navigationContainer(for: context) else {
+                fail(
+                    record.id,
+                    reason: .notOnScreenAfterPresent,
+                    hint: """
+                        \(type(of: context)) is not inside a UINavigationController and does not \
+                        hold one, so there is nothing to push onto. Wrap the coordinator in a \
+                        NavigationViewCoordinator, or present it modally instead.
+                        """,
+                    cause: """
+                        its presentation (kind: \(record.kind)) pushes onto the navigation \
+                        container the core finds for the frontmost screen, and there is none; \
+                        the presentation was not called
+                        """
+                )
+                // Handled: the record is gone and the queue goes on with the next one.
+                return true
+            }
+            push = { pushOntoContainer(navigationContainer, $0) }
+        }
+
         // A view controller the app supplied is presented as it is; only SwiftUI content
         // is built into one.
         let viewController = record.content.makeViewController(using: record.presentation)
@@ -524,17 +558,24 @@ final class NavigationHost {
         let id = record.id
         let token = beginTransition(endingWhen: viewController, recordID: id)
 
-        record.presentation.presented(
-            parent: context,
-            content: viewController,
-            onAppeared: { [weak self] in self?.markLive(id) },
-            // The built-in presentations no longer call this, and a custom one is not
-            // required to. Disappearance is observed by the probe and re-derived by
-            // `reconcile()`; a callback that may never arrive is not something to build
-            // on. Wired to a reconcile anyway so a presentation that *does* call it is
-            // not simply ignored.
-            onDismissed: { [weak self] in self?.reconcile() }
-        )
+        if let push {
+            push(viewController)
+            // What `presented` does for the other target: a run loop hop, then a prompt to
+            // look. Not an answer — `markLive` checks the screen is attached.
+            DispatchQueue.main.async { [weak self] in self?.markLive(id) }
+        } else {
+            record.presentation.presented(
+                parent: context,
+                content: viewController,
+                onAppeared: { [weak self] in self?.markLive(id) },
+                // The built-in presentations no longer call this, and a custom one is not
+                // required to. Disappearance is observed by the probe and re-derived by
+                // `reconcile()`; a callback that may never arrive is not something to build
+                // on. Wired to a reconcile anyway so a presentation that *does* call it is
+                // not simply ignored.
+                onDismissed: { [weak self] in self?.reconcile() }
+            )
+        }
         judgeArrival(of: id, screen: viewController, context: context, token: token)
         return true
     }
@@ -631,7 +672,7 @@ final class NavigationHost {
     ///
     /// Reported in release builds too. A route that silently does nothing is the failure
     /// nobody can find.
-    private func fail(_ id: UUID, reason: ScreenPresentationFailure, hint: String = "") {
+    private func fail(_ id: UUID, reason: ScreenPresentationFailure, hint: String = "", cause: String? = nil) {
         guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
         let record = routeRecords.remove(at: index)
         let token = transitionRecordID == id ? transitionToken : nil
@@ -646,10 +687,12 @@ final class NavigationHost {
         if let token { endTransition(token) }
 
         let what: String
-        switch reason {
-        case .notOnScreenAfterPresent:
+        switch (cause, reason) {
+        case (let cause?, _):
+            what = cause
+        case (nil, .notOnScreenAfterPresent):
             what = "its presentation (kind: \(record.kind)) returned and the screen is not on screen"
-        case .timedOut:
+        case (nil, .timedOut):
             what = "its screen was not on screen \(transitionTimeoutForTesting)s after its presentation returned"
         }
         PresentationMisuse.report("""
