@@ -277,7 +277,7 @@ final class NavigationDelegateProxyTests: XCTestCase {
         _ = showAScreen()
 
         XCTAssertEqual(bouncer.didShowCount, 1, "nothing more for the borrower")
-        XCTAssertEqual(app.didShowCount, 1)
+        XCTAssertEqual(app.didShowCount, 2, "the bounce during the borrow reached the app too, then the app got the next show directly")
         XCTAssertEqual(proxyDidShowCount, 2)
     }
 
