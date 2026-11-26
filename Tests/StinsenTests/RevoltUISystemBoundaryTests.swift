@@ -42,6 +42,12 @@
 //    container Stinsen made therefore show that the pop is noticed at once, and do not by
 //    themselves show that the proxy is what noticed it; `MixedNavigationTests` does that with
 //    a screen whose probe is silent.
+//  - A screen pushed in a container Stinsen did not make has no delegate proxy, so an outside
+//    pop of it is picked up by the next call the coordinator gets, not at once (the contract in
+//    `NavigationCoordinatable.navigationController()`). The pushed shape of the two outside-close
+//    tests below therefore runs in the container Stinsen made (`makeStinsen()`), and the plain
+//    container has its own `..._inAPlainContainer_...` test that asks for "once, after the next
+//    call".
 //  - `heroPush` runs on a Hero stand-in. Nothing here says anything about the Hero library
 //    and the delegate slot.
 //
@@ -517,13 +523,18 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
 
     /// Closed through UIKit by something that is not the coordinator — an outside pop, or a
     /// `dismiss` on the presenter — with no coordinator call to catch it up afterwards.
+    ///
+    /// A pushed screen is closed in the container Stinsen made, which has the delegate proxy that
+    /// notices an outside pop; `inPlainContainer` runs it in one Stinsen did not make instead,
+    /// where nothing notices until the coordinator is next called.
     private func assertClosingFromOutside(
         _ presentation: AnyPresentationType,
         as shape: Shape,
+        inPlainContainer: Bool = false,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        makePlain()
+        if shape == .pushed && !inPlainContainer { makeStinsen() } else { makePlain() }
         var fired = 0
         guard let screen = showScreen(presentation, as: shape, id: "outside", onDismiss: { fired += 1 }) else { return }
 
@@ -533,6 +544,10 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         case .presented:
             screen.presentingViewController?.dismiss(animated: false)
             waitUntilGone(screen, as: shape)
+        }
+        if inPlainContainer {
+            // Nothing told the coordinator. The next navigation call brings it up to date.
+            coordinator.popToRoot()
         }
         settle(until: { fired > 0 })
         XCTAssertEqual(fired, 1, "closed from outside: onDismiss once", file: file, line: line)
@@ -549,6 +564,10 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
 
     func testClosingFromOutside_push_firesOnDismissOnce_revoltCopy() {
         assertClosingFromOutside(.push(), as: .pushed)
+    }
+
+    func testClosingFromOutside_push_inAPlainContainer_firesOnDismissOnceAfterTheNextCall_revoltCopy() {
+        assertClosingFromOutside(.push(), as: .pushed, inPlainContainer: true)
     }
 
     func testClosingFromOutside_sheet_firesOnDismissOnce_revoltCopy() {
@@ -570,13 +589,18 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
     /// Closed by the screen itself, through `@Environment(\.dismissMode)`: the path a close
     /// button takes, which runs Stinsen's `make` handler, then the app's `dismiss` closure,
     /// then UIKit — and is called twice.
+    ///
+    /// Run in the container Stinsen made, as `assertClosingFromOutside` is, unless
+    /// `inPlainContainer`: there the screen is closed from the inside but the container tells
+    /// nobody, and the coordinator catches up on its next call.
     private func assertClosingThroughDismissMode(
         _ presentation: AnyPresentationType,
         as shape: Shape,
+        inPlainContainer: Bool = false,
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        makePlain()
+        if shape == .pushed && !inPlainContainer { makeStinsen() } else { makePlain() }
         var fired = 0
         let handoff = DismissHandoff()
         guard let screen = showScreen(
@@ -594,6 +618,10 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         dismiss()
         dismiss()
         waitUntilGone(screen, as: shape)
+        if inPlainContainer {
+            // Nothing told the coordinator. The next navigation call brings it up to date.
+            coordinator.popToRoot()
+        }
         settle(until: { fired > 0 })
         XCTAssertEqual(fired, 1, "closed twice through dismissMode: onDismiss once", file: file, line: line)
 
@@ -605,6 +633,10 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
 
     func testClosingThroughDismissMode_push_firesOnDismissOnce_revoltCopy() {
         assertClosingThroughDismissMode(.push(), as: .pushed)
+    }
+
+    func testClosingThroughDismissMode_push_inAPlainContainer_firesOnDismissOnceAfterTheNextCall_revoltCopy() {
+        assertClosingThroughDismissMode(.push(), as: .pushed, inPlainContainer: true)
     }
 
     func testClosingThroughDismissMode_sheet_firesOnDismissOnce_revoltCopy() {
