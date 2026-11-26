@@ -43,7 +43,87 @@ final class NavigationHost {
     /// lifecycle like any other screen.
     var rootRoute: RouteKey = .anonymous()
 
-    private(set) var records: [RouteRecord] = []
+    /// Which route produced which screen, and nothing about where that screen stands.
+    ///
+    /// Written in the order screens were asked for, which is the order they go up in
+    /// (`presentPendingRecords`) and no more than that: UIKit decides what order the screens
+    /// are in, and anything outside this coordinator can change it. Every question about
+    /// order goes through `records`.
+    private var routeRecords: [RouteRecord] = []
+
+    /// This coordinator's screens in the order UIKit holds them, back-most first.
+    ///
+    /// The order is read from the view controller hierarchy (`ScreenChain`) on every call,
+    /// and `routeRecords` only says which route each screen came from. So a screen pushed
+    /// or popped by something other than this coordinator is where it really is, and
+    /// `popLast`, `popTo` and `popToRoot` — which count positions in this array — close
+    /// what the user sees rather than what was recorded.
+    ///
+    /// A screen this coordinator did not open (an app's own push, a `.sheet` from inside a
+    /// screen) gets a position and no route: its record is a stand-in that is `.live`, has
+    /// an anonymous route and no callbacks. Nothing can navigate *to* it, because no route
+    /// names it, but closing any screen beneath it closes it. Stand-ins are made fresh on
+    /// every read and never stored.
+    ///
+    /// Screens that are not on screen yet (`.pending`, `.presenting`) have no place in the
+    /// hierarchy and go last, in the order they were asked for.
+    var records: [RouteRecord] {
+        guard let base else { return routeRecords }
+
+        let slots = ScreenChain.slots(
+            for: ScreenChain.walk(from: base),
+            above: base,
+            owners: routeRecords.map(\.viewController)
+        )
+
+        var ordered: [RouteRecord] = []
+        var placed = Set<Int>()
+        for slot in slots {
+            switch slot {
+            case .owner(let index):
+                ordered.append(routeRecords[index])
+                placed.insert(index)
+            case .foreign(let viewController):
+                ordered.append(Self.standIn(for: viewController))
+            }
+        }
+
+        // Not in the chain. Anything not yet on screen is owed a place at the end; a live
+        // record that is attached but outside the chain (a custom presentation that put
+        // its screen in another window, say) keeps its place relative to the record that
+        // was asked for just before it.
+        for index in routeRecords.indices where !placed.contains(index) {
+            let record = routeRecords[index]
+            guard record.state == .live else {
+                ordered.append(record)
+                continue
+            }
+            let previous = routeRecords[..<index].reversed().first { earlier in
+                ordered.contains { $0.id == earlier.id }
+            }
+            let position = previous.flatMap { earlier in
+                ordered.firstIndex { $0.id == earlier.id }
+            }.map { $0 + 1 } ?? 0
+            ordered.insert(record, at: position)
+        }
+        return ordered
+    }
+
+    /// A record for a screen this coordinator did not open.
+    private static func standIn(for viewController: UIViewController) -> RouteRecord {
+        var record = RouteRecord(
+            route: .anonymous(),
+            keyPath: -1,
+            input: nil,
+            content: .viewController(viewController),
+            // Closed through UIKit, like every screen the library's own presentations
+            // put up: there is no app closure to run for a screen nobody here opened.
+            presentation: .push
+        )
+        record.viewController = viewController
+        record.state = .live
+        return record
+    }
 
     private var isReconciling = false
 
@@ -114,9 +194,9 @@ final class NavigationHost {
         guard base != nil else {
             // Nothing to ask. Records that never reached UIKit are still owed a
             // presentation; records that did have lost their anchor and are gone.
-            return records.filter { $0.state != .live }
+            return routeRecords.filter { $0.state != .live }
         }
-        return records.filter { record in
+        return routeRecords.filter { record in
             guard record.state == .live else { return true }
             guard let viewController = record.viewController else { return false }
             return viewController.isAttachedToHierarchy
@@ -140,13 +220,13 @@ final class NavigationHost {
 
         let survivors = liveRecords()
         let survivorIDs = Set(survivors.map(\.id))
-        let removed = records.filter { !survivorIDs.contains($0.id) }
+        let removed = routeRecords.filter { !survivorIDs.contains($0.id) }
         guard !removed.isEmpty else {
             presentPendingRecords()
             return
         }
 
-        records = survivors
+        routeRecords = survivors
         // A screen that vanished without us asking left by some path we did not observe
         // — that is what `.detached` means.
         release(removed)
@@ -167,9 +247,9 @@ final class NavigationHost {
     /// Without this the exemption never expires: a custom screen closed by any path stays
     /// in `records` for good, because only `.live` records are subject to UIKit's verdict.
     private func settlePresentingRecords() {
-        for index in records.indices where records[index].state == .presenting {
-            guard records[index].viewController?.isAttachedToHierarchy == true else { continue }
-            records[index].state = .live
+        for index in routeRecords.indices where routeRecords[index].state == .presenting {
+            guard routeRecords[index].viewController?.isAttachedToHierarchy == true else { continue }
+            routeRecords[index].state = .live
         }
     }
 
@@ -186,7 +266,7 @@ final class NavigationHost {
     /// `viewDidLoad` removed the probe that had been attached moments earlier. That one
     /// was fixed by reordering, which protects exactly one caller.
     private func reattachLostProbes() {
-        for record in records where record.state == .live {
+        for record in routeRecords where record.state == .live {
             guard let viewController = record.viewController,
                   viewController.isAttachedToHierarchy,
                   ScreenLifecycleAttachment.attached(to: viewController, receiver: self) == nil else { continue }
@@ -210,9 +290,9 @@ final class NavigationHost {
     /// them, but it removed them from a hierarchy this host was not watching, so the
     /// per-screen `onDismiss` closures would simply never run.
     func teardown() {
-        guard !records.isEmpty else { return }
-        let removed = records
-        records = []
+        guard !routeRecords.isEmpty else { return }
+        let removed = routeRecords
+        routeRecords = []
         release(removed)
     }
 
@@ -294,7 +374,7 @@ final class NavigationHost {
     /// meaning of `route(...)` is preserved: a `popLast()` or a `currentRoute` read on
     /// the very next line sees the screen that was just asked for.
     func append(_ record: RouteRecord) {
-        records.append(record)
+        routeRecords.append(record)
         presentPendingRecords()
     }
 
@@ -303,13 +383,13 @@ final class NavigationHost {
         // Index-based because presenting mutates the record in place, and because a
         // presentation can append further records re-entrantly.
         var index = 0
-        while index < records.count {
+        while index < routeRecords.count {
             // Re-checked every iteration, not once on the way in. Presenting one screen
             // starts a transition and the rest of the queue has to wait for it; reading
             // the flag only on the way in meant a single drain could hand UIKit several
             // transitions in one run loop turn, which is what it discards.
             guard transitionToken == nil else { return }
-            if records[index].state == .pending {
+            if routeRecords[index].state == .pending {
                 // Stop at the first one that cannot go up yet. Skipping ahead would put
                 // a later screen on before an earlier one, and the earlier one's context
                 // is the later one's parent.
@@ -371,7 +451,7 @@ final class NavigationHost {
             return false
         }
 
-        let record = records[index]
+        let record = routeRecords[index]
 
         warnIfPushIsImpossible(record, context: context)
 
@@ -380,7 +460,7 @@ final class NavigationHost {
         let viewController = record.content.makeViewController(using: record.presentation)
         ScreenLifecycleAttachment.attach(to: viewController, route: record.route, receiver: self)
 
-        records[index].viewController = viewController
+        routeRecords[index].viewController = viewController
         // The library's own presentations attach synchronously, so by the time `presented`
         // returns the screen is really there. An app's may not have — it can defer,
         // animate, or attach from a completion handler — so it stays `.presenting` until
@@ -390,7 +470,7 @@ final class NavigationHost {
         // Asked as "did we build this", not as "what does it call itself": a presentation
         // that declares `.push` and then defers is exactly the case that would be marked
         // live while nothing was on screen.
-        records[index].state = record.isBuiltIn ? .live : .presenting
+        routeRecords[index].state = record.isBuiltIn ? .live : .presenting
 
         // Marked busy *before* control goes to the presentation, not after.
         //
@@ -469,10 +549,10 @@ final class NavigationHost {
     /// The callback is therefore treated as a prompt to look, not as an answer. A
     /// presentation that attaches later is promoted by `settlePresentingRecords()` instead.
     private func markLive(_ id: UUID) {
-        guard let index = records.firstIndex(where: { $0.id == id }) else { return }
-        guard records[index].state != .live else { return }
-        guard records[index].viewController?.isAttachedToHierarchy == true else { return }
-        records[index].state = .live
+        guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
+        guard routeRecords[index].state != .live else { return }
+        guard routeRecords[index].viewController?.isAttachedToHierarchy == true else { return }
+        routeRecords[index].state = .live
     }
 
     /// A `.push` with no navigation controller in scope is a silent no-op, and an opaque
@@ -590,7 +670,11 @@ final class NavigationHost {
         let keep = max(0, count)
         let removed = Array(current[keep...])
 
-        records = Array(current[..<keep])
+        // Only what was recorded is dropped from the books and reported: a screen this
+        // coordinator did not open has no `onDismiss` and no child to tell.
+        let removedIDs = Set(removed.map(\.id))
+        let recorded = removed.filter { record in routeRecords.contains { $0.id == record.id } }
+        routeRecords.removeAll { removedIDs.contains($0.id) }
 
         let target = keep > 0 ? current[keep - 1].viewController : base
         // Closing animates too, so it holds the queue like any other transition. That is
@@ -606,10 +690,17 @@ final class NavigationHost {
         // watchdog and delivers the completion three seconds late — which is not "after it
         // closed", it is just late. Nothing is animating in that case, so there is nothing
         // to wait for.
+        //
+        // And only if this host is the one who will hear about it. A screen nobody here
+        // opened has no probe, so its departure is never announced to us and the wait
+        // would run to the watchdog just the same.
         let departing = removed.first?.viewController
-        guard departing?.viewIfLoaded?.window != nil else {
+        let isObserved = departing.map {
+            ScreenLifecycleAttachment.attached(to: $0, receiver: self) != nil
+        } ?? false
+        guard departing?.viewIfLoaded?.window != nil, isObserved else {
             performTeardown(of: removed, downTo: target, animated: animated)
-            release(removed)
+            release(recorded)
             completion?()
             presentPendingRecords()
             return
@@ -618,7 +709,7 @@ final class NavigationHost {
         beginTransition(endingWhen: departing, completion: completion)
         performTeardown(of: removed, downTo: target, animated: animated)
 
-        release(removed)
+        release(recorded)
     }
 
     /// Takes the screens down, newest first, collapsing runs of built-in presentations
@@ -762,8 +853,8 @@ extension NavigationHost: ScreenLifecycleReceiver {
     }
 
     private func markLive(_ viewController: UIViewController) {
-        guard let index = records.firstIndex(where: { $0.viewController === viewController }) else { return }
-        records[index].state = .live
+        guard let index = routeRecords.firstIndex(where: { $0.viewController === viewController }) else { return }
+        routeRecords[index].state = .live
     }
 
     /// Releases the queue now that the screen it was waiting for has arrived.
