@@ -612,15 +612,10 @@ final class NavigationHost {
         }
 
         if routeRecords[index].isBuiltIn {
-            var hint = ""
-            if routeRecords[index].kind == .push, context.navigationController == nil {
-                hint = """
-                    \(type(of: context)) is not inside a UINavigationController, so there is \
-                    nothing to push onto. Wrap the coordinator in a NavigationViewCoordinator, \
-                    or present it modally instead.
-                    """
-            }
-            fail(id, reason: .notOnScreenAfterPresent, hint: hint)
+            // No hint about a missing navigation controller: the built-in push has the one
+            // the core found before it was called, and says so in `present(at:)` when there
+            // is none. Reaching here means something else kept the screen from attaching.
+            fail(id, reason: .notOnScreenAfterPresent)
             return
         }
 

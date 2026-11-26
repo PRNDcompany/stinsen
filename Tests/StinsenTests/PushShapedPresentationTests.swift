@@ -335,6 +335,144 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
                        "the parent's own navigation controller got nothing")
     }
+
+    // MARK: - The built-in .push is the same shape
+
+    func testBuiltInPush_isPushShaped_andStillTheLibrarys() {
+        let push = AnyPresentationType.push
+
+        guard case .navigationContainer = push.target else {
+            return XCTFail("the built-in push takes the core's navigation container")
+        }
+        XCTAssertTrue(push.isBuiltIn, "so its teardown is still collapsed by the library")
+        XCTAssertEqual(push.kind, .push)
+    }
+
+    func testBuiltInPush_pushesOntoTheNavigationContainerTheCoreChose() {
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let screen = UIViewController()
+
+        coordinator.route(.push, to: screen)
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
+
+        XCTAssertTrue(fixture.navigation.viewControllers.last === screen)
+        XCTAssertTrue(asserted.isEmpty, "nothing was misused: \(asserted)")
+    }
+
+    /// The default dismiss is kept: closing a built-in push still pops it.
+    func testBuiltInPush_isStillTakenBackByPopLast() {
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        var dismissed = 0
+        coordinator.route(.push, to: Text("pushed"), onDismiss: { dismissed += 1 })
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
+
+        coordinator.popLast()
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 1 })
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
+        XCTAssertEqual(dismissed, 1)
+    }
+
+    func testBuiltInPush_insideAModalWithItsOwnNavigation_goesToThatNavigation() {
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
+
+        coordinator.route(.push, to: Text("inside the modal"))
+        fixture.settle(until: { modalNavigation.viewControllers.count == 2 })
+
+        XCTAssertEqual(modalNavigation.viewControllers.count, 2)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
+    }
+
+    func testBuiltInPush_overAModalWithoutNavigation_failsOnce_andPushesNothing() {
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let modal = presentModalWithoutNavigation(coordinator, fixture)
+        var dismissed = 0
+
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1 })
+        fixture.settle(until: { dismissed == 1 })
+
+        XCTAssertEqual(dismissed, 1, "onDismiss ran")
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent])
+        XCTAssertEqual(asserted.count, 1, "reported once")
+        XCTAssertTrue(asserted.first?.contains("UINavigationController") == true,
+                      "and says what to do about it: \(asserted.first ?? "")")
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
+                       "nothing was pushed onto the navigation controller the modal covers")
+        XCTAssertEqual(coordinator.stack.value.count, 1, "only the modal is left on the books")
+
+        fixture.settle(0.3)
+        coordinator.host.reconcile()
+        XCTAssertEqual(dismissed, 1, "exactly once")
+        XCTAssertEqual(coordinator.failures.count, 1)
+        XCTAssertTrue(fixture.base.presentedViewController === modal)
+    }
+
+    func testBuiltInPush_overAModalWithoutNavigation_letsTheNextRouteGoUp() {
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let modal = presentModalWithoutNavigation(coordinator, fixture)
+        var dismissed = 0
+
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1 })
+        coordinator.route(.modal, to: Text("next"))
+        fixture.settle(until: { modal.presentedViewController != nil })
+
+        XCTAssertEqual(dismissed, 1)
+        XCTAssertNotNil(modal.presentedViewController, "the route behind the failed one went up, on the modal")
+        XCTAssertEqual(coordinator.failures.count, 1)
+    }
+
+    func testBuiltInPush_overAModalWithoutNavigation_freesAnAwaiterOnTheRoute() async {
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        _ = presentModalWithoutNavigation(coordinator, fixture)
+        let freed = expectation(description: "the route's onDismiss ran")
+
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: { freed.fulfill() })
+
+        await fulfillment(of: [freed], timeout: 2)
+        withExtendedLifetime(fixture) {}
+    }
+
+    /// The one way past the core is the public `presented(parent:)`, and it is a trap with
+    /// no fallback — a fallback through `parent.navigationController` is the second rule
+    /// this change removed.
+    func testBuiltInPush_calledThroughPublicPresented_reportsAndPushesNothing() {
+        let push = AnyPresentationType.push
+        let parent = UIViewController()
+        let navigation = UINavigationController(rootViewController: parent)
+        navigation.loadViewIfNeeded()
+        let content = push.makeViewController(content: Text("x"))
+
+        push.presented(parent: parent, content: content, onAppeared: {}, onDismissed: {})
+
+        XCTAssertEqual(asserted.count, 1)
+        XCTAssertEqual(navigation.viewControllers.count, 1,
+                       "nothing may be pushed through parent.navigationController")
+    }
+
+    /// Same pin as the custom one, for the push people actually write.
+    func testParentBuiltInPush_whileAChildCoordinatorIsShownModally_CurrentBehavior_goesIntoTheChildsNavigation() {
+        let parent = PushCoordinator()
+        let fixture = HostFixture(coordinator: parent)
+        let child = TestChildCoordinator()
+        let childNavigation = child.navigationController()
+        parent.route(.modal, to: childNavigation)
+        waitUntilStill(childNavigation, fixture)
+        let pushed = UIViewController()
+
+        parent.route(.push, to: pushed)
+        fixture.settle(until: { childNavigation.viewControllers.count == 2 })
+
+        XCTAssertTrue(childNavigation.viewControllers.last === pushed)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
+                       "the parent's own navigation controller got nothing")
+    }
 }
 
 // MARK: - Test Helpers
