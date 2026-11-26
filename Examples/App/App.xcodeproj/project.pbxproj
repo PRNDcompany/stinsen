@@ -8,7 +8,9 @@
 
 /* Begin PBXBuildFile section */
 		1049CC7F5C51B202A0B05225 /* TestbedScenariosScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C50488393BB63353B6DE8E5 /* TestbedScenariosScreen.swift */; };
+		1B050E18E01B8A9E641AEDD1 /* HostedPresentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */; };
 		4D9B5F313DE083EFF0534120 /* NavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8754C67C2A41A60778F37CE /* NavigationUITests.swift */; };
+		B640699C4260ADDF34D41185 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E10B6CC143980ABA32182438 /* Foundation.framework */; };
 		D7162C74D961B4D0EC7B9706 /* EmbeddingDemos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */; };
 		EB24976426C9192200A4C2D4 /* Stinsen in Frameworks */ = {isa = PBXBuildFile; productRef = EB24976326C9192200A4C2D4 /* Stinsen */; };
 		EB24976626C9192800A4C2D4 /* Stinsen in Frameworks */ = {isa = PBXBuildFile; productRef = EB24976526C9192800A4C2D4 /* Stinsen */; };
@@ -198,6 +200,13 @@
 			remoteGlobalIDString = EBC24EEF25AC630300F455F3;
 			remoteInfo = "StinsenApp (iOS)";
 		};
+		5A2CE5E00E35022A7D6CFF23 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EBC24EE425AC62FF00F455F3 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EBC24EEF25AC630300F455F3;
+			remoteInfo = "StinsenApp (iOS)";
+		};
 		EB9E366C25E4DC1200C4E25C /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = EBC24EE425AC62FF00F455F3 /* Project object */;
@@ -242,7 +251,9 @@
 /* Begin PBXFileReference section */
 		1C50488393BB63353B6DE8E5 /* TestbedScenariosScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TestbedScenariosScreen.swift; sourceTree = "<group>"; };
 		60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EmbeddingDemos.swift; sourceTree = "<group>"; };
+		711A617273FB47D15C5E5A92 /* StinsenHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StinsenHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AE6FE772C641B9ACEE38F536 /* StinsenAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StinsenAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostedPresentTests.swift; sourceTree = "<group>"; };
 		C8754C67C2A41A60778F37CE /* NavigationUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NavigationUITests.swift; sourceTree = "<group>"; };
 		E10B6CC143980ABA32182438 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		EB235D2225E8D502008BEE0A /* Stinsen.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = Stinsen.framework; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -316,6 +327,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		4C39A57135A6AC63AC58134B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B640699C4260ADDF34D41185 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8C0BF29DA9F8B6A99B3771D2 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -372,6 +391,15 @@
 				E10B6CC143980ABA32182438 /* Foundation.framework */,
 			);
 			name = iOS;
+			sourceTree = "<group>";
+		};
+		BAF565C0F4EE925D4BCBD6F8 /* HostedTests */ = {
+			isa = PBXGroup;
+			children = (
+				BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */,
+			);
+			name = HostedTests;
+			path = HostedTests;
 			sourceTree = "<group>";
 		};
 		EB42842D272AA20100911C54 /* tvOS */ = {
@@ -660,6 +688,7 @@
 				EBC24EF125AC630300F455F3 /* Products */,
 				EBE38ED925DFD13F00962D95 /* Frameworks */,
 				F426A8FF063C7BB73F9A9783 /* UITests */,
+				BAF565C0F4EE925D4BCBD6F8 /* HostedTests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -673,6 +702,7 @@
 				EB9E366A25E4DC1200C4E25C /* StinsenApp.app */,
 				EB9E367625E4DC1300C4E25C /* StinsenApp.appex */,
 				AE6FE772C641B9ACEE38F536 /* StinsenAppUITests.xctest */,
+				711A617273FB47D15C5E5A92 /* StinsenHostedTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -722,6 +752,24 @@
 			productName = StinsenAppUITests;
 			productReference = AE6FE772C641B9ACEE38F536 /* StinsenAppUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		B7BB170AFDCB5B29CACE722B /* StinsenHostedTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 82D14034D67E8A28A8008C22 /* Build configuration list for PBXNativeTarget "StinsenHostedTests" */;
+			buildPhases = (
+				869A8A17DB0EDCC6EA3020EE /* Sources */,
+				4C39A57135A6AC63AC58134B /* Frameworks */,
+				05D46A62C61B3C1C9C1622B2 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				242F22E94ABAB2DF0124853A /* PBXTargetDependency */,
+			);
+			name = StinsenHostedTests;
+			productName = StinsenHostedTests;
+			productReference = 711A617273FB47D15C5E5A92 /* StinsenHostedTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 		EB6B0F5D25DB03F60011E826 /* StinsenApp (tvOS) */ = {
 			isa = PBXNativeTarget;
@@ -889,11 +937,19 @@
 				EB9E366925E4DC1200C4E25C /* StinsenApp (watchOS App) */,
 				EB9E367525E4DC1300C4E25C /* StinsenApp (watchOS Extension) */,
 				0FF70BC3696EE49ADEC6927F /* StinsenAppUITests */,
+				B7BB170AFDCB5B29CACE722B /* StinsenHostedTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		05D46A62C61B3C1C9C1622B2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D80475FB3EC30E8DB1C15EAF /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -952,6 +1008,14 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		869A8A17DB0EDCC6EA3020EE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B050E18E01B8A9E641AEDD1 /* HostedPresentTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B63C145484401C4F22E6B7A2 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1158,6 +1222,12 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		242F22E94ABAB2DF0124853A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = "StinsenApp (iOS)";
+			target = EBC24EEF25AC630300F455F3 /* StinsenApp (iOS) */;
+			targetProxy = 5A2CE5E00E35022A7D6CFF23 /* PBXContainerItemProxy */;
+		};
 		ACE5FA7D85C874E7936EA34F /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			name = "StinsenApp (iOS)";
@@ -1177,6 +1247,24 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		1004AE3F46A1AAD88E3D125E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stinsen.StinsenHostedTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/StinsenApp.app/StinsenApp";
+			};
+			name = Debug;
+		};
 		3BACB2307ECB90337C0DDD6E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1193,6 +1281,25 @@
 				TEST_TARGET_NAME = "StinsenApp (iOS)";
 			};
 			name = Debug;
+		};
+		55F7E0775029F2702BADACEC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stinsen.StinsenHostedTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/StinsenApp.app/StinsenApp";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
 		};
 		8EED091F4EFBAB71D64A39B9 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -1609,6 +1716,15 @@
 			buildConfigurations = (
 				8EED091F4EFBAB71D64A39B9 /* Release */,
 				3BACB2307ECB90337C0DDD6E /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		82D14034D67E8A28A8008C22 /* Build configuration list for PBXNativeTarget "StinsenHostedTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				55F7E0775029F2702BADACEC /* Release */,
+				1004AE3F46A1AAD88E3D125E /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
