@@ -507,7 +507,7 @@ final class NavigationHost {
             push = nil
         case .navigationContainer(let pushOntoContainer):
             guard let navigationContainer = ScreenChain.navigationContainer(for: context) else {
-                fail(
+                failNextTurn(
                     record.id,
                     reason: .noNavigationContainer,
                     hint: """
@@ -521,7 +521,7 @@ final class NavigationHost {
                         the presentation was not called
                         """
                 )
-                // Handled: the record is gone and the queue goes on with the next one.
+                // Handled: the verdict is in, and the queue waits for it to be carried out.
                 return true
             }
             push = { pushOntoContainer(navigationContainer, $0) }
@@ -593,7 +593,7 @@ final class NavigationHost {
     ///   separate question, answered by `awaitEndOfAnimation`.
     /// - A screen of the library's own presentations is in the hierarchy by the time its
     ///   closure returns, because the closure is ours and does nothing else. If it is not,
-    ///   it will not be: fail now.
+    ///   it will not be: fail, one run loop turn from now (`failNextTurn`).
     /// - A screen of an app's presentation that is not there yet may be late — the closure
     ///   is allowed to take its time — and from the outside "late" and "never" look the same
     ///   until the wait runs out. The one exception is a screen nobody holds any more: it
@@ -615,7 +615,7 @@ final class NavigationHost {
             // No hint about a missing navigation controller: the built-in push has the one
             // the core found before it was called, and says so in `present(at:)` when there
             // is none. Reaching here means something else kept the screen from attaching.
-            fail(id, reason: .notOnScreenAfterPresent)
+            failNextTurn(id, reason: .notOnScreenAfterPresent)
             return
         }
 
@@ -667,19 +667,19 @@ final class NavigationHost {
     ///
     /// Reported in release builds too. A route that silently does nothing is the failure
     /// nobody can find.
+    ///
+    /// The report and the coordinator's callback come first, before anything the app can run
+    /// (the cascade into child coordinators, the route's `onDismiss`). In DEBUG the report
+    /// ends the process, so an `onDismiss` that routes again — and fails again — cannot get
+    /// ahead of it and loop before anyone has been told. The queue is released last, after
+    /// the app's closures: what they route goes up through the pass that follows.
+    ///
+    /// Idempotent: a record that is no longer on the books (a teardown or an unwind took it
+    /// first) is not failed, so it is never reported or dismissed twice.
     private func fail(_ id: UUID, reason: ScreenPresentationFailure, hint: String = "", cause: String? = nil) {
         guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
         let record = routeRecords.remove(at: index)
         let token = transitionRecordID == id ? transitionToken : nil
-
-        cascadeTeardown(record)
-        lifecycleAware?.screenDidFailToAppear(record.route, reason: reason)
-        record.onDismiss?()
-        record.child?.parent = nil
-
-        // Before the report, not after: in DEBUG the report ends the process, and what the
-        // app sees there should be the state it would have been left in.
-        if let token { endTransition(token) }
 
         let what: String
         switch (cause, reason) {
@@ -696,6 +696,55 @@ final class NavigationHost {
             Stinsen: route \(record.route) failed to appear: \(what). It was removed and its \
             onDismiss ran; nothing was shown. \(hint)
             """)
+        lifecycleAware?.screenDidFailToAppear(record.route, reason: reason)
+
+        cascadeTeardown(record)
+        record.onDismiss?()
+        record.child?.parent = nil
+
+        if let token { endTransition(token) }
+    }
+
+    /// `fail`, one run loop turn from now.
+    ///
+    /// For a verdict reached on the same call stack as the `route(...)` that asked for the
+    /// screen. Carrying it out there ran the teardown cascade and the route's `onDismiss`
+    /// *inside* `route(...)`, before it returned: a child coordinator it handed back had not
+    /// been given its parent yet, and a route the caller chained onto that child afterwards
+    /// landed on a host the cascade had already emptied, so its `onDismiss` never ran. A turn
+    /// later the caller has finished, and the cascade takes the chained routes with it.
+    ///
+    /// The record stays on the books until then, held as `.presenting` so that a read or a
+    /// reconcile in between neither presents it again nor takes it for a screen that went
+    /// away. The queue waits for it: whatever was recorded behind it is not shown ahead of a
+    /// route that is about to be taken back.
+    ///
+    /// If the record has been taken off the books another way by then, there is nothing left
+    /// to fail; the queue is released and that is all.
+    private func failNextTurn(_ id: UUID, reason: ScreenPresentationFailure, hint: String = "", cause: String? = nil) {
+        guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
+        routeRecords[index].state = .presenting
+
+        let token: UUID
+        if transitionRecordID == id, let current = transitionToken {
+            token = current
+        } else {
+            token = beginTransition(endingWhen: nil, recordID: id)
+        }
+
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            if let index = self.routeRecords.firstIndex(where: { $0.id == id }) {
+                if self.routeRecords[index].viewController?.isAttachedToHierarchy == true {
+                    // It got there after all, so there is nothing to fail. Its own
+                    // appearance (or the watchdog) ends the transition.
+                    self.routeRecords[index].state = .live
+                    return
+                }
+                self.fail(id, reason: reason, hint: hint, cause: cause)
+            }
+            self.endTransition(token)
+        }
     }
 
     // MARK: - Serialising transitions

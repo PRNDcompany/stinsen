@@ -291,7 +291,7 @@ covered and sends nothing more when it is finally removed.
 | The stack matching what is on screen | Membership is derived from UIKit on every operation, so it is correct even after a close the coordinator did not initiate. |
 | One transition at a time | A route waits for the one before it to finish. The wait is bounded by **3 seconds** (`NavigationHost.transitionTimeout`): that long after a presentation returns without its screen being on screen, the route is declared failed. |
 | A waiting route arrives or visibly fails | A screen that never gets on screen is removed, its `onDismiss` runs once, `CoordinatorLifecycleAware.screenDidFailToAppear(_:reason:)` is called, and a fault is written to the log (`subsystem: Stinsen`, `category: presentation`) — in release builds too. DEBUG also asserts. The queue then moves on. |
-| A push goes onto the navigation container the core chose | A push-shaped presentation (the built-in `.push`, or `AnyPresentationType(make:push:dismiss:)`) is handed the `UINavigationController` that the frontmost screen sits in or holds. If there is none — the frontmost screen is a modal that is not inside a navigation controller — its closure is **not called**, the failure is reported as above with the reason `.noNavigationContainer`, and `onDismiss` still runs **exactly once**. |
+| A push goes onto the navigation container the core chose | A push-shaped presentation (the built-in `.push`, or `AnyPresentationType(make:push:dismiss:)`) is handed the `UINavigationController` that the frontmost screen sits in or holds. If there is none — the frontmost screen is a modal that is not inside a navigation controller — its closure is **not called**, the failure is reported as above with the reason `.noNavigationContainer` (one run loop turn after the `route(...)` call returns), and `onDismiss` still runs **exactly once**. |
 
 `onDismiss` says *the coordinator is no longer showing this screen*, which is not quite the
 same as *the animation has finished*. It runs synchronously when the screen is dropped:
@@ -352,10 +352,11 @@ tracked like any other screen, whether or not anything announced its arrival.
 "May take its time" has an end: **3 seconds** after the closure returns, a screen that is
 still not on screen is reported as failed (see *What is guaranteed*). Two things are
 decided sooner. The library's own `.push`, `.modal` and `.fullScreen` are on screen when
-they return or they never will be, so they fail at once. And a closure that returns without
-anything holding the view controller it was handed (the SwiftUI screen the library built)
-cannot show it later, so that fails on the next run loop turn. Keep the view controller if
-you mean to show it later.
+they return or they never will be, so they fail without waiting for the 3 seconds: one run
+loop turn after the `route(...)` call returns, so that whatever the caller chained onto it is
+taken back with it. And a closure that returns without anything holding the view controller
+it was handed (the SwiftUI screen the library built) cannot show it later, so that fails on
+the next run loop turn. Keep the view controller if you mean to show it later.
 
 ## Customizing
 
