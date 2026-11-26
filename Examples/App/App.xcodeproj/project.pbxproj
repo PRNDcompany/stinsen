@@ -9,7 +9,10 @@
 /* Begin PBXBuildFile section */
 		1049CC7F5C51B202A0B05225 /* TestbedScenariosScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C50488393BB63353B6DE8E5 /* TestbedScenariosScreen.swift */; };
 		1B050E18E01B8A9E641AEDD1 /* HostedPresentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */; };
+		2B3EED1853890C134A7326EB /* HostFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = CF69CA03AB1A2D2180B67CDB /* HostFixture.swift */; };
+		32F445E565376AA86717CE0D /* AppHostWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B116FBD6AE12E277597B2128 /* AppHostWindow.swift */; };
 		4D9B5F313DE083EFF0534120 /* NavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8754C67C2A41A60778F37CE /* NavigationUITests.swift */; };
+		A474D44B4DBE3AFC8DF31B0D /* HostFixtureProbeTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D49AF7AA10CE6953D94ED185 /* HostFixtureProbeTests.swift */; };
 		B640699C4260ADDF34D41185 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E10B6CC143980ABA32182438 /* Foundation.framework */; };
 		D7162C74D961B4D0EC7B9706 /* EmbeddingDemos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */; };
 		EB24976426C9192200A4C2D4 /* Stinsen in Frameworks */ = {isa = PBXBuildFile; productRef = EB24976326C9192200A4C2D4 /* Stinsen */; };
@@ -253,8 +256,11 @@
 		60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EmbeddingDemos.swift; sourceTree = "<group>"; };
 		711A617273FB47D15C5E5A92 /* StinsenHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StinsenHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		AE6FE772C641B9ACEE38F536 /* StinsenAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StinsenAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B116FBD6AE12E277597B2128 /* AppHostWindow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppHostWindow.swift; sourceTree = "<group>"; };
 		BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostedPresentTests.swift; sourceTree = "<group>"; };
 		C8754C67C2A41A60778F37CE /* NavigationUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NavigationUITests.swift; sourceTree = "<group>"; };
+		CF69CA03AB1A2D2180B67CDB /* HostFixture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostFixture.swift; sourceTree = "<group>"; };
+		D49AF7AA10CE6953D94ED185 /* HostFixtureProbeTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostFixtureProbeTests.swift; sourceTree = "<group>"; };
 		E10B6CC143980ABA32182438 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		EB235D2225E8D502008BEE0A /* Stinsen.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = Stinsen.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		EB42842E272AA20100911C54 /* Main.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Main.swift; sourceTree = "<group>"; };
@@ -385,6 +391,15 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		1DA6AA7F8E3DC0F2D7373A44 /* SharedTests */ = {
+			isa = PBXGroup;
+			children = (
+				CF69CA03AB1A2D2180B67CDB /* HostFixture.swift */,
+			);
+			name = SharedTests;
+			path = ../../Tests/StinsenTests;
+			sourceTree = "<group>";
+		};
 		B70AEC15F4018D3F9B1391FC /* iOS */ = {
 			isa = PBXGroup;
 			children = (
@@ -397,6 +412,8 @@
 			isa = PBXGroup;
 			children = (
 				BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */,
+				D49AF7AA10CE6953D94ED185 /* HostFixtureProbeTests.swift */,
+				B116FBD6AE12E277597B2128 /* AppHostWindow.swift */,
 			);
 			name = HostedTests;
 			path = HostedTests;
@@ -689,6 +706,7 @@
 				EBE38ED925DFD13F00962D95 /* Frameworks */,
 				F426A8FF063C7BB73F9A9783 /* UITests */,
 				BAF565C0F4EE925D4BCBD6F8 /* HostedTests */,
+				1DA6AA7F8E3DC0F2D7373A44 /* SharedTests */,
 			);
 			sourceTree = "<group>";
 		};
@@ -1013,6 +1031,9 @@
 			buildActionMask = 2147483647;
 			files = (
 				1B050E18E01B8A9E641AEDD1 /* HostedPresentTests.swift in Sources */,
+				2B3EED1853890C134A7326EB /* HostFixture.swift in Sources */,
+				A474D44B4DBE3AFC8DF31B0D /* HostFixtureProbeTests.swift in Sources */,
+				32F445E565376AA86717CE0D /* AppHostWindow.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
