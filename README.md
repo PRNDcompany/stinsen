@@ -289,6 +289,8 @@ covered and sends nothing more when it is finally removed.
 | `onDismiss` on `route(_:to:onDismiss:)` | **Exactly once**, whichever path closed the screen. The coordinator runs it when it drops the screen rather than waiting to be told. |
 | `CoordinatorLifecycleAware` | **Observations.** Reported when UIKit says so, and they inherit UIKit's silences. |
 | The stack matching what is on screen | Membership is derived from UIKit on every operation, so it is correct even after a close the coordinator did not initiate. |
+| View controllers you pass in | **Left as you built them** is the rule: Stinsen does not wrap, subclass or attach anything to a view controller you route to. Today one exception remains — an invisible lifecycle child is attached, so `viewDidLoad` runs before the push. Removing it is planned for the next unit. |
+| Navigation outside the coordinator | **Tolerated.** `.sheet`, a `NavigationLink` without its own stack, `@Environment(\.dismiss)` and swipe-back all change UIKit, and Stinsen reads UIKit back. On a navigation controller Stinsen created, pushes and pops are picked up as they happen. On one your app or library created, they are picked up at the next coordinator operation or lifecycle signal. Stinsen knows such a screen is there and where it sits, but not which route it is, so it is not a target for `popTo`. |
 
 `onDismiss` says *the coordinator is no longer showing this screen*, which is not quite the
 same as *the animation has finished*. It runs synchronously when the screen is dropped:
