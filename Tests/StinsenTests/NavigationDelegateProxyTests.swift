@@ -221,6 +221,78 @@ final class NavigationDelegateProxyTests: XCTestCase {
         XCTAssertEqual(borrower.didShowCount, 0)
         XCTAssertEqual(proxyDidShowCount, 1)
     }
+
+    // MARK: - A delegate that hands the call back to the proxy
+
+    /// What the library's animators do: `previousDelegate = nav.delegate` (the proxy), set
+    /// themselves, and pass `willShow`, `didShow` and `animationControllerFor` on to
+    /// `previousDelegate`. The proxy forwards to the animator and the animator forwards to
+    /// the proxy. Without a guard that is a stack overflow on the first push.
+    func testADelegateHandingCallsBackToTheProxy_endsWithoutRecursion_andIsToldOnce() {
+        let proxy = installProxy()
+        let bouncer = BouncingDelegate()
+        bouncer.previous = navigation.delegate
+        XCTAssertTrue(bouncer.previous === proxy, "saved the proxy, as the animators do")
+        navigation.delegate = bouncer
+
+        let animator = showAScreen()
+
+        XCTAssertNil(animator, "the bounced query returns nothing rather than looping")
+        XCTAssertEqual(bouncer.willShowCount, 1)
+        XCTAssertEqual(bouncer.didShowCount, 1)
+        XCTAssertEqual(bouncer.animationQueries, 1)
+        XCTAssertEqual(proxyDidShowCount, 1, "the reconcile belongs to the outer call, and runs once")
+    }
+
+    /// The guard is over once the call returns: the next navigation is a new call.
+    func testTheGuardEndsWithTheCall_soTheNextNavigationIsForwardedAgain() {
+        let proxy = installProxy()
+        let bouncer = BouncingDelegate()
+        bouncer.previous = navigation.delegate
+        XCTAssertTrue(bouncer.previous === proxy)
+        navigation.delegate = bouncer
+
+        _ = showAScreen()
+        _ = showAScreen()
+
+        XCTAssertEqual(bouncer.didShowCount, 2)
+        XCTAssertEqual(bouncer.willShowCount, 2)
+        XCTAssertEqual(bouncer.animationQueries, 2)
+        XCTAssertEqual(proxyDidShowCount, 2)
+    }
+
+    /// The borrow ends the usual way after a bounce: handing the saved proxy back sends the
+    /// callbacks to the app's delegate again.
+    func testAfterABounce_handingTheProxyBack_returnsTheCallbacksToTheApp() {
+        let app = RecordingDelegate()
+        let proxy = installProxy(over: app)
+        let bouncer = BouncingDelegate()
+        let saved = navigation.delegate
+        XCTAssertTrue(saved === proxy)
+        bouncer.previous = saved
+        navigation.delegate = bouncer
+        _ = showAScreen()
+
+        navigation.delegate = saved
+        _ = showAScreen()
+
+        XCTAssertEqual(bouncer.didShowCount, 1, "nothing more for the borrower")
+        XCTAssertEqual(app.didShowCount, 1)
+        XCTAssertEqual(proxyDidShowCount, 2)
+    }
+
+    /// A delegate may navigate from inside `didShow`. That arrives as a different call, and a
+    /// guard that dropped it would lose the second navigation's reconcile and its callbacks.
+    func testANavigationStartedInsideDidShow_isNotMistakenForABounce() {
+        installProxy()
+        let delegate = ReenteringDelegate()
+        navigation.delegate = delegate
+
+        _ = showAScreen()
+
+        XCTAssertEqual(delegate.didShowCount, 2, "the outer call and the one it started")
+        XCTAssertEqual(proxyDidShowCount, 2, "each gets its own reconcile")
+    }
 }
 
 // MARK: - Test Helpers
@@ -250,6 +322,49 @@ private final class RecordingDelegate: NSObject, UINavigationControllerDelegate 
     ) -> (any UIViewControllerAnimatedTransitioning)? {
         animationQueries += 1
         return animator
+    }
+}
+
+/// A library's animator, as far as the proxy can tell: it saved whatever was in the slot
+/// when it took it over (the proxy), and hands every call it is given back to it.
+@MainActor
+private final class BouncingDelegate: NSObject, UINavigationControllerDelegate {
+    var previous: (any UINavigationControllerDelegate)?
+    private(set) var willShowCount = 0
+    private(set) var didShowCount = 0
+    private(set) var animationQueries = 0
+
+    func navigationController(_ navigationController: UINavigationController, willShow viewController: UIViewController, animated: Bool) {
+        willShowCount += 1
+        previous?.navigationController?(navigationController, willShow: viewController, animated: animated)
+    }
+
+    func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        didShowCount += 1
+        previous?.navigationController?(navigationController, didShow: viewController, animated: animated)
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        animationControllerFor operation: UINavigationController.Operation,
+        from fromVC: UIViewController,
+        to toVC: UIViewController
+    ) -> (any UIViewControllerAnimatedTransitioning)? {
+        animationQueries += 1
+        return previous?.navigationController?(navigationController, animationControllerFor: operation, from: fromVC, to: toVC) ?? nil
+    }
+}
+
+/// A delegate that navigates from inside `didShow`, once.
+@MainActor
+private final class ReenteringDelegate: NSObject, UINavigationControllerDelegate {
+    private let nested = UIViewController()
+    private(set) var didShowCount = 0
+
+    func navigationController(_ navigationController: UINavigationController, didShow viewController: UIViewController, animated: Bool) {
+        didShowCount += 1
+        guard viewController !== nested else { return }
+        navigationController.delegate?.navigationController?(navigationController, didShow: nested, animated: false)
     }
 }
 
