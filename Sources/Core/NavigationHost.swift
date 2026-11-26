@@ -50,10 +50,12 @@ final class NavigationHost {
     /// what the user sees rather than what was recorded.
     ///
     /// A screen this coordinator did not open (an app's own push, a `.sheet` from inside a
-    /// screen) gets a position and no route: its record is a stand-in that is `.live`, has
-    /// an anonymous route and no callbacks. Nothing can navigate *to* it, because no route
-    /// names it, but closing any screen beneath it closes it. Stand-ins are made fresh on
-    /// every read and never stored.
+    /// screen, another coordinator's screen the app put up itself) gets a position and no
+    /// route: its record is a stand-in that is `.live`, has an anonymous route and no
+    /// callbacks. Nothing can navigate *to* it, because no route names it, but closing any
+    /// screen beneath it closes it. Stand-ins are made fresh on every read and never stored.
+    /// What a child coordinator's flow shows is not a stranger: it belongs to the route that
+    /// opened the flow.
     ///
     /// Screens that are not on screen yet (`.pending`, `.presenting`) have no place in the
     /// hierarchy and go last, in the order they were asked for.
@@ -63,7 +65,10 @@ final class NavigationHost {
         let slots = ScreenChain.slots(
             for: ScreenChain.walk(from: base),
             above: base,
-            owners: routeRecords.map(\.viewController)
+            owners: routeRecords.map(\.viewController),
+            flows: routeRecords.map { record in
+                record.childObject.map { Self.hosts(under: $0) } ?? []
+            }
         )
 
         var ordered: [RouteRecord] = []
@@ -397,6 +402,30 @@ final class NavigationHost {
                 teardownHost(of: child)
             }
         }
+    }
+
+    /// The coordinators this host's routes hold, as objects. Read without side effects.
+    var childObjects: [AnyObject] {
+        routeRecords.compactMap(\.childObject)
+    }
+
+    /// The hosts that watch the screens of the flow `object` opened: its own, and those of
+    /// every coordinator beneath it. Read without side effects, so asking does not bind
+    /// anything.
+    ///
+    /// Follows the same two branches as `teardownHost(of:)` and for the same reason: a
+    /// navigation coordinator has a host and says who it holds through that host's records,
+    /// anything else that holds coordinators says so through `ChildCoordinatorExposing`.
+    static func hosts(under object: AnyObject) -> [NavigationHost] {
+        let instance = coordinatorInstance(object: object)
+        if let navigation = instance as? any NavigationCoordinatable {
+            let host = navigation.unboundHost
+            return [host] + host.childObjects.flatMap { hosts(under: $0) }
+        }
+        if let exposing = instance as? ChildCoordinatorExposing {
+            return exposing.childCoordinators.flatMap { hosts(under: $0) }
+        }
+        return []
     }
 
     // MARK: - Presenting

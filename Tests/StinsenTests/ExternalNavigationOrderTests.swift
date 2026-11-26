@@ -91,6 +91,20 @@ final class ExternalNavigationOrderTests: XCTestCase {
         return stranger
     }
 
+    /// Another coordinator's screen, put up by the app itself — which is a Stinsen screen, and
+    /// not one this coordinator opened.
+    @discardableResult
+    private func pushOtherCoordinator(_ title: String = "other coordinator") -> UIViewController {
+        let other = TestNavigationCoordinator()
+        other.setupRoot()
+        let controller = other.viewController()
+        controller.title = title
+        navigation.pushViewController(controller, animated: false)
+        fixture.window.layoutIfNeeded()
+        settle(onTop: controller)
+        return controller
+    }
+
     /// Pops the top screen on the navigation controller itself, and waits until UIKit has
     /// let go of it — the coordinator judges "still alive" by whether a screen is attached
     /// to anything, so asking before then would find it alive.
@@ -252,6 +266,54 @@ final class ExternalNavigationOrderTests: XCTestCase {
         coordinator.popToRoot()
 
         assertNavigation(holds: [fixture.base], "popToRoot closes the routes and the stranger")
+        XCTAssertEqual(coordinator.stack.value.count, 0)
+    }
+
+    // MARK: - A Stinsen screen nobody here opened
+
+    /// The screen on top is another coordinator's, which the app put up itself. It is a
+    /// place like any other stranger: `popLast` closes it, and not the route beneath it.
+    /// (It used to count as part of a flow, so the route went and the user saw nothing close.)
+    func testAnotherCoordinatorsScreenOnTop_popLast_closesItAndNotTheRouteBeneath() {
+        var aDismissed = 0
+        let a = push("a", onDismiss: { aDismissed += 1 })
+        pushOtherCoordinator()
+
+        XCTAssertEqual(coordinator.stack.value.count, 2, "a, and the other coordinator's screen")
+        XCTAssertNil(coordinator.stack.currentRouteKey, "a stranger is on top, so the route beneath is not the answer")
+
+        coordinator.popLast()
+
+        assertNavigation(holds: [fixture.base, a], "the top screen is the other coordinator's")
+        XCTAssertEqual(aDismissed, 0, "a is still open")
+        XCTAssertEqual(coordinator.stack.value.count, 1)
+    }
+
+    func testAnotherCoordinatorsScreenOnTop_popToRoot_closesItAndTheRoute() {
+        var aDismissed = 0
+        push("a", onDismiss: { aDismissed += 1 })
+        pushOtherCoordinator()
+
+        coordinator.popToRoot()
+
+        assertNavigation(holds: [fixture.base], "popToRoot closes the route and the other coordinator's screen")
+        XCTAssertEqual(aDismissed, 1)
+        XCTAssertEqual(coordinator.stack.value.count, 0)
+    }
+
+    /// The counterpart: a flow this coordinator opened is still one place, however many
+    /// screens the child coordinator has pushed inside it.
+    func testAChildCoordinatorsScreens_areStillOnePlace() throws {
+        let child = coordinator.route(to: \.childCoordinator)
+        _ = try XCTUnwrap(settleOnNewTop(depth: 2))
+        child.route(.push, to: UIViewController())
+        _ = try XCTUnwrap(settleOnNewTop(depth: 3))
+
+        XCTAssertEqual(coordinator.stack.value.count, 1, "the flow is one place, however deep it is")
+
+        coordinator.popLast()
+
+        assertNavigation(holds: [fixture.base], "closing the route closes the whole flow")
         XCTAssertEqual(coordinator.stack.value.count, 0)
     }
 }

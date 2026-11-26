@@ -236,6 +236,12 @@ public extension NavigationCoordinatable {
         stack.host.teardown()
     }
 
+    /// The host, without binding it to this coordinator. For asking who watches which
+    /// screen, which must not have the side effect `host` has.
+    internal var unboundHost: NavigationHost {
+        stack.host
+    }
+
     func customize(_ view: AnyView) -> some View {
         return view
     }

@@ -371,6 +371,84 @@ final class ScreenChainTests: XCTestCase {
         XCTAssertEqual(slots, [.owner(index: 0)])
     }
 
+    /// A screen carrying a probe for `host`, which is how a host watches a screen.
+    private func watched(by host: NavigationHost, label: String) -> UIViewController {
+        let screen = vc(label)
+        ScreenProbe.attach(to: screen, route: .anonymous(), receiver: host)
+        return screen
+    }
+
+    /// A screen that a flow an earlier owner opened is showing belongs to that owner's
+    /// place, whoever else is in the chain.
+    func testSlots_aScreenWatchedByAnEarlierOwnersFlow_isNotAPlace() {
+        let (nav, root) = navigationStack()
+        let owned = vc("owned")
+        let childHost = NavigationHost()
+        let inner = watched(by: childHost, label: "inner")
+        nav.pushViewController(owned, animated: false)
+        nav.pushViewController(inner, animated: false)
+
+        let slots = ScreenChain.slots(
+            for: ScreenChain.walk(from: root),
+            above: root,
+            owners: [owned],
+            flows: [[childHost]]
+        )
+
+        XCTAssertEqual(slots, [.owner(index: 0)])
+    }
+
+    /// A Stinsen screen of a coordinator that is nobody's child here — put up by the app, a
+    /// sheet around another coordinator's `viewController()` — is a stranger like any other.
+    /// Taking it for part of a flow made `popLast` close the route beneath it.
+    func testSlots_aStinsenScreenOfAnUnrelatedCoordinator_isAForeignPlace() {
+        let (nav, root) = navigationStack()
+        let owned = vc("owned")
+        let childHost = NavigationHost()
+        let unrelated = watched(by: NavigationHost(), label: "unrelated")
+        nav.pushViewController(owned, animated: false)
+        nav.pushViewController(unrelated, animated: false)
+
+        let slots = ScreenChain.slots(
+            for: ScreenChain.walk(from: root),
+            above: root,
+            owners: [owned],
+            flows: [[childHost]]
+        )
+
+        XCTAssertEqual(slots, [.owner(index: 0), .foreign(unrelated)])
+    }
+
+    /// The same screen with no flows at all: nothing says it belongs to one.
+    func testSlots_aWatchedScreenWithNoFlows_isAForeignPlace() {
+        let (nav, root) = navigationStack()
+        let stranger = watched(by: NavigationHost(), label: "stranger")
+        nav.pushViewController(stranger, animated: false)
+
+        XCTAssertEqual(ScreenChain.slots(for: ScreenChain.walk(from: root), above: root, owners: []),
+                       [.foreign(stranger)])
+    }
+
+    /// A flow's screens come after the route that opened it. One that is in the chain before
+    /// its owner is not that owner's.
+    func testSlots_aScreenWatchedByALaterOwnersFlow_isNotYetTheirs() {
+        let (nav, root) = navigationStack()
+        let childHost = NavigationHost()
+        let early = watched(by: childHost, label: "early")
+        let later = vc("later")
+        nav.pushViewController(early, animated: false)
+        nav.pushViewController(later, animated: false)
+
+        let slots = ScreenChain.slots(
+            for: ScreenChain.walk(from: root),
+            above: root,
+            owners: [later],
+            flows: [[childHost]]
+        )
+
+        XCTAssertEqual(slots, [.foreign(early), .owner(index: 0)])
+    }
+
     /// Order comes from the chain, whatever order the owners were handed over in.
     func testSlots_followTheChainNotTheOwnerList() {
         let (nav, root) = navigationStack()
