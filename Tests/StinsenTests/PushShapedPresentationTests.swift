@@ -29,8 +29,9 @@
 //  underneath is `ScreenChainTests`' to say (`testNavigationContainer_*`), not these.
 //
 //  The `...insideAModalWithItsOwnNavigation_*` and `...whileAChildCoordinatorIsShownModally_*`
-//  tests do present, and wait for it; they are not settled in a bare host and are left as they
-//  are until the presented screen can be shown to arrive. `ScreenChainTests` asks their rule.
+//  tests do present, and wait for it, which a bare host cannot do. They moved, bodies unchanged,
+//  to `Examples/App/HostedTests/PushShapedPresentationTests.swift`, which runs inside the example
+//  app. `ScreenChainTests` asks their rule without a window.
 //
 
 import XCTest
@@ -56,47 +57,6 @@ final class PushShapedPresentationTests: XCTestCase {
         PresentationMisuse.assertHandler = originalHandler
         originalHandler = nil
         super.tearDown()
-    }
-
-    // MARK: - Helpers
-
-    /// A plain screen that *holds* `navigation` — the shape a SwiftUI `NavigationView`
-    /// takes from UIKit, and what a coordinator wrapped in one is when it is presented.
-    ///
-    /// Not the navigation controller presented as itself: a container turns appearance
-    /// forwarding off, so the lifecycle probe on it is silent and the queue would wait for
-    /// the watchdog instead of the screen's arrival.
-    private func holder(of navigation: UINavigationController) -> UIViewController {
-        let holder = UIViewController()
-        holder.loadViewIfNeeded()
-        holder.addChild(navigation)
-        navigation.view.frame = holder.view.bounds
-        navigation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
-        holder.view.addSubview(navigation.view)
-        navigation.didMove(toParent: holder)
-        return holder
-    }
-
-    /// Puts a screen inside a navigation controller of its own over the anchor, and waits
-    /// until it is up and still.
-    private func presentModalInsideNavigation(
-        _ coordinator: PushCoordinator,
-        _ fixture: HostFixture
-    ) -> UINavigationController {
-        let modalNavigation = UINavigationController(rootViewController: UIViewController())
-        let modal = holder(of: modalNavigation)
-        coordinator.route(.modal, to: modal)
-        waitUntilStill(modal, fixture)
-        return modalNavigation
-    }
-
-    private func waitUntilStill(_ modal: UIViewController, _ fixture: HostFixture) {
-        fixture.settle(until: {
-            fixture.base.presentedViewController === modal
-                && !modal.isBeingPresented
-                && modal.transitionCoordinator == nil
-        })
-        XCTAssertTrue(fixture.base.presentedViewController === modal, "precondition: the modal is up")
     }
 
     // MARK: - The closure is handed the navigation container, and nothing else
@@ -151,35 +111,6 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertTrue(received.allSatisfy { $0 === fixture.navigation },
                       "both are the navigation controller the core chose")
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
-    }
-
-    /// A modal wrapped in a navigation controller of its own: the push goes there. This is
-    /// the behaviour of the core before the target existed (the walk descends into the
-    /// navigation controller a presented screen holds), pinned so the move to "the core
-    /// decides" does not quietly change it.
-    func testCustomPush_insideAModalWithItsOwnNavigation_goesToThatNavigation() {
-        let coordinator = PushCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
-        var received: UINavigationController?
-
-        coordinator.route(
-            AnyPresentationType(
-                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-                push: { navigation, viewController in
-                    received = navigation
-                    navigation.pushViewController(viewController, animated: false)
-                },
-                dismiss: { _ in }
-            ),
-            to: Text("inside the modal")
-        )
-        fixture.settle(until: { modalNavigation.viewControllers.count == 2 })
-
-        XCTAssertTrue(received === modalNavigation, "the modal's own navigation controller")
-        XCTAssertEqual(modalNavigation.viewControllers.count, 2)
-        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
-                       "and not the one underneath it, which the modal covers")
     }
 
     // MARK: - No navigation container: the closure is not called, and it is seen
@@ -341,44 +272,6 @@ final class PushShapedPresentationTests: XCTestCase {
 
     // MARK: - Shown by a child coordinator
 
-    /// Pins what happens today, not a promise. A child coordinator in a navigation
-    /// controller of its own is shown modally, and then the *parent* pushes. The frontmost
-    /// screen is the child's, so its navigation controller is the one the core picks: the
-    /// parent's screen lands inside the child's flow, not on the parent's stack.
-    ///
-    /// Whether that is right is a policy question for later ("one anchor per coordinator"
-    /// pulls the other way). What it is today is written down here so a change to the rule
-    /// has to say so.
-    func testParentPush_whileAChildCoordinatorIsShownModally_CurrentBehavior_goesIntoTheChildsNavigation() {
-        let parent = PushCoordinator()
-        let fixture = HostFixture(coordinator: parent)
-        let child = TestChildCoordinator()
-        let childNavigation = child.navigationController()
-        let modal = holder(of: childNavigation)
-        parent.route(.modal, to: modal)
-        waitUntilStill(modal, fixture)
-        var received: UINavigationController?
-        let pushed = UIViewController()
-
-        parent.route(
-            AnyPresentationType(
-                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-                push: { navigation, viewController in
-                    received = navigation
-                    navigation.pushViewController(viewController, animated: false)
-                },
-                dismiss: { _ in }
-            ),
-            to: pushed
-        )
-        fixture.settle(until: { childNavigation.viewControllers.count == 2 })
-
-        XCTAssertTrue(received === childNavigation, "the child's navigation controller")
-        XCTAssertTrue(childNavigation.viewControllers.last === pushed)
-        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
-                       "the parent's own navigation controller got nothing")
-    }
-
     // MARK: - The built-in .push is the same shape
 
     func testBuiltInPush_isPushShaped_andStillTheLibrarys() {
@@ -416,18 +309,6 @@ final class PushShapedPresentationTests: XCTestCase {
 
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
         XCTAssertEqual(dismissed, 1)
-    }
-
-    func testBuiltInPush_insideAModalWithItsOwnNavigation_goesToThatNavigation() {
-        let coordinator = PushCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
-
-        coordinator.route(.push, to: Text("inside the modal"))
-        fixture.settle(until: { modalNavigation.viewControllers.count == 2 })
-
-        XCTAssertEqual(modalNavigation.viewControllers.count, 2)
-        XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
     }
 
     func testBuiltInPush_overAModalWithoutNavigation_failsOnce_andPushesNothing() {
@@ -495,25 +376,6 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertEqual(asserted.count, 1)
         XCTAssertEqual(navigation.viewControllers.count, 1,
                        "nothing may be pushed through parent.navigationController")
-    }
-
-    /// Same pin as the custom one, for the push people actually write.
-    func testParentBuiltInPush_whileAChildCoordinatorIsShownModally_CurrentBehavior_goesIntoTheChildsNavigation() {
-        let parent = PushCoordinator()
-        let fixture = HostFixture(coordinator: parent)
-        let child = TestChildCoordinator()
-        let childNavigation = child.navigationController()
-        let modal = holder(of: childNavigation)
-        parent.route(.modal, to: modal)
-        waitUntilStill(modal, fixture)
-        let pushed = UIViewController()
-
-        parent.route(.push, to: pushed)
-        fixture.settle(until: { childNavigation.viewControllers.count == 2 })
-
-        XCTAssertTrue(childNavigation.viewControllers.last === pushed)
-        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
-                       "the parent's own navigation controller got nothing")
     }
 }
 
