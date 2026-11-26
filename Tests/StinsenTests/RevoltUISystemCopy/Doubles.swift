@@ -361,9 +361,20 @@ public struct PrndHostingModifier: ViewModifier {
 // them. It is kept verbatim because the copied `push()` and `heroPush()` still call it:
 // that is what `testPushStillSearchesForItsNavigationController_CurrentBehavior_revoltCopy`
 // pins.
+//
+// [U1-C-b] The one change: each call is counted in `NearestNavigationSearchCount`, so a
+// test can say "nothing searched" (the new-contract copy) or "searched once" (the old one).
+// The search itself is the original, unchanged.
+
+@MainActor
+enum NearestNavigationSearchCount {
+    static var calls = 0
+}
 
 extension UIViewController {
     func getNearestNavigationController() -> UINavigationController? {
+        NearestNavigationSearchCount.calls += 1
+
         if let navigationController {
             return navigationController
         }
