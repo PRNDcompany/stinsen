@@ -209,7 +209,7 @@ final class RevoltUISystemContractTests: XCTestCase {
         XCTAssertEqual(pushCalls, 0, "the closure was never called")
         XCTAssertEqual(NearestNavigationSearchCount.calls, 0, "and nothing searched either")
         XCTAssertEqual(dismissed, 1, "onDismiss ran")
-        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent],
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer],
                        "screenDidFailToAppear was told once")
         XCTAssertEqual(asserted.count, 1, "reported once")
         XCTAssertEqual(observed.count, 1)
