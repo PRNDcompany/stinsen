@@ -13,8 +13,10 @@ enum PresentationTarget {
     /// The frontmost screen, which is what `present:` has always been handed.
     case frontmostScreen
     /// The navigation container the core resolves. The core calls `push` with it; the
-    /// presentation never goes looking for one itself.
-    case navigationContainer(push: (UINavigationController, UIViewController) -> Void)
+    /// presentation never goes looking for one itself. `push` says whether it pushed: one
+    /// that could not (it reported why itself) is a screen that will never arrive, and the
+    /// core ends it there instead of waiting out the timeout.
+    case navigationContainer(push: (UINavigationController, UIViewController) -> Bool)
 }
 
 /// Reports a presentation used in a way its shape cannot honour, and a screen that was asked
@@ -175,9 +177,10 @@ extension AnyPresentationType {
                     `AnyPresentationType(make:push:dismiss:)` is typed to whatever `make` \
                     returns, so it cannot push a view controller of another type.
                     """)
-                return
+                return false
             }
             push(navigationController, typedViewController)
+            return true
         })
     }
 }
@@ -230,6 +233,7 @@ extension AnyPresentationType {
             kind: .push,
             target: .navigationContainer(push: { navigationController, viewController in
                 navigationController.pushViewController(viewController, animated: true)
+                return true
             })
         )
     }

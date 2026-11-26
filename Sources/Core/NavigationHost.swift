@@ -529,7 +529,7 @@ final class NavigationHost {
         // There is no second place to look. A modal that is not inside a navigation
         // controller covers the one underneath, and a push onto that one would be on
         // screen to nobody and out of order with what UIKit shows.
-        let push: ((UIViewController) -> Void)?
+        let push: ((UIViewController) -> Bool)?
         switch record.presentation.target {
         case .frontmostScreen:
             push = nil
@@ -587,7 +587,20 @@ final class NavigationHost {
         let token = beginTransition(endingWhen: viewController, recordID: id)
 
         if let push {
-            push(viewController)
+            guard push(viewController) else {
+                // The presentation could not push this screen and has said why in its own
+                // report. Nothing was handed to UIKit and nothing will be: waiting out the
+                // timeout would only hold the queue and report the same thing twice.
+                failNextTurn(
+                    id,
+                    reason: .notOnScreenAfterPresent,
+                    cause: """
+                        its push-shaped presentation (kind: \(record.kind)) did not push it \
+                        (see the report just before this one)
+                        """
+                )
+                return true
+            }
             // What `presented` does for the other target: a run loop hop, then a prompt to
             // look. Not an answer — `markLive` checks the screen is attached.
             DispatchQueue.main.async { [weak self] in self?.markLive(id) }

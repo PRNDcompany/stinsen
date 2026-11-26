@@ -276,6 +276,39 @@ final class PushShapedPresentationTests: XCTestCase {
         withExtendedLifetime(fixture) {}
     }
 
+    // MARK: - A push-shaped presentation that cannot take the screen
+
+    /// A presentation typed to `SlideViewController`, handed a plain view controller. It
+    /// reports the misuse and pushes nothing. The core is told it did not push, so the route
+    /// fails on the next turn instead of holding the queue until the timeout — and is
+    /// reported once more as a failed route, not as a timeout.
+    func testCustomPush_givenAViewControllerOfAnotherType_failsWithoutWaitingForTheTimeout() {
+        final class SlideViewController: UIViewController {}
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        var dismissed = 0
+        let started = Date()
+        let slide = AnyPresentationType(
+            make: { _, _ -> SlideViewController in SlideViewController() },
+            push: { navigation, viewController in
+                navigation.pushViewController(viewController, animated: false)
+            },
+            dismiss: { _ in }
+        )
+
+        coordinator.route(slide, to: UIViewController(), onDismiss: { dismissed += 1 })
+        fixture.settle(until: { dismissed == 1 }, timeout: 1.5)
+
+        XCTAssertEqual(dismissed, 1, "onDismiss ran")
+        XCTAssertLessThan(Date().timeIntervalSince(started), NavigationHost.transitionTimeout,
+                          "without waiting for the timeout")
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent],
+                       "a failed route, not a timeout")
+        XCTAssertEqual(asserted.count, 2, "the presentation's own report, then the failed route's")
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1, "nothing was pushed")
+        XCTAssertEqual(coordinator.stack.value.count, 0)
+    }
+
     // MARK: - The old shape is unchanged
 
     /// `present:` is handed the frontmost screen, as it always was. Here that is a screen
