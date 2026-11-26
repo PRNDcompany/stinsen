@@ -343,7 +343,7 @@ public struct PrndHostingModifier: ViewModifier {
 
     // iOS 16 availability branch added; the original is the single chain without it.
     @ViewBuilder
-    public func body(content: Content) -> some View {
+    public func body(content: Self.Content) -> some View {
         let base = content.environment(\.controller, PRNDController(context: context))
         if #available(iOS 16.0, *) {
             base.scrollDismissesKeyboard(.immediately)
