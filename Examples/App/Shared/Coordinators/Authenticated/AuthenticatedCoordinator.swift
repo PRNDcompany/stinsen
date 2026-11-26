@@ -15,10 +15,10 @@ final class AuthenticatedCoordinator: TabCoordinatable {
     let todosStore: TodosStore
     let user: User
 
-    @Route(tabItem: makeHomeTab) var home = makeHome
-    @Route(tabItem: makeTodosTab) var todos = makeTodos
-    @Route(tabItem: makeProfileTab) var profile = makeProfile
-    @Route(tabItem: makeTestbedTab, onTapped: onTestbedTapped) var testbed = makeTestbed
+    @Route(tabItem: makeHomeTab, tabBarItem: makeHomeTabBarItem) var home = makeHome
+    @Route(tabItem: makeTodosTab, tabBarItem: makeTodosTabBarItem) var todos = makeTodos
+    @Route(tabItem: makeProfileTab, tabBarItem: makeProfileTabBarItem) var profile = makeProfile
+    @Route(tabItem: makeTestbedTab, tabBarItem: makeTestbedTabBarItem, onTapped: onTestbedTapped) var testbed = makeTestbed
     
     init(user: User) {
         self.todosStore = TodosStore(user: user)

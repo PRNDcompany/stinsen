@@ -35,9 +35,11 @@ final class NavigationUITests: XCTestCase {
         // — instead of a SwiftUI `App`. Nothing else changes: same screens, same routes,
         // same assertions. That the tests do not need to know which one they are running
         // against is the claim, and running them twice is the only way to check it.
-        if ProcessInfo.processInfo.environment["STINSEN_UIKIT_ENTRY"] == "1" {
+        let uikitEntry = ProcessInfo.processInfo.environment["STINSEN_UIKIT_ENTRY"] == "1"
+        if uikitEntry {
             app.launchArguments.append("--uikit-entry")
         }
+        print("STINSEN_UITEST_ENTRY=\(uikitEntry ? "uikit" : "swiftui")")
 
         app.launch()
         openTestbed()
