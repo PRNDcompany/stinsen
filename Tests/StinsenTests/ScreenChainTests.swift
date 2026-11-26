@@ -254,4 +254,132 @@ final class ScreenChainTests: XCTestCase {
         XCTAssertEqual(ScreenChain.walk(from: root).map { $0.title },
                        ["tabs", "tab-1-root", "deep"])
     }
+
+    // MARK: - Where a push goes
+
+    func testNavigationContainer_ofAScreenSittingInOne_isThatOne() {
+        let (nav, root) = navigationStack()
+        let a = vc("a")
+        nav.pushViewController(a, animated: false)
+
+        XCTAssertTrue(ScreenChain.navigationContainer(for: a) === nav)
+        XCTAssertTrue(ScreenChain.navigationContainer(for: root) === nav)
+    }
+
+    /// The `NavigationView` shape. The walk reports the screens inside the hosting
+    /// controller, so the frontmost one sits in the held navigation controller.
+    func testNavigationContainer_ofTheFrontmostScreenInsideAHeldOne_isTheHeldOne() {
+        let (outerNav, root) = navigationStack()
+        let (innerNav, innerRoot) = navigationStack()
+        let host = hostContaining(innerNav, label: "modal")
+        outerNav.pushViewController(host, animated: false)
+
+        let frontmost = ScreenChain.walk(from: root).last
+        XCTAssertTrue(frontmost === innerRoot)
+        XCTAssertTrue(ScreenChain.navigationContainer(for: innerRoot) === innerNav)
+    }
+
+    /// A hosting controller that sits in nothing and holds a navigation controller, asked
+    /// directly: it finds the one it holds.
+    func testNavigationContainer_ofAScreenHoldingOne_isTheHeldOne() {
+        let (innerNav, _) = navigationStack()
+        let host = hostContaining(innerNav, label: "modal")
+
+        XCTAssertNil(host.navigationController, "precondition: it sits in nothing")
+        XCTAssertTrue(ScreenChain.navigationContainer(for: host) === innerNav)
+    }
+
+    /// Sitting in one wins over holding one, as it does in `walk(from:)`.
+    func testNavigationContainer_prefersTheOneTheScreenSitsIn() {
+        let (outerNav, _) = navigationStack()
+        let (innerNav, _) = navigationStack()
+        let host = hostContaining(innerNav, label: "both")
+        outerNav.pushViewController(host, animated: false)
+
+        XCTAssertTrue(ScreenChain.navigationContainer(for: host) === outerNav)
+    }
+
+    /// No navigation controller anywhere around it: nothing to push onto, and no looking
+    /// further for one.
+    func testNavigationContainer_ofAScreenWithNone_isNil() {
+        XCTAssertNil(ScreenChain.navigationContainer(for: vc("loose")))
+
+        let modal = vc("modal")
+        let holder = vc("holder")
+        _ = holder.view
+        holder.addChild(modal)
+        holder.view.addSubview(modal.view)
+        modal.didMove(toParent: holder)
+        XCTAssertNil(ScreenChain.navigationContainer(for: holder))
+    }
+
+    /// A tab bar controller held by the screen: the selected tab's navigation controller,
+    /// not the first one's.
+    func testNavigationContainer_ofAScreenHoldingTabs_isTheSelectedTabs() {
+        let (firstTabNav, _) = navigationStack()
+        let (secondTabNav, _) = navigationStack()
+        let tabs = UITabBarController()
+        tabs.viewControllers = [firstTabNav, secondTabNav]
+        tabs.selectedIndex = 1
+        _ = tabs.view
+        let host = hostContaining(tabs, label: "tabs")
+
+        XCTAssertTrue(ScreenChain.navigationContainer(for: host) === secondTabNav)
+    }
+
+    // MARK: - Slots
+
+    /// A foreign screen that holds a navigation controller of its own — a sheet around a
+    /// `NavigationStack` — shows up in the walk as the screen *and* what is inside it. It
+    /// has to be one place to go back through: two would make the inner one the thing to
+    /// close, and closing it takes nothing away.
+    func testSlots_aForeignScreenHoldingANavigationController_isOnePlace() {
+        let (innerNav, _) = navigationStack()
+        innerNav.pushViewController(vc("inner-2"), animated: false)
+        let (outerNav, root) = navigationStack()
+        let host = hostContaining(innerNav, label: "stranger")
+        outerNav.pushViewController(host, animated: false)
+
+        let chain = ScreenChain.walk(from: root)
+        XCTAssertEqual(chain.count, 3, "the screen, then both screens inside it")
+
+        XCTAssertEqual(ScreenChain.slots(for: chain, above: root, owners: []), [.foreign(host)])
+    }
+
+    /// What a coordinator's own anchor holds is the coordinator's content, not a screen it
+    /// opened or one somebody else did — nothing pushed means nothing to pop.
+    func testSlots_whatTheAnchorHolds_isNotAPlace() {
+        let (innerNav, _) = navigationStack()
+        let anchor = hostContaining(innerNav, label: "anchor")
+
+        let chain = ScreenChain.walk(from: anchor)
+        XCTAssertFalse(chain.isEmpty, "the walk does report the anchor's own content")
+
+        XCTAssertTrue(ScreenChain.slots(for: chain, above: anchor, owners: []).isEmpty)
+    }
+
+    /// An owner's screen can wrap a navigation controller too; all of it is that owner's.
+    func testSlots_anOwnersContainer_isOnePlaceForTheOwner() {
+        let (innerNav, _) = navigationStack()
+        innerNav.pushViewController(vc("inner-2"), animated: false)
+        let (outerNav, root) = navigationStack()
+        let owned = hostContaining(innerNav, label: "owned")
+        outerNav.pushViewController(owned, animated: false)
+
+        let slots = ScreenChain.slots(for: ScreenChain.walk(from: root), above: root, owners: [owned])
+
+        XCTAssertEqual(slots, [.owner(index: 0)])
+    }
+
+    /// Order comes from the chain, whatever order the owners were handed over in.
+    func testSlots_followTheChainNotTheOwnerList() {
+        let (nav, root) = navigationStack()
+        let a = vc("a"), b = vc("b")
+        nav.pushViewController(a, animated: false)
+        nav.pushViewController(b, animated: false)
+
+        let slots = ScreenChain.slots(for: ScreenChain.walk(from: root), above: root, owners: [b, a])
+
+        XCTAssertEqual(slots, [.owner(index: 1), .owner(index: 0)])
+    }
 }

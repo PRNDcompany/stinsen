@@ -35,6 +35,27 @@ public enum ScreenDisappearReason: Hashable, Sendable {
     public var isClosed: Bool { self != .covered }
 }
 
+/// Why a screen that was asked for never got on screen.
+///
+/// The other half of `ScreenDisappearReason`: that one says why a screen left, this one says
+/// why it never arrived. Both are about a screen the coordinator was asked to show, and both
+/// end with the screen's `onDismiss` having run.
+public enum ScreenPresentationFailure: Hashable, Sendable {
+    /// The presentation returned and the screen was not in UIKit's hierarchy. Decided at
+    /// that moment, without waiting: for the library's own presentations, and for an app's
+    /// that left nothing holding the screen it was handed — a screen nobody holds cannot
+    /// arrive later.
+    ///
+    /// Also a push that had no navigation container to go onto — the frontmost screen is
+    /// not in one and does not hold one. The presentation was not called at all; the screen
+    /// is no more on screen than if it had been.
+    case notOnScreenAfterPresent
+    /// The presentation returned without the screen being in the hierarchy and it still was
+    /// not once the wait ran out. The wait is `NavigationHost.transitionTimeout`, which the
+    /// README states.
+    case timedOut
+}
+
 /// Opt-in screen lifecycle for a coordinator.
 ///
 /// Every requirement has a no-op default, so conforming is free and existing
@@ -62,6 +83,12 @@ public protocol CoordinatorLifecycleAware: AnyObject {
     func screenDidAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool)
     func screenWillDisappear(_ route: RouteKey, viewController: UIViewController, animated: Bool)
     func screenDidDisappear(_ route: RouteKey, viewController: UIViewController, reason: ScreenDisappearReason)
+    /// A screen this coordinator was asked to show never got on screen.
+    ///
+    /// Reported in release builds as well as DEBUG, once per screen, and followed by that
+    /// route's `onDismiss`. There is no view controller here because there may not be one
+    /// any more: the usual cause is a presentation that dropped it.
+    func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure)
 }
 
 public extension CoordinatorLifecycleAware {
@@ -69,6 +96,7 @@ public extension CoordinatorLifecycleAware {
     func screenDidAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {}
     func screenWillDisappear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {}
     func screenDidDisappear(_ route: RouteKey, viewController: UIViewController, reason: ScreenDisappearReason) {}
+    func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure) {}
 }
 
 // MARK: - Observation

@@ -1,6 +1,50 @@
 import Foundation
 import SwiftUI
 import UIKit
+import os
+
+/// Where the core puts a screen of this presentation.
+///
+/// Decided by the initialiser alone and stored on `AnyPresentationType`, like `isBuiltIn`.
+/// It is not a protocol requirement: the public `PresentationType` protocol gains nothing,
+/// so no conformer is affected and the app cannot spell this value.
+enum PresentationTarget {
+    /// The frontmost screen, which is what `present:` has always been handed.
+    case frontmostScreen
+    /// The navigation container the core resolves. The core calls `push` with it; the
+    /// presentation never goes looking for one itself.
+    case navigationContainer(push: (UINavigationController, UIViewController) -> Void)
+}
+
+/// Reports a presentation used in a way its shape cannot honour, and a screen that was asked
+/// for and never arrived.
+///
+/// There is deliberately no fallback behind this. A push-shaped presentation asked to
+/// `present` could "work" in the common case by reaching for `parent.navigationController`,
+/// and the missing core branch would then stay hidden until the one case where it fails.
+/// So it says so, loudly in DEBUG and in the log in release, and does nothing.
+@MainActor
+enum PresentationMisuse {
+    private static let logger = Logger(subsystem: "Stinsen", category: "presentation")
+
+    /// What DEBUG does with a report. Tests replace it, because `assertionFailure` ends
+    /// the process; release builds have nothing to replace.
+    static var assertHandler: (String) -> Void = { message in
+        #if DEBUG
+        assertionFailure(message)
+        #endif
+    }
+
+    /// Told of every report, in release builds too. The log line cannot be read back from
+    /// a test, so this is what stands in for it: whatever reaches the logger reaches here.
+    static var observer: ((String) -> Void)?
+
+    static func report(_ message: String) {
+        logger.fault("\(message, privacy: .public)")
+        observer?(message)
+        assertHandler(message)
+    }
+}
 
 public struct AnyPresentationType: PresentationType {
 
@@ -24,6 +68,10 @@ public struct AnyPresentationType: PresentationType {
     /// a push" is worth saying even when it is wrong.
     private(set) var isBuiltIn = false
 
+    /// Where the core puts the screen. Set by the initialisers alone, never by the app,
+    /// and kept through re-erasure — see `init(_:)`.
+    private(set) var target: PresentationTarget = .frontmostScreen
+
     public init(_ presentationType: PresentationType) {
         // Erasing something already erased returns it unchanged rather than nesting.
         //
@@ -32,7 +80,9 @@ public struct AnyPresentationType: PresentationType {
         // second time. `kind` survived that because it is computed and forwards; anything
         // *stored* did not — a second wrapper is a fresh value with default state, and it
         // buried `isBuiltIn` under itself. So `.modal` reached the host as "not ours", and
-        // the one thing the flag exists to decide was decided the wrong way.
+        // the one thing the flag exists to decide was decided the wrong way. `target` is
+        // stored the same way and would be lost the same way: a push-shaped value would
+        // reach the host as `.frontmostScreen`.
         if let alreadyErased = presentationType as? AnyPresentationType {
             self = alreadyErased
             return
@@ -82,6 +132,53 @@ extension AnyPresentationType {
     ) {
         self.init(UIKitPresentation(make: make, present: present, kind: kind))
     }
+
+    /// Create an AnyPresentationType that pushes onto a navigation container the core
+    /// provides, rather than onto one it finds for itself.
+    ///
+    /// `present:` hands the closure the frontmost screen and leaves it to work out where
+    /// that screen's navigation controller is — and that guess is what a push gets wrong.
+    /// Here the closure is handed the `UINavigationController` to push onto, so there is
+    /// nothing left to look up.
+    ///
+    /// - Parameter push: Puts `viewController` onto `navigationController`.
+    /// - Parameter dismiss: Takes the screen back out.
+    public init<VC: UIViewController>(
+        make: @escaping (AnyView, @escaping () -> Void) -> VC,
+        push: @escaping (_ navigationController: UINavigationController, _ viewController: VC) -> Void,
+        dismiss: @escaping (UIViewController) -> Void,
+        kind: PresentationKind = .push
+    ) {
+        // The inner `present` is a trap, not a fallback. It is only reachable by calling
+        // the public `presented(parent:content:onAppeared:onDismissed:)` directly, which
+        // bypasses the core branch that hands `push` its navigation controller.
+        self.init(UIKitPresentation(
+            make: make,
+            present: { _, viewController in
+                PresentationMisuse.report("""
+                    Stinsen: a push-shaped presentation (kind: \(kind)) was asked to \
+                    `present` \(type(of: viewController)) from a parent screen. It pushes \
+                    onto a navigation controller the core hands it, and nothing did. \
+                    Nothing will happen; there is deliberately no fallback to \
+                    `parent.navigationController`.
+                    """)
+            },
+            dismiss: dismiss,
+            kind: kind
+        ))
+        target = .navigationContainer(push: { navigationController, viewController in
+            guard let typedViewController = viewController as? VC else {
+                PresentationMisuse.report("""
+                    Stinsen: this presentation can only push \(VC.self), but it was given \
+                    \(type(of: viewController)). A presentation built with \
+                    `AnyPresentationType(make:push:dismiss:)` is typed to whatever `make` \
+                    returns, so it cannot push a view controller of another type.
+                    """)
+                return
+            }
+            push(navigationController, typedViewController)
+        })
+    }
 }
 
 // MARK: - Standard Presentation Types
@@ -111,14 +208,29 @@ extension AnyPresentationType {
     }
 
     /// Push presentation using UINavigationController.
+    ///
+    /// Pushes onto the navigation container the core hands it, and keeps the default
+    /// dismiss. Its `present` is the same trap as any push-shaped presentation's: it used to
+    /// push through `parent.navigationController`, which is a second rule for where a push
+    /// goes, and when the frontmost screen had no navigation controller it did nothing.
     public static var push: AnyPresentationType {
-        builtIn(
+        var presentation = AnyPresentationType(UIKitPresentation(
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-            present: { parent, viewController in
-                parent.navigationController?.pushViewController(viewController, animated: true)
+            present: { _, viewController in
+                PresentationMisuse.report("""
+                    Stinsen: the built-in .push was asked to `present` \(type(of: viewController)) \
+                    from a parent screen. It pushes onto a navigation controller the core \
+                    hands it, and nothing did. There is deliberately no fallback to \
+                    `parent.navigationController`.
+                    """)
             },
             kind: .push
-        )
+        ))
+        presentation.isBuiltIn = true
+        presentation.target = .navigationContainer(push: { navigationController, viewController in
+            navigationController.pushViewController(viewController, animated: true)
+        })
+        return presentation
     }
 
     /// Modal presentation.
