@@ -1028,6 +1028,14 @@ final class NavigationHost {
             release(recorded)
             completion?()
             presentPendingRecords()
+            // Nothing here will be told when the screens that are left finish settling, and a
+            // route the completion recorded is waiting for exactly that: right after a pop
+            // the screen it goes onto is often not in a window yet, which reads as "nowhere
+            // to present" and is not retried. Nothing of ours is on that screen to wake the
+            // queue, so ask again shortly. Bounded like every retry.
+            if !isObserved, routeRecords.contains(where: { $0.state == .pending }) {
+                scheduleRetry()
+            }
             return
         }
 

@@ -316,4 +316,22 @@ final class ExternalNavigationOrderTests: XCTestCase {
         assertNavigation(holds: [fixture.base], "closing the route closes the whole flow")
         XCTAssertEqual(coordinator.stack.value.count, 0)
     }
+
+    // MARK: - Closing screens nothing here is told about
+
+    /// Two strangers and no route: closing the top one is not announced to the coordinator by
+    /// anything — no probe on it, no proxy on a navigation controller somebody else made — and
+    /// the screen the next route goes onto has just been popped back to. The route recorded in
+    /// the completion has to go up on its own.
+    func testPopLastOverStrangers_thenARouteInTheCompletion_goesUpWithoutAnotherEvent() {
+        let first = pushStranger("first")
+        pushStranger("second")
+        let next = screen("next")
+
+        coordinator.popLast { [coordinator] in
+            coordinator?.route(.push, to: next, id: "next")
+        }
+
+        assertNavigation(holds: [fixture.base, first, next], "the route behind the pop went up")
+    }
 }
