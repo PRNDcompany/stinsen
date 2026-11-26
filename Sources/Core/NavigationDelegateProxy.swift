@@ -47,13 +47,30 @@ import UIKit
 ///   app or a library made is never touched; it is brought up to date on the next
 ///   navigation call or lifecycle signal, as before.
 ///
-/// ### Known hazard
+/// ### Handed back to itself
 ///
-/// `navigationController.delegate` reads back as the proxy, not as the app's delegate. An
-/// app that saves it to chain to later (`previous = nav.delegate`, then sets itself and
-/// forwards to `previous`) forwards to the proxy, which forwards to the app: a loop. The
-/// four explicit callbacks are not guarded against that on purpose — a guard that drops a
-/// forward while one is in flight also drops a legitimate nested navigation.
+/// `navigationController.delegate` reads back as the proxy, not as the app's delegate. A
+/// library that saves it to chain to later (`previous = nav.delegate`, then sets itself and
+/// forwards to `previous`) forwards to the proxy, which forwards to the library: a loop.
+/// The animators in the library's `AnimatorTransition` do exactly this for `willShow`,
+/// `didShow` and, in the interactive one, `animationControllerFor`.
+///
+/// So the proxy does not forward a call it is already forwarding. While one of those three
+/// is on its way to the delegate, the same call arriving again — same screens, same
+/// operation — returns at once: no second forward, no second `didShow` reconcile, and the
+/// delegate that bounced it hears it once. The check is on the call, not on the callback
+/// kind, because a delegate is allowed to navigate from inside `didShow`, and that arrives
+/// as a *different* call (another screen) that has to go through like any other. Only the
+/// synchronous stretch counts: once the forward has returned the call is over, and an
+/// identical one later is a new navigation.
+///
+/// `interactionControllerFor` is not guarded: nothing is known to hand it back, and an
+/// animator is not a call that has a screen to compare.
+///
+/// What the guard costs: while such a library holds the slot, the app's own delegate (the
+/// one the proxy forwarded to before) is not reached, because the bounce is dropped rather
+/// than passed on to it. That is what the library did to the app's delegate before the proxy
+/// existed too.
 final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
 
     /// Weak, as `UINavigationController.delegate` itself is: the app owns its delegate.
@@ -80,6 +97,32 @@ final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
     /// True while the proxy is putting itself back in the slot, so that its own write
     /// coming back through the observer is not read as somebody assigning the proxy.
     private var isPuttingItselfBack = false
+
+    /// A call being forwarded to the delegate right now. Two are equal when a delegate
+    /// handing the call back would be handing back this one.
+    private struct InFlight: Equatable {
+        enum Kind { case willShow, didShow, animationController }
+        let kind: Kind
+        let screens: [ObjectIdentifier]
+        /// `animated`, or the operation — whatever else is part of the call.
+        let detail: Int
+    }
+
+    /// Calls being forwarded, innermost last. More than one is legitimate: a delegate that
+    /// navigates from inside `didShow` starts another call before the first has returned.
+    private var inFlight: [InFlight] = []
+
+    /// Whether `call` may be forwarded. `false` means it is already on its way, and what is
+    /// arriving is the delegate handing it back to the proxy. Pair every `true` with `end()`.
+    private func begin(_ call: InFlight) -> Bool {
+        guard !inFlight.contains(call) else { return false }
+        inFlight.append(call)
+        return true
+    }
+
+    private func end() {
+        inFlight.removeLast()
+    }
 
     private init(didShow: @escaping @MainActor () -> Void) {
         self.didShow = didShow
@@ -190,6 +233,8 @@ final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
         willShow viewController: UIViewController,
         animated: Bool
     ) {
+        guard begin(InFlight(kind: .willShow, screens: [ObjectIdentifier(viewController)], detail: animated ? 1 : 0)) else { return }
+        defer { end() }
         forwardee?.navigationController?(navigationController, willShow: viewController, animated: animated)
     }
 
@@ -199,6 +244,10 @@ final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
         didShow viewController: UIViewController,
         animated: Bool
     ) {
+        // Before `didShow()`, not after: the reconcile belongs to the outer call, and a
+        // call handed back to us must not run it a second time.
+        guard begin(InFlight(kind: .didShow, screens: [ObjectIdentifier(viewController)], detail: animated ? 1 : 0)) else { return }
+        defer { end() }
         didShow()
         forwardee?.navigationController?(navigationController, didShow: viewController, animated: animated)
     }
@@ -210,7 +259,13 @@ final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
         from fromVC: UIViewController,
         to toVC: UIViewController
     ) -> (any UIViewControllerAnimatedTransitioning)? {
-        forwardee?.navigationController?(
+        guard begin(InFlight(
+            kind: .animationController,
+            screens: [ObjectIdentifier(fromVC), ObjectIdentifier(toVC)],
+            detail: operation.rawValue
+        )) else { return nil }
+        defer { end() }
+        return forwardee?.navigationController?(
             navigationController,
             animationControllerFor: operation,
             from: fromVC,
