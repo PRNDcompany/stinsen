@@ -154,9 +154,9 @@ final class NavigationHost {
     /// will. A jammed queue is worse than a rough transition: nothing would ever be
     /// presented again, silently.
     ///
-    /// It is also how long an app's presentation has to put its screen on screen after
-    /// returning without having done so, before that counts as a failure. The README states
-    /// this number; change them together.
+    /// It is also how long an app's presentation has to put its screen on screen, counted
+    /// from the moment it is started (the clock runs while its closure does), before that
+    /// counts as a failure. The README states this number; change them together.
     static let transitionTimeout: TimeInterval = 3
 
     /// `transitionTimeout`, shortened by tests that wait for it to run out. Nothing else
@@ -718,7 +718,7 @@ final class NavigationHost {
         case (nil, .noNavigationContainer):
             what = "there is no navigation container to push it onto"
         case (nil, .timedOut):
-            what = "its screen was not on screen \(transitionTimeoutForTesting)s after its presentation returned"
+            what = "its screen was not on screen \(transitionTimeoutForTesting)s after its presentation was started"
         }
         PresentationMisuse.report("""
             Stinsen: route \(record.route) failed to appear: \(what). It was removed and its \

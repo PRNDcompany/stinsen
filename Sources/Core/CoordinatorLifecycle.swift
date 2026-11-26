@@ -52,8 +52,8 @@ public enum ScreenPresentationFailure: Hashable, Sendable {
     /// was not called at all, so unlike `notOnScreenAfterPresent` nothing was handed to UIKit.
     case noNavigationContainer
     /// The presentation returned without the screen being in the hierarchy and it still was
-    /// not once the wait ran out. The wait is `NavigationHost.transitionTimeout`, which the
-    /// README states.
+    /// not once the wait ran out. The wait is `NavigationHost.transitionTimeout`, counted from
+    /// the moment the presentation was started, which the README states.
     case timedOut
 }
 
