@@ -27,6 +27,22 @@ import UIKit
 /// An app that sets `delegate` afterwards, or sets it to `nil`, is not fighting the proxy:
 /// the new value becomes the thing forwarded to, and the proxy goes back in the slot.
 ///
+/// ### Putting it back
+///
+/// The proxy is what `delegate` reads back as, so an app that borrows the slot saves the
+/// proxy (`previous = nav.delegate`), sets its own delegate, and later sets `previous`
+/// again. From the outside that is the proxy being assigned to its own slot, which is not
+/// how an app drops a delegate on purpose — it is the end of a borrow. So the proxy
+/// remembers what it was forwarding to each time a delegate replaces it, and when it is
+/// assigned again it goes back to the one it remembered. Without that the borrower's
+/// delegate would stay forwarded to for good, still picking the transitions after the
+/// borrower believed it had left.
+///
+/// The memory is a stack of weak references, in step with how borrows nest: the last one
+/// to take the slot is the first to give it back. A remembered delegate that has gone away
+/// in the meantime is skipped. Assigning the proxy when nothing was borrowed changes
+/// nothing.
+///
 /// - Note: The proxy is installed only on containers Stinsen creates itself. A container an
 ///   app or a library made is never touched; it is brought up to date on the next
 ///   navigation call or lifecycle signal, as before.
@@ -47,6 +63,23 @@ final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
     private let didShow: @MainActor () -> Void
 
     private var observation: NSKeyValueObservation?
+
+    /// What `forwardee` was before each delegate that replaced it, oldest first.
+    private var replaced: [Replaced] = []
+
+    /// One delegate the proxy used to forward to. Weak, for the same reason `forwardee` is.
+    private struct Replaced {
+        weak var delegate: (any UINavigationControllerDelegate)?
+        /// There was no delegate at all. Distinct from one that has since gone away, because
+        /// going back to "no delegate" is a result, and going back to a dead one is not.
+        let wasNone: Bool
+
+        var isGone: Bool { !wasNone && delegate == nil }
+    }
+
+    /// True while the proxy is putting itself back in the slot, so that its own write
+    /// coming back through the observer is not read as somebody assigning the proxy.
+    private var isPuttingItselfBack = false
 
     private init(didShow: @escaping @MainActor () -> Void) {
         self.didShow = didShow
@@ -90,13 +123,47 @@ final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
         // those once a library container opts in.
         proxy.observation = navigationController.observe(\.delegate, options: [.new]) { [weak proxy] navigation, change in
             guard let proxy else { return }
-            let replacement = change.newValue ?? nil
             // Our own write, coming back through the observer.
-            guard replacement !== proxy else { return }
-            proxy.forwardee = replacement
+            guard !proxy.isPuttingItselfBack else { return }
+            let replacement = change.newValue ?? nil
+            if replacement === proxy {
+                // Somebody handed back the proxy they saved: the borrow is over.
+                proxy.goBackToWhatWasReplaced()
+                return
+            }
+            proxy.remember(thenForwardTo: replacement)
+            proxy.isPuttingItselfBack = true
             navigation.delegate = proxy
+            proxy.isPuttingItselfBack = false
         }
         return proxy
+    }
+
+    /// Forwards to `delegate` from now on, and keeps what it was forwarding to for when the
+    /// proxy is handed back.
+    private func remember(thenForwardTo delegate: (any UINavigationControllerDelegate)?) {
+        // The same delegate set again (an app that assigns itself on every appearance) is
+        // not a new borrow, and recording it would only grow the stack.
+        let isSameAgain = delegate != nil && delegate === forwardee
+        if !isSameAgain {
+            replaced.removeAll { $0.isGone }
+            replaced.append(Replaced(delegate: forwardee, wasNone: forwardee == nil))
+        }
+        forwardee = delegate
+    }
+
+    /// Forwards to the delegate that was replaced most recently and is still around.
+    private func goBackToWhatWasReplaced() {
+        // Nothing was borrowed, so there is nothing to give back.
+        guard !replaced.isEmpty else { return }
+        while let last = replaced.popLast() {
+            if last.isGone { continue }
+            forwardee = last.delegate
+            return
+        }
+        // Everything it could go back to has gone away, which reads the same as the weak
+        // `delegate` of a controller whose delegate was released.
+        forwardee = nil
     }
 
     @MainActor
