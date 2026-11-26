@@ -189,14 +189,20 @@ final class TransitionArrivalTests: XCTestCase {
             coordinator.route(doesNothing, to: Text("dropped"), onDismiss: { dismissed += 1 })
         }
         XCTAssertEqual(coordinator.stack.value.count, 1, "not judged on the same call stack: it may be late")
+        coordinator.route(.push, to: Text("next"))
 
         fixture.settle(until: { !coordinator.failures.isEmpty }, timeout: 1.5)
 
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent])
         XCTAssertLessThan(Date().timeIntervalSince(started), NavigationHost.transitionTimeout,
                           "did not wait for the timeout")
-        XCTAssertEqual(dismissed, 1)
-        XCTAssertEqual(coordinator.stack.value.count, 0)
+        XCTAssertEqual(dismissed, 1, "onDismiss exactly once")
+        XCTAssertEqual(asserted.count, 1, "one report")
+        XCTAssertEqual(observed.count, 1)
+
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 }, timeout: 1.5)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 2, "and the next route went up")
+        XCTAssertEqual(coordinator.stack.value.count, 1, "only the next route is left")
     }
 
     /// A screen the app supplied is held by its record, so it is not provably gone, and a
