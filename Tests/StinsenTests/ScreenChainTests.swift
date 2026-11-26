@@ -419,6 +419,22 @@ final class ScreenChainTests: XCTestCase {
         XCTAssertEqual(slots, [.owner(index: 0), .foreign(unrelated)])
     }
 
+    /// What a coordinator that is this one's root shows is this one's own content, from the
+    /// start and whatever has been placed: not a stranger on its stack.
+    func testSlots_aScreenWatchedByTheCoordinatorsRootChild_isNotAPlace() {
+        let (nav, root) = navigationStack()
+        let rootChildHost = NavigationHost()
+        let content = watched(by: rootChildHost, label: "content")
+        nav.pushViewController(content, animated: false)
+
+        XCTAssertTrue(ScreenChain.slots(
+            for: ScreenChain.walk(from: root),
+            above: root,
+            owners: [],
+            contentHosts: [rootChildHost]
+        ).isEmpty)
+    }
+
     /// The same screen with no flows at all: nothing says it belongs to one.
     func testSlots_aWatchedScreenWithNoFlows_isAForeignPlace() {
         let (nav, root) = navigationStack()

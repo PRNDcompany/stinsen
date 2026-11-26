@@ -126,16 +126,21 @@ enum ScreenChain {
     /// the child coordinator's own and those of every coordinator beneath it. A screen is a
     /// flow's when one of those hosts is the one watching it, and only the flows of owners
     /// already placed count — a flow's screens come after the route that opened it.
+    ///
+    /// `contentHosts` is the same for what is the coordinator's own content rather than
+    /// something it opened: a coordinator that is its root. Its screens are there from the
+    /// start, so they count whatever has been placed.
     static func slots(
         for chain: [UIViewController],
         above base: UIViewController,
         owners: [UIViewController?],
-        flows: [[NavigationHost]] = []
+        flows: [[NavigationHost]] = [],
+        contentHosts: [NavigationHost] = []
     ) -> [Slot] {
         var out: [Slot] = []
         var placed = Set<Int>()
         var foreign: [UIViewController] = []
-        var flowHosts: [NavigationHost] = []
+        var flowHosts = contentHosts
 
         for screen in chain {
             if let match = owner(of: screen, in: owners) {

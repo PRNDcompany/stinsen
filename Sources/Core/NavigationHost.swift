@@ -68,7 +68,8 @@ final class NavigationHost {
             owners: routeRecords.map(\.viewController),
             flows: routeRecords.map { record in
                 record.childObject.map { Self.hosts(under: $0) } ?? []
-            }
+            },
+            contentHosts: rootHosts
         )
 
         var ordered: [RouteRecord] = []
@@ -404,6 +405,13 @@ final class NavigationHost {
         }
     }
 
+    /// The hosts of the coordinators this coordinator shows as its root. Their screens are its
+    /// own content, not strangers on its stack.
+    private var rootHosts: [NavigationHost] {
+        guard let navigation = owner as? any NavigationCoordinatable else { return [] }
+        return navigation.rootCoordinators.flatMap { Self.hosts(under: $0) }
+    }
+
     /// The coordinators this host's routes hold, as objects. Read without side effects.
     var childObjects: [AnyObject] {
         routeRecords.compactMap(\.childObject)
@@ -420,7 +428,8 @@ final class NavigationHost {
         let instance = coordinatorInstance(object: object)
         if let navigation = instance as? any NavigationCoordinatable {
             let host = navigation.unboundHost
-            return [host] + host.childObjects.flatMap { hosts(under: $0) }
+            let held = host.childObjects + navigation.rootCoordinators
+            return [host] + held.flatMap { hosts(under: $0) }
         }
         if let exposing = instance as? ChildCoordinatorExposing {
             return exposing.childCoordinators.flatMap { hosts(under: $0) }

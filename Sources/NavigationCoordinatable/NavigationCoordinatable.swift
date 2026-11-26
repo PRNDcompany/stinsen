@@ -242,6 +242,20 @@ public extension NavigationCoordinatable {
         stack.host
     }
 
+    /// The coordinators this one shows as its root, as objects. Read-only: nothing is set up.
+    internal var rootCoordinators: [AnyObject] {
+        guard let root = stack.root else { return [] }
+        return root.slots.compactMap { slot -> AnyObject? in
+            if let screen = slot.item.child as? Screen {
+                return screen.coordinatorValue.map { coordinatorInstance($0) }
+            }
+            if let coordinator = slot.item.child as? any Coordinatable {
+                return coordinatorInstance(coordinator)
+            }
+            return nil
+        }
+    }
+
     func customize(_ view: AnyView) -> some View {
         return view
     }
