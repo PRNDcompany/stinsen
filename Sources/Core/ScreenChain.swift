@@ -70,6 +70,56 @@ enum ScreenChain {
         }
     }
 
+    /// One place in the order the user would go back through.
+    enum Slot: Equatable {
+        /// The screen (or the flow it opened) that `owners[index]` produced.
+        case owner(index: Int)
+        /// A screen nothing here produced — an app's own push, a `.sheet` from inside a
+        /// screen. It has a place in the order and no route.
+        case foreign(UIViewController)
+    }
+
+    /// Lays `chain` out as slots: which of the caller's screens sit where, and what UIKit
+    /// put between them.
+    ///
+    /// `owners` is the route ↔ screen correspondence, in any order — the caller's
+    /// bookkeeping, not the order, which comes from `chain` alone. `nil` is a screen that
+    /// does not exist yet.
+    ///
+    /// A chain entry takes its place one of three ways:
+    ///
+    /// - **An owner's.** The entry is an owner's screen, wraps one, or sits inside one
+    ///   (a presented container with a navigation controller of its own). Everything
+    ///   that belongs to one owner is one slot, however many entries it spans.
+    /// - **Not a place at all.** The entry is the coordinator's own content (a
+    ///   `NavigationView` root inside `base`), or another Stinsen screen: a child
+    ///   coordinator's screens belong to the flow their parent's route opened, so closing
+    ///   that route closes them, and counting them as places would make `popLast` close
+    ///   half of a flow.
+    /// - **Foreign.** Anything else.
+    static func slots(
+        for chain: [UIViewController],
+        above base: UIViewController,
+        owners: [UIViewController?]
+    ) -> [Slot] {
+        var out: [Slot] = []
+        var placed = Set<Int>()
+
+        for screen in chain {
+            let match = owners.indices.first { index in
+                guard let owner = owners[index] else { return false }
+                return owner === screen || owner.isContained(in: screen) || screen.isContained(in: owner)
+            }
+            if let match {
+                if placed.insert(match).inserted { out.append(.owner(index: match)) }
+                continue
+            }
+            if screen.isContained(in: base) || screen.isStinsenScreen { continue }
+            out.append(.foreign(screen))
+        }
+        return out
+    }
+
     private static func append<S: Sequence<UIViewController>>(
         _ screens: S,
         to out: inout [UIViewController],
@@ -82,6 +132,30 @@ enum ScreenChain {
 }
 
 extension UIViewController {
+
+    /// Whether `ancestor` is somewhere above this view controller in containment.
+    ///
+    /// Containment only: a presentation is not a parent, so a screen presented from
+    /// another is not contained in it.
+    func isContained(in ancestor: UIViewController) -> Bool {
+        var current = parent
+        while let candidate = current {
+            if candidate === ancestor { return true }
+            current = candidate.parent
+        }
+        return false
+    }
+
+    /// Whether Stinsen is watching this screen, or is what this screen is.
+    ///
+    /// A lifecycle probe is a child view controller of the screen it watches, and a
+    /// library-owned container reports for itself. Either is the mark of a screen some
+    /// coordinator opened. Searched through descendants because a wrapped screen carries
+    /// its probe on the screen inside the wrapper.
+    var isStinsenScreen: Bool {
+        if self is ScreenLifecycleReporting { return true }
+        return children.contains { $0 is ScreenProbe || $0.isStinsenScreen }
+    }
 
     /// The ancestor (or self) that sits directly in `navigationController.viewControllers`.
     ///
