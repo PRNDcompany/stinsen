@@ -33,6 +33,14 @@
 //  Waits are conditions (`settle(until:)`). The fixed waits are in tests that assert
 //  nothing further happens, and say so.
 //
+//  The `...overAPopupWithoutNavigation_*` tests do not put a popup up. A bare XCTest host
+//  never finishes a present transition, so a popup over `HostFixture` stays `isBeingPresented`
+//  and the host waits for it instead of reaching the push. They run on `NavlessHostFixture`,
+//  an anchor that is the window's root with no navigation controller anywhere, so the
+//  frontmost screen is, as a popup would be, one that neither sits in nor holds one. The names
+//  are the original ones. That a popup covers a navigation controller underneath is
+//  `ScreenChainTests`' to say (`testNavigationContainer_*`).
+//
 //  Written without being built or run (the measurement queue). A test that fails when first
 //  run is to be read for what it asserts. The CurrentBehavior test's expected values are
 //  read from the code, not observed, and are the first thing to correct from a real run.
@@ -70,6 +78,8 @@ final class RevoltUISystemContractTests: XCTestCase {
 
     private var coordinator: ContractCoordinator!
     private var fixture: HostFixture!
+    /// Set by the tests that need a frontmost screen with no navigation container.
+    private var bare: NavlessHostFixture?
 
     private var asserted: [String] = []
     private var observed: [String] = []
@@ -97,6 +107,7 @@ final class RevoltUISystemContractTests: XCTestCase {
         PresentationMisuse.observer = originalObserver
         originalHandler = nil
         originalObserver = nil
+        bare = nil
         fixture = nil
         coordinator = nil
         super.tearDown()
@@ -125,27 +136,19 @@ final class RevoltUISystemContractTests: XCTestCase {
         return false
     }
 
-    /// Routes a popup (the copied `popupModal()`: it is a presented screen, not inside a
-    /// navigation controller and holding none) and waits until it is up and still. The
-    /// frontmost screen then has no navigation container, which is where a push cannot go.
+    /// Replaces the coordinator with one bound to an anchor that has no navigation controller
+    /// anywhere, and returns that anchor. The frontmost screen then has no navigation
+    /// container, which is where a push cannot go, and nothing is presented to wait for.
     @discardableResult
-    private func showPopupWithoutNavigation() -> UIViewController? {
-        coordinator.route(.popupModal(), to: Text("popup"), id: "popup")
-        settle(until: { self.record("popup")?.viewController != nil })
-        guard let popup = record("popup")?.viewController else {
-            XCTFail("the popup was never handed to UIKit. Reported: \(observed)")
-            return nil
-        }
-        settle(until: {
-            self.fixture.base.presentedViewController === popup
-                && popup.viewIfLoaded?.window != nil
-                && !popup.isBeingPresented
-                && self.coordinator.host.presentationContext() === popup
-        })
-        XCTAssertTrue(fixture.base.presentedViewController === popup, "precondition: the popup is up")
-        XCTAssertTrue(coordinator.host.presentationContext() === popup,
-                      "precondition: the core sees the popup as the frontmost screen, ready to present from")
-        return popup
+    private func useAnchorWithoutNavigation() -> UIViewController {
+        let fresh = ContractCoordinator()
+        let anchor = NavlessHostFixture(coordinator: fresh)
+        coordinator = fresh
+        bare = anchor
+        XCTAssertNil(anchor.base.navigationController, "precondition: the anchor sits in no navigation controller")
+        XCTAssertTrue(fresh.host.presentationContext() === anchor.base,
+                      "precondition: the core sees the anchor as the frontmost screen, ready to present from")
+        return anchor.base
     }
 
     /// Routes `content` through `presentation` as a push and waits until it is the top of
@@ -198,13 +201,14 @@ final class RevoltUISystemContractTests: XCTestCase {
     // MARK: - No navigation container: the closure is not called, and it is seen
 
     func testNewContractPush_overAPopupWithoutNavigation_isNotCalled_andFailsOnce_revoltCopy() {
-        guard let popup = showPopupWithoutNavigation() else { return }
+        let anchor = useAnchorWithoutNavigation()
         var pushCalls = 0
         var dismissed = 0
         let presentation: AnyPresentationType = AnyPresentationType.pushNewContract(onPush: { _ in pushCalls += 1 })
 
         coordinator.route(presentation, to: Text("nowhere"), id: "nowhere", onDismiss: { dismissed += 1 })
-        settle(until: { dismissed == 1 })
+        // The failure is carried out a turn after the call returns, so it is waited for.
+        settle(until: { dismissed == 1 && !self.coordinator.failures.isEmpty })
 
         XCTAssertEqual(pushCalls, 0, "the closure was never called")
         XCTAssertEqual(NearestNavigationSearchCount.calls, 0, "and nothing searched either")
@@ -215,10 +219,8 @@ final class RevoltUISystemContractTests: XCTestCase {
         XCTAssertEqual(observed.count, 1)
         XCTAssertTrue(asserted.first?.contains("UINavigationController") == true,
                       "and says what is missing: \(asserted.first ?? "")")
-        XCTAssertEqual(navigation.viewControllers.count, 1,
-                       "nothing was pushed onto the navigation controller the popup covers")
-        XCTAssertEqual(coordinator.stack.value.count, 1, "only the popup is left on the books")
-        XCTAssertTrue(fixture.base.presentedViewController === popup)
+        XCTAssertNil(anchor.presentedViewController, "nothing was put up instead")
+        XCTAssertEqual(coordinator.stack.value.count, 0, "the failed route is off the books")
 
         // Not a second time, whichever path comes along next.
         settle(for: 0.3)   // asserting that nothing further happens
@@ -229,25 +231,27 @@ final class RevoltUISystemContractTests: XCTestCase {
     }
 
     func testNewContractPush_overAPopupWithoutNavigation_letsTheNextRouteGoUp_revoltCopy() {
-        guard let popup = showPopupWithoutNavigation() else { return }
+        let anchor = useAnchorWithoutNavigation()
         var dismissed = 0
 
         coordinator.route(.pushNewContract(), to: Text("nowhere"), id: "nowhere", onDismiss: { dismissed += 1 })
         coordinator.route(.sheet(), to: Text("next"), id: "next")
-        settle(until: { popup.presentedViewController != nil })
+        // `presentedViewController` is set when `present` is called, not when the transition
+        // ends, which a bare host never reports.
+        settle(until: { anchor.presentedViewController != nil })
 
         XCTAssertEqual(dismissed, 1)
-        XCTAssertNotNil(popup.presentedViewController,
-                        "the route behind the failed one went up, on the popup")
-        XCTAssertEqual(coordinator.failures.count, 1)
+        XCTAssertNotNil(anchor.presentedViewController,
+                        "the route behind the failed one went up")
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
         XCTAssertNotNil(record("next")?.viewController)
         XCTAssertNil(record("nowhere"), "the failed route is off the books")
     }
 
     // MARK: - The old constructor, in the same situation (CurrentBehavior)
 
-    /// Pins what the app's own `push()` does today when the frontmost screen is a popup with
-    /// no navigation controller. It is the other half of the test above, and the answer to
+    /// Pins what the app's own `push()` does today when the frontmost screen has no navigation
+    /// controller (a popup, in the app; here an anchor with none, see the file header). It is the other half of the test above, and the answer to
     /// "what gets better when RevoltUISystem moves": the closure **is** called, runs its own
     /// search (once), finds nothing and returns without a word. The core does not hear that
     /// it failed; it finds out only because the screen never arrives, and so reports a
@@ -262,7 +266,7 @@ final class RevoltUISystemContractTests: XCTestCase {
     /// reason is `.timedOut` instead, something held the screen until the watchdog: change the
     /// value, and say so in the report.
     func testOldPush_overAPopupWithoutNavigation_CurrentBehavior_revoltCopy() {
-        guard let popup = showPopupWithoutNavigation() else { return }
+        let anchor = useAnchorWithoutNavigation()
         coordinator.host.transitionTimeoutForTesting = 0.5
         NearestNavigationSearchCount.calls = 0
         var dismissed = 0
@@ -289,9 +293,8 @@ final class RevoltUISystemContractTests: XCTestCase {
         XCTAssertFalse(asserted.first?.contains("is not inside a UINavigationController") == true,
                        "but not for the reason: nothing says a navigation controller was missing")
         XCTAssertEqual(NearestNavigationSearchCount.calls, 1, "searched once, not again")
-        XCTAssertEqual(navigation.viewControllers.count, 1, "nothing was pushed anywhere")
-        XCTAssertEqual(coordinator.stack.value.count, 1, "only the popup is left on the books")
-        XCTAssertTrue(fixture.base.presentedViewController === popup)
+        XCTAssertNil(anchor.presentedViewController, "nothing was put up anywhere")
+        XCTAssertEqual(coordinator.stack.value.count, 0, "the failed route is off the books")
     }
 
     // MARK: - Erased twice
