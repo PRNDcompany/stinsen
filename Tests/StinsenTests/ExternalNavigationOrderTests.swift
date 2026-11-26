@@ -91,9 +91,29 @@ final class ExternalNavigationOrderTests: XCTestCase {
         return stranger
     }
 
+    /// Pops the top screen on the navigation controller itself, and waits until UIKit has
+    /// let go of it — the coordinator judges "still alive" by whether a screen is attached
+    /// to anything, so asking before then would find it alive.
     private func popOutsideTheCoordinator() {
-        navigation.popViewController(animated: false)
+        guard let popped = navigation.popViewController(animated: false) else {
+            return XCTFail("nothing to pop")
+        }
         fixture.window.layoutIfNeeded()
+        fixture.settle(until: { !popped.isAttachedToHierarchy })
+        XCTAssertFalse(popped.isAttachedToHierarchy, "\(popped.title ?? "screen") is still attached after the pop")
+    }
+
+    /// Waits for a screen the coordinator was asked to open to reach the top, when the
+    /// test was not the one holding its view controller.
+    @discardableResult
+    private func settleOnNewTop(depth: Int) -> UIViewController? {
+        fixture.settle(until: { self.navigation.viewControllers.count == depth })
+        guard let top = navigation.topViewController, navigation.viewControllers.count == depth else {
+            XCTFail("the stack never reached \(depth) screens: \(titles)")
+            return nil
+        }
+        settle(onTop: top)
+        return top
     }
 
     private func assertNavigation(
@@ -189,11 +209,10 @@ final class ExternalNavigationOrderTests: XCTestCase {
 
     func testStrangerAboveARoute_thenPushAndFocusFirst_closesTheStrangerToo() throws {
         coordinator.route(to: \.detailView)
-        fixture.settle(until: { self.navigation.viewControllers.count == 2 && self.navigation.transitionCoordinator == nil })
-        let detail = try XCTUnwrap(navigation.topViewController)
+        let detail = try XCTUnwrap(settleOnNewTop(depth: 2))
         pushStranger()
         coordinator.route(to: \.secondDetailView)
-        fixture.settle(until: { self.navigation.viewControllers.count == 4 && self.navigation.transitionCoordinator == nil })
+        _ = try XCTUnwrap(settleOnNewTop(depth: 4))
 
         try coordinator.focusFirst(\.detailView)
 

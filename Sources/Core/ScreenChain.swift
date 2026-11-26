@@ -104,20 +104,33 @@ enum ScreenChain {
     ) -> [Slot] {
         var out: [Slot] = []
         var placed = Set<Int>()
+        var foreign: [UIViewController] = []
 
         for screen in chain {
-            let match = owners.indices.first { index in
-                guard let owner = owners[index] else { return false }
-                return owner === screen || owner.isContained(in: screen) || screen.isContained(in: owner)
-            }
-            if let match {
+            if let match = owner(of: screen, in: owners) {
                 if placed.insert(match).inserted { out.append(.owner(index: match)) }
                 continue
             }
             if screen.isContained(in: base) || screen.isStinsenScreen { continue }
+            // Inside a foreign screen that holds a navigation controller of its own (a
+            // sheet around a `NavigationStack`): the walk reports the screen and what is
+            // inside it, which is one place to go back through, not two.
+            if foreign.contains(where: { screen.isContained(in: $0) }) { continue }
+            foreign.append(screen)
             out.append(.foreign(screen))
         }
         return out
+    }
+
+    /// The owner `screen` belongs to. An owner whose screen *is* this entry wins over one
+    /// that merely contains it, so a screen nested inside an earlier owner's container does
+    /// not get attributed to that owner just because it comes first.
+    private static func owner(of screen: UIViewController, in owners: [UIViewController?]) -> Int? {
+        if let exact = owners.firstIndex(where: { $0 === screen }) { return exact }
+        return owners.indices.first { index in
+            guard let owner = owners[index] else { return false }
+            return owner.isContained(in: screen) || screen.isContained(in: owner)
+        }
     }
 
     private static func append<S: Sequence<UIViewController>>(
