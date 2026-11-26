@@ -13,6 +13,10 @@
 //
 //  Tests that wait for the timeout shorten it on the host rather than wait three seconds.
 //
+//  `testTwoAnimatedPresents_goOneAtATime` moved, body unchanged, to
+//  `Examples/App/HostedTests/TransitionArrivalTests.swift`: it waits for a present transition
+//  to finish, which a bare XCTest host never does.
+//
 //  Some of these rest on what UIKit does the instant a push or present returns, which
 //  `ArrivalMeasurementTests` measures. Where a test depends on one of those readings it
 //  says so, so a failure can be traced to the reading and not to the design.
@@ -90,16 +94,6 @@ final class TransitionArrivalTests: XCTestCase {
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
             present: { parent, viewController in
                 parent.navigationController?.pushViewController(viewController, animated: true)
-            },
-            dismiss: { _ in }
-        )
-    }
-
-    private func animatedPresent() -> AnyPresentationType {
-        AnyPresentationType(
-            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-            present: { parent, viewController in
-                parent.present(viewController, animated: true)
             },
             dismiss: { _ in }
         )
@@ -513,25 +507,6 @@ final class TransitionArrivalTests: XCTestCase {
         fixture.settle(until: { fixture.navigation.viewControllers.count == 3 })
 
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3, "and the second follows")
-        XCTAssertTrue(coordinator.failures.isEmpty)
-    }
-
-    func testTwoAnimatedPresents_goOneAtATime() {
-        let coordinator = makeCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        let present = animatedPresent()
-
-        coordinator.route(present, to: Text("first"))
-        coordinator.route(present, to: Text("second"))
-
-        let first = fixture.base.presentedViewController
-        XCTAssertNotNil(first, "the first was presented")
-        XCTAssertNil(first?.presentedViewController, "the second was not handed over on top of it")
-        XCTAssertEqual(coordinator.stack.value.map(\.state), [.live, .pending])
-
-        fixture.settle(until: { first?.presentedViewController != nil })
-
-        XCTAssertNotNil(first?.presentedViewController, "and follows once the first is over")
         XCTAssertTrue(coordinator.failures.isEmpty)
     }
 }
