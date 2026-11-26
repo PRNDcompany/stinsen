@@ -21,6 +21,10 @@
 //  else would be noticed by the probe in either container and prove nothing about the
 //  proxy.
 //
+//  The tests that put a real sheet or modal up and wait for it to arrive moved, bodies
+//  unchanged, to `Examples/App/HostedTests/MixedNavigationTests.swift`: a bare XCTest host
+//  never finishes a present transition, and the app host does.
+//
 //  Waits are conditions (`settle(until:)`), never durations: a fixed wait is a bet on how
 //  busy the machine is. The one place a short timeout is used on purpose is a test that
 //  asserts nothing happened, which can only ever be "nothing happened for a while".
@@ -86,21 +90,6 @@ private final class StubAnimator: NSObject, UIViewControllerAnimatedTransitionin
 private final class OrientationDelegate: NSObject, UINavigationControllerDelegate {
     func navigationControllerSupportedInterfaceOrientations(_ navigationController: UINavigationController) -> UIInterfaceOrientationMask {
         .landscapeLeft
-    }
-}
-
-/// Carries `@Environment(\.dismiss)` out of the view it belongs to.
-@MainActor
-private final class DismissHandoff {
-    var dismiss: (() -> Void)?
-}
-
-private struct DismissingScreen: View {
-    @Environment(\.dismiss) private var dismiss
-    let handoff: DismissHandoff
-
-    var body: some View {
-        Text("modal").onAppear { handoff.dismiss = { dismiss() } }
     }
 }
 
@@ -446,44 +435,6 @@ final class MixedNavigationTests: XCTestCase {
 
     // MARK: - A sheet the coordinator did not open
 
-    func testSheetOverARoute_popLast_closesOnlyTheSheet() {
-        makeRig(.stinsen)
-        var aFired = 0, bFired = 0
-        let a = push(screen("a"), id: "a", onDismiss: { aFired += 1 })
-        let b = push(screen("b"), id: "b", onDismiss: { bFired += 1 })
-        let sheet = presentSheet(from: b)
-
-        coordinator.popLast()
-        settle(until: { sheet.presentingViewController == nil && !sheet.isBeingDismissed })
-
-        XCTAssertNil(sheet.presentingViewController, "the sheet was the top screen, so it is what popLast closed")
-        XCTAssertTrue(navigation.viewControllers.elementsEqual([rig.base, a, b], by: ===), "[\(titles)]")
-        XCTAssertEqual(aFired, 0)
-        XCTAssertEqual(bFired, 0, "b was never asked to close")
-        XCTAssertEqual(coordinator.stack.value.map(\.route.name), ["a", "b"])
-    }
-
-    func testSheetOverARoute_popToRoot_closesTheSheetAndEveryRoute() {
-        makeRig(.stinsen)
-        var aFired = 0, bFired = 0
-        push(screen("a"), id: "a", onDismiss: { aFired += 1 })
-        let b = push(screen("b"), id: "b", onDismiss: { bFired += 1 })
-        let sheet = presentSheet(from: b)
-
-        coordinator.popToRoot()
-        settle(until: {
-            sheet.presentingViewController == nil
-                && self.navigation.viewControllers.count == 1
-                && self.navigation.transitionCoordinator == nil
-        })
-
-        XCTAssertNil(sheet.presentingViewController)
-        XCTAssertTrue(navigation.viewControllers.elementsEqual([rig.base], by: ===), "[\(titles)]")
-        XCTAssertEqual(aFired, 1)
-        XCTAssertEqual(bFired, 1)
-        XCTAssertTrue(coordinator.stack.value.isEmpty)
-    }
-
     func testSheetOverARoute_currentRouteKeyIsUnknown_andTheRouteIsStillInTheStack() {
         makeRig(.stinsen)
         coordinator.route(to: \.detailView)
@@ -576,21 +527,5 @@ final class MixedNavigationTests: XCTestCase {
 
         modal.presentingViewController?.dismiss(animated: false)
         assertClosedExactlyOnce(fired: { fired }, after: "UIKit dismiss")
-    }
-
-    /// The real thing. It differs from the UIKit test only in who calls `dismiss`: SwiftUI
-    /// asks the hosting controller's presenter on the screen's behalf.
-    func testModalScreen_dismissedThroughEnvironmentDismiss_firesOnDismissOnce() {
-        makeRig(.stinsen)
-        var fired = 0
-        let handoff = DismissHandoff()
-        guard let modal = routeModalAndWaitForIt(onDismiss: { fired += 1 }, content: DismissingScreen(handoff: handoff)) else { return }
-        settle(until: { handoff.dismiss != nil })
-        XCTAssertNotNil(handoff.dismiss, "the view never appeared, so there is no dismiss action to call")
-
-        handoff.dismiss?()
-        settle(until: { modal.presentingViewController == nil })
-        XCTAssertNil(modal.presentingViewController, "SwiftUI closed the modal")
-        assertClosedExactlyOnce(fired: { fired }, after: "environment dismiss")
     }
 }
