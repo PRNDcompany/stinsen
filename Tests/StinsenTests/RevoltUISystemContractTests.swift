@@ -71,6 +71,30 @@ private final class ContractCoordinator: NavigationCoordinatable, CoordinatorLif
     }
 }
 
+/// A window, and inside it the navigation controller the coordinator made for itself — the
+/// one that carries Stinsen's delegate proxy.
+@MainActor
+private final class StinsenContainerRig {
+    let coordinator = ContractCoordinator()
+    let window: UIWindow
+    let navigation: UINavigationController
+
+    var base: UIViewController { navigation.viewControllers[0] }
+
+    init() {
+        navigation = coordinator.navigationController()
+        window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        navigation.loadViewIfNeeded()
+        window.layoutIfNeeded()
+    }
+
+    deinit {
+        window.isHidden = true
+    }
+}
+
 // MARK: - Tests
 
 @MainActor
@@ -80,6 +104,8 @@ final class RevoltUISystemContractTests: XCTestCase {
     private var fixture: HostFixture!
     /// Set by the tests that need a frontmost screen with no navigation container.
     private var bare: NavlessHostFixture?
+    /// Set by the tests that need the navigation controller Stinsen makes, with its proxy.
+    private var stinsen: StinsenContainerRig?
 
     private var asserted: [String] = []
     private var observed: [String] = []
@@ -108,6 +134,7 @@ final class RevoltUISystemContractTests: XCTestCase {
         originalHandler = nil
         originalObserver = nil
         bare = nil
+        stinsen = nil
         fixture = nil
         coordinator = nil
         super.tearDown()
@@ -115,7 +142,8 @@ final class RevoltUISystemContractTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private var navigation: UINavigationController { fixture.navigation }
+    private var navigation: UINavigationController { stinsen?.navigation ?? fixture.navigation }
+    private var window: UIWindow { stinsen?.window ?? fixture.window }
 
     private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
         fixture.settle(until: condition, timeout: timeout)
@@ -134,6 +162,16 @@ final class RevoltUISystemContractTests: XCTestCase {
     private func isPushShaped(_ presentation: AnyPresentationType) -> Bool {
         if case .navigationContainer = presentation.target { return true }
         return false
+    }
+
+    /// Replaces the coordinator with one inside the navigation controller it made for itself,
+    /// the container that has Stinsen's delegate proxy and so notices a pop from outside.
+    private func useStinsenContainer() {
+        let rig = StinsenContainerRig()
+        stinsen = rig
+        coordinator = rig.coordinator
+        settle(until: { rig.base.viewIfLoaded?.window != nil })
+        XCTAssertNotNil(rig.base.viewIfLoaded?.window, "the rig never reached a window")
     }
 
     /// Replaces the coordinator with one bound to an anchor that has no navigation controller
@@ -328,25 +366,41 @@ final class RevoltUISystemContractTests: XCTestCase {
 
     // MARK: - Promise 3: onDismiss exactly once
 
-    func testNewContractPush_closedFromOutside_firesOnDismissOnce_revoltCopy() {
+    /// Closed from outside in the container Stinsen made, where its delegate proxy notices the
+    /// pop at once; `inPlainContainer` closes it in one Stinsen did not make, where nothing
+    /// notices until the coordinator is next called.
+    private func assertClosedFromOutside(inPlainContainer: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        if !inPlainContainer { useStinsenContainer() }
         var fired = 0
         guard let screen = pushScreen(.pushNewContract(), id: "outside", onDismiss: { fired += 1 }) else { return }
 
         navigation.popViewController(animated: false)
-        fixture.window.layoutIfNeeded()
+        window.layoutIfNeeded()
         settle(until: { !screen.isAttachedToHierarchy })
-        XCTAssertFalse(screen.isAttachedToHierarchy, "the popped screen is still attached")
+        XCTAssertFalse(screen.isAttachedToHierarchy, "the popped screen is still attached", file: file, line: line)
+        if inPlainContainer {
+            // Nothing told the coordinator. The next navigation call brings it up to date.
+            coordinator.popToRoot()
+        }
         settle(until: { fired > 0 })
-        XCTAssertEqual(fired, 1, "popped from outside: onDismiss once")
+        XCTAssertEqual(fired, 1, "popped from outside: onDismiss once", file: file, line: line)
 
         // Whichever path comes along next does not report it again.
         coordinator.host.reconcile()
         coordinator.host.reconcile()
         coordinator.popToRoot()
         settle(for: 0.3)   // asserting that nothing further happens
-        XCTAssertEqual(fired, 1, "later calls did not run onDismiss again")
-        XCTAssertEqual(coordinator.stack.value.count, 0)
-        XCTAssertTrue(observed.isEmpty, "closing from outside was reported as a failure: \(observed)")
+        XCTAssertEqual(fired, 1, "later calls did not run onDismiss again", file: file, line: line)
+        XCTAssertEqual(coordinator.stack.value.count, 0, file: file, line: line)
+        XCTAssertTrue(observed.isEmpty, "closing from outside was reported as a failure: \(observed)", file: file, line: line)
+    }
+
+    func testNewContractPush_closedFromOutside_firesOnDismissOnce_revoltCopy() {
+        assertClosedFromOutside(inPlainContainer: false)
+    }
+
+    func testNewContractPush_closedFromOutside_inAPlainContainer_firesOnDismissOnceAfterTheNextCall_revoltCopy() {
+        assertClosedFromOutside(inPlainContainer: true)
     }
 
     func testNewContractPush_closedByTheCoordinator_firesOnDismissOnce_revoltCopy() {
