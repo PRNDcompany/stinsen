@@ -12,8 +12,9 @@ import UIKit
 ///
 /// The division of labour is deliberate:
 ///
-/// - `liveRecords()` **derives** and never mutates, so reads (`currentRoute`,
-///   `isInStack`) cannot go stale and cannot have side effects.
+/// - Reads (`currentRoute`, `isInStack`) **derive** and never mutate, so they cannot go
+///   stale and cannot have side effects. `currentRoute` reads `currentRecord()`, the top of
+///   `records` (UIKit's order), and `isInStack` reads `liveRecords()`.
 /// - `reconcile()` **commits** that derivation and fires callbacks, and is only called
 ///   from mutating operations and lifecycle signals.
 @MainActor
@@ -211,17 +212,6 @@ final class NavigationHost {
             guard let viewController = record.viewController else { return false }
             return viewController.isAttachedToHierarchy
         }
-    }
-
-    /// What is on screen that this coordinator opened, in the order UIKit holds it.
-    ///
-    /// `liveRecords()` filtered to the same order `records` uses, so a read that asks "is
-    /// this route on screen" or "which one is on top" answers for what the user sees rather
-    /// than for the order the routes were requested in. Screens this coordinator did not
-    /// open are not in it: nothing can ask for them by route.
-    func liveRecordsInChainOrder() -> [RouteRecord] {
-        let alive = Set(liveRecords().map(\.id))
-        return records.filter { alive.contains($0.id) }
     }
 
     /// The record of the top screen, or `nil` when there is none or when the top screen is

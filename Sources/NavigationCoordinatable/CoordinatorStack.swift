@@ -31,7 +31,9 @@ public class CoordinatorStack<T: NavigationCoordinatable> {
     let initialInput: Any?
     var root: NavigationRoot!
 
-    /// Every screen this coordinator has opened, in the order UIKit holds them.
+    /// This coordinator's flow, in the order UIKit holds it: every screen it has opened, and a
+    /// stand-in with no route for each screen it did not open (an app's own push, another
+    /// coordinator's screen) that sits among them.
     ///
     /// Includes screens that have been recorded but not yet presented — routing before
     /// the first render is legitimate, and pretending those do not exist would make
@@ -64,7 +66,7 @@ public extension CoordinatorStack {
     /// Whether a declared route is currently on screen.
     func isInStack(_ keyPath: AnyKeyPath) -> Bool {
         let key = RouteKey.declared(keyPath)
-        return host.liveRecordsInChainOrder().contains { $0.route == key }
+        return host.liveRecords().contains { $0.route == key }
     }
 
     /**
@@ -83,7 +85,7 @@ public extension CoordinatorStack {
      */
     @available(*, deprecated, message: "Use isInStack(_ keyPath: AnyKeyPath) — hashes can collide")
     func isInStack(_ keyPathHash: Int) -> Bool {
-        host.liveRecordsInChainOrder().contains { $0.keyPath == keyPathHash }
+        host.liveRecords().contains { $0.keyPath == keyPathHash }
     }
 }
 
