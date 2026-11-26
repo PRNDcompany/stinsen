@@ -5,9 +5,10 @@ import os
 
 /// Where the core puts a screen of this presentation.
 ///
-/// Decided by the initialiser alone and stored on `AnyPresentationType`, like `isBuiltIn`.
-/// It is not a protocol requirement: the public `PresentationType` protocol gains nothing,
-/// so no conformer is affected and the app cannot spell this value.
+/// Decided when the value is made and stored on `AnyPresentationType`, like `isBuiltIn`: by
+/// the public initialisers, and by `builtIn(...)` for the library's own. Nothing sets it
+/// afterwards. It is not a protocol requirement: the public `PresentationType` protocol
+/// gains nothing, so no conformer is affected and the app cannot spell this value.
 enum PresentationTarget {
     /// The frontmost screen, which is what `present:` has always been handed.
     case frontmostScreen
@@ -200,10 +201,12 @@ extension AnyPresentationType {
     private static func builtIn(
         make: @escaping (AnyView, @escaping () -> Void) -> UIViewController,
         present: @escaping (UIViewController, UIViewController) -> Void,
-        kind: PresentationKind
+        kind: PresentationKind,
+        target: PresentationTarget = .frontmostScreen
     ) -> AnyPresentationType {
         var presentation = AnyPresentationType(make: make, present: present, kind: kind)
         presentation.isBuiltIn = true
+        presentation.target = target
         return presentation
     }
 
@@ -214,7 +217,7 @@ extension AnyPresentationType {
     /// push through `parent.navigationController`, which is a second rule for where a push
     /// goes, and when the frontmost screen had no navigation controller it did nothing.
     public static var push: AnyPresentationType {
-        var presentation = AnyPresentationType(UIKitPresentation(
+        builtIn(
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
             present: { _, viewController in
                 PresentationMisuse.report("""
@@ -224,13 +227,11 @@ extension AnyPresentationType {
                     `parent.navigationController`.
                     """)
             },
-            kind: .push
-        ))
-        presentation.isBuiltIn = true
-        presentation.target = .navigationContainer(push: { navigationController, viewController in
-            navigationController.pushViewController(viewController, animated: true)
-        })
-        return presentation
+            kind: .push,
+            target: .navigationContainer(push: { navigationController, viewController in
+                navigationController.pushViewController(viewController, animated: true)
+            })
+        )
     }
 
     /// Modal presentation.
