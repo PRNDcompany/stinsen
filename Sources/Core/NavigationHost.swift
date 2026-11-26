@@ -131,6 +131,12 @@ final class NavigationHost {
     /// The screen whose arrival ends the current transition.
     private weak var transitionScreen: UIViewController?
 
+    /// The record whose arrival the current transition is waiting for, if it is waiting for
+    /// one. By identity rather than through `transitionScreen`, because the screen is the
+    /// one thing that may no longer exist: a presentation that dropped it leaves a record
+    /// behind and nothing to find it by.
+    private var transitionRecordID: UUID?
+
     /// What to run when the current transition finishes.
     ///
     /// Held here rather than threaded through the teardown because the teardown is not
@@ -140,7 +146,15 @@ final class NavigationHost {
     /// How long to wait for a transition to report completion before assuming it never
     /// will. A jammed queue is worse than a rough transition: nothing would ever be
     /// presented again, silently.
-    private static let transitionTimeout: TimeInterval = 3
+    ///
+    /// It is also how long an app's presentation has to put its screen on screen after
+    /// returning without having done so, before that counts as a failure. The README states
+    /// this number; change them together.
+    static let transitionTimeout: TimeInterval = 3
+
+    /// `transitionTimeout`, shortened by tests that wait for it to run out. Nothing else
+    /// writes it.
+    var transitionTimeoutForTesting: TimeInterval = NavigationHost.transitionTimeout
 
     /// How long to wait before re-checking a context that was busy.
     private static let retryInterval: TimeInterval = 0.05
@@ -409,10 +423,17 @@ final class NavigationHost {
             // transitions in one run loop turn, which is what it discards.
             guard transitionToken == nil else { return }
             if routeRecords[index].state == .pending {
+                let id = routeRecords[index].id
                 // Stop at the first one that cannot go up yet. Skipping ahead would put
                 // a later screen on before an earlier one, and the earlier one's context
                 // is the later one's parent.
                 guard present(at: index) else { return }
+                // A screen that failed to arrive was removed from here, and the one behind
+                // it has slid into its place: it is next, not skipped.
+                if let current = routeRecords.firstIndex(where: { $0.id == id }) {
+                    index = current + 1
+                }
+                continue
             }
             index += 1
         }
@@ -472,8 +493,6 @@ final class NavigationHost {
 
         let record = routeRecords[index]
 
-        warnIfPushIsImpossible(record, context: context)
-
         // A view controller the app supplied is presented as it is; only SwiftUI content
         // is built into one.
         let viewController = record.content.makeViewController(using: record.presentation)
@@ -502,9 +521,9 @@ final class NavigationHost {
         // controller is not in a window yet within the same call stack. That is the
         // accidental protection this whole refactor keeps replacing with a deliberate
         // one, so the ordering is fixed rather than relied upon.
-        beginTransition(endingWhen: viewController)
-
         let id = record.id
+        let token = beginTransition(endingWhen: viewController, recordID: id)
+
         record.presentation.presented(
             parent: context,
             content: viewController,
@@ -516,34 +535,183 @@ final class NavigationHost {
             // not simply ignored.
             onDismissed: { [weak self] in self?.reconcile() }
         )
+        judgeArrival(of: id, screen: viewController, context: context, token: token)
         return true
+    }
+
+    // MARK: - Arrival
+
+    /// Reads UIKit now that the presentation has returned, and decides what the queue is
+    /// still waiting for.
+    ///
+    /// The question is asked of UIKit, not of the presentation: an app's closure cannot say
+    /// whether it worked, and one that was never going to would otherwise hold the queue
+    /// until the watchdog and then leave its record `.presenting` for good.
+    ///
+    /// - A screen that is in the hierarchy has arrived. Whether the animation is over is a
+    ///   separate question, answered by `awaitEndOfAnimation`.
+    /// - A screen of the library's own presentations is in the hierarchy by the time its
+    ///   closure returns, because the closure is ours and does nothing else. If it is not,
+    ///   it will not be: fail now.
+    /// - A screen of an app's presentation that is not there yet may be late — the closure
+    ///   is allowed to take its time — and from the outside "late" and "never" look the same
+    ///   until the wait runs out. The one exception is a screen nobody holds any more: it
+    ///   cannot arrive, and `releasedScreenCheck` says so a run loop turn later.
+    private func judgeArrival(of id: UUID, screen: UIViewController, context: UIViewController, token: UUID) {
+        // The presentation may have navigated, or its screen may have announced itself
+        // before it returned. Either already settled this transition, and a screen that
+        // announced itself is a screen that arrived.
+        guard transitionToken == token,
+              let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
+
+        if screen.isAttachedToHierarchy {
+            routeRecords[index].state = .live
+            awaitEndOfAnimation(of: screen, context: context, token: token)
+            return
+        }
+
+        if routeRecords[index].isBuiltIn {
+            var hint = ""
+            if routeRecords[index].kind == .push, context.navigationController == nil {
+                hint = """
+                    \(type(of: context)) is not inside a UINavigationController, so there is \
+                    nothing to push onto. Wrap the coordinator in a NavigationViewCoordinator, \
+                    or present it modally instead.
+                    """
+            }
+            fail(id, reason: .notOnScreenAfterPresent, hint: hint)
+            return
+        }
+
+        releasedScreenCheck(of: id, token: token)
+    }
+
+    /// A run loop turn after an app's presentation returned: is anything still holding the
+    /// screen it was handed?
+    ///
+    /// The record's reference is weak, and for SwiftUI content nothing else of ours holds
+    /// the view controller the presentation was given. So a presentation that means to
+    /// show it later has to keep it, and one that kept nothing has dropped it — which no
+    /// amount of waiting can undo. A turn later rather than at the return, because the
+    /// caller's own references and the autorelease pool are still alive at the return.
+    ///
+    /// A screen the app supplied is held by its record, so it never reads as released and
+    /// waits out the timeout like any other late one.
+    private func releasedScreenCheck(of id: UUID, token: UUID) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.transitionToken == token,
+                  let index = self.routeRecords.firstIndex(where: { $0.id == id }),
+                  self.routeRecords[index].state == .presenting,
+                  self.routeRecords[index].viewController == nil else { return }
+            self.fail(id, reason: .notOnScreenAfterPresent, hint: """
+                Nothing holds the view controller the presentation was given, so it can no \
+                longer be shown.
+                """)
+        }
+    }
+
+    /// Asks UIKit to say when the animation is over, if it is running one.
+    ///
+    /// Only a coordinator that exists counts. Right after a push returns UIKit has often not
+    /// started the transition, and `nil` there means "not yet", not "finished" — treating it
+    /// as finished is how the next push gets discarded. So with no coordinator the screen's
+    /// own appearance, reported by its probe, is still what ends the transition.
+    private func awaitEndOfAnimation(of screen: UIViewController, context: UIViewController, token: UUID) {
+        guard let coordinator = screen.transitionCoordinator ?? context.transitionCoordinator else { return }
+        coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            self?.endTransition(token)
+        }
+    }
+
+    /// Takes a screen that never arrived off the books, and says so.
+    ///
+    /// The record goes, its `onDismiss` runs exactly once — the record is no longer anywhere
+    /// a reconcile or a teardown could run it a second time — and the queue moves on. Not
+    /// `release(_:)`: that reports a screen *disappearing*, and this one never appeared.
+    ///
+    /// Reported in release builds too. A route that silently does nothing is the failure
+    /// nobody can find.
+    private func fail(_ id: UUID, reason: ScreenPresentationFailure, hint: String = "") {
+        guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
+        let record = routeRecords.remove(at: index)
+        let token = transitionRecordID == id ? transitionToken : nil
+
+        cascadeTeardown(record)
+        lifecycleAware?.screenDidFailToAppear(record.route, reason: reason)
+        record.onDismiss?()
+        record.child?.parent = nil
+
+        // Before the report, not after: in DEBUG the report ends the process, and what the
+        // app sees there should be the state it would have been left in.
+        if let token { endTransition(token) }
+
+        let what: String
+        switch reason {
+        case .notOnScreenAfterPresent:
+            what = "its presentation (kind: \(record.kind)) returned and the screen is not on screen"
+        case .timedOut:
+            what = "its screen was not on screen \(transitionTimeoutForTesting)s after its presentation returned"
+        }
+        PresentationMisuse.report("""
+            Stinsen: route \(record.route) failed to appear: \(what). It was removed and its \
+            onDismiss ran; nothing was shown. \(hint)
+            """)
     }
 
     // MARK: - Serialising transitions
 
-    private func beginTransition(endingWhen screen: UIViewController?, completion: (() -> Void)? = nil) {
+    @discardableResult
+    private func beginTransition(
+        endingWhen screen: UIViewController?,
+        recordID: UUID? = nil,
+        completion: (() -> Void)? = nil
+    ) -> UUID {
         let token = UUID()
         transitionToken = token
         transitionScreen = screen
+        transitionRecordID = recordID
         transitionCompletion = completion
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.transitionTimeout) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + transitionTimeoutForTesting) { [weak self] in
             guard let self, self.transitionToken == token else { return }
+            // The safety net, and not by itself a verdict: a screen that is on screen
+            // arrived, whoever failed to say so, and only one that is not is a failure.
+            if self.failIfStillAbsent() { return }
             #if DEBUG
             print("""
                 Stinsen: a transition never reported completion within \
-                \(Self.transitionTimeout)s; releasing the queue so navigation can \
-                continue. A custom presentation that never puts its view controller on \
-                screen is the usual cause.
+                \(self.transitionTimeoutForTesting)s; releasing the queue so navigation can \
+                continue. This is not a failed route: a screen that did not arrive is reported \
+                as one. A container that does not forward appearance callbacks is the \
+                usual cause.
                 """)
             #endif
             self.endTransition(token)
         }
+        return token
+    }
+
+    /// For the watchdog: the screen the transition was waiting for, if it never got there.
+    ///
+    /// Returns whether it failed the screen — which also ends the transition, so the caller
+    /// has nothing left to do. A screen that is up by now is promoted instead; that is the
+    /// presentation that attached late, and into a container that said nothing.
+    private func failIfStillAbsent() -> Bool {
+        guard let id = transitionRecordID,
+              let index = routeRecords.firstIndex(where: { $0.id == id }),
+              routeRecords[index].state == .presenting else { return false }
+        if routeRecords[index].viewController?.isAttachedToHierarchy == true {
+            routeRecords[index].state = .live
+            return false
+        }
+        fail(id, reason: .timedOut)
+        return true
     }
 
     private func endTransition(_ token: UUID) {
         guard transitionToken == token else { return }
         transitionToken = nil
         transitionScreen = nil
+        transitionRecordID = nil
 
         // Before `presentPendingRecords`, not after: a completion that routes — "close
         // this, then open that" — records its screen here, and the pending pass that
@@ -572,19 +740,6 @@ final class NavigationHost {
         guard routeRecords[index].state != .live else { return }
         guard routeRecords[index].viewController?.isAttachedToHierarchy == true else { return }
         routeRecords[index].state = .live
-    }
-
-    /// A `.push` with no navigation controller in scope is a silent no-op, and an opaque
-    /// closure gives no way to know a push was even intended. This is what `kind` buys.
-    private func warnIfPushIsImpossible(_ record: RouteRecord, context: UIViewController) {
-        #if DEBUG
-        guard record.kind == .push, context.navigationController == nil else { return }
-        assertionFailure("""
-            Stinsen: route \(record.route) asked for a push, but \(type(of: context)) is \
-            not inside a UINavigationController — nothing will happen. Wrap the \
-            coordinator in a NavigationViewCoordinator, or present it modally instead.
-            """)
-        #endif
     }
 
     /// The view controller a new screen should be presented from: the frontmost screen
