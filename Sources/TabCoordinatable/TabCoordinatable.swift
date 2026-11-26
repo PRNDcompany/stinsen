@@ -3,7 +3,7 @@ import SwiftUI
 
 /// The TabCoordinatable is used to represent a coordinator with a TabView
 @MainActor
-public protocol TabCoordinatable: Coordinatable {
+public protocol TabCoordinatable: Coordinatable, ChildCoordinatorExposing {
     typealias Route = TabRoute
     typealias Router = TabRouter<Self>
     var child: TabChild { get }
