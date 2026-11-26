@@ -46,14 +46,6 @@ final class PushShapedPresentationTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// What an app's `make` closure looks like for a screen of SwiftUI content.
-    private static func makeScreen(
-        _ content: AnyView,
-        _ dismiss: @escaping () -> Void
-    ) -> UIViewController {
-        UIHostingController(rootView: content)
-    }
-
     /// Puts a plain screen, not inside a navigation controller, over the coordinator's
     /// anchor and waits until it is up and still: the frontmost screen has no navigation
     /// controller, which is the case a push cannot be done in.
@@ -67,6 +59,23 @@ final class PushShapedPresentationTests: XCTestCase {
         return modal
     }
 
+    /// A plain screen that *holds* `navigation` — the shape a SwiftUI `NavigationView`
+    /// takes from UIKit, and what a coordinator wrapped in one is when it is presented.
+    ///
+    /// Not the navigation controller presented as itself: a container turns appearance
+    /// forwarding off, so the lifecycle probe on it is silent and the queue would wait for
+    /// the watchdog instead of the screen's arrival.
+    private func holder(of navigation: UINavigationController) -> UIViewController {
+        let holder = UIViewController()
+        holder.loadViewIfNeeded()
+        holder.addChild(navigation)
+        navigation.view.frame = holder.view.bounds
+        navigation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.view.addSubview(navigation.view)
+        navigation.didMove(toParent: holder)
+        return holder
+    }
+
     /// Puts a screen inside a navigation controller of its own over the anchor, and waits
     /// until it is up and still.
     private func presentModalInsideNavigation(
@@ -74,8 +83,9 @@ final class PushShapedPresentationTests: XCTestCase {
         _ fixture: HostFixture
     ) -> UINavigationController {
         let modalNavigation = UINavigationController(rootViewController: UIViewController())
-        coordinator.route(.modal, to: modalNavigation)
-        waitUntilStill(modalNavigation, fixture)
+        let modal = holder(of: modalNavigation)
+        coordinator.route(.modal, to: modal)
+        waitUntilStill(modal, fixture)
         return modalNavigation
     }
 
@@ -97,7 +107,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         coordinator.route(
             AnyPresentationType(
-                make: Self.makeScreen,
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
                 push: { navigation, viewController in
                     received.append(navigation)
                     navigation.pushViewController(viewController, animated: false)
@@ -124,7 +134,7 @@ final class PushShapedPresentationTests: XCTestCase {
         let fixture = HostFixture(coordinator: coordinator)
         var received: [UINavigationController] = []
         let push = AnyPresentationType(
-            make: Self.makeScreen,
+            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
             push: { navigation, viewController in
                 received.append(navigation)
                 navigation.pushViewController(viewController, animated: false)
@@ -142,10 +152,10 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
     }
 
-    /// A modal that sits in a navigation controller of its own: the push goes there. This is
-    /// the behaviour of the core before the target existed (the walk descends into a
-    /// presented navigation controller), pinned so the move to "the core decides" does not
-    /// quietly change it.
+    /// A modal wrapped in a navigation controller of its own: the push goes there. This is
+    /// the behaviour of the core before the target existed (the walk descends into the
+    /// navigation controller a presented screen holds), pinned so the move to "the core
+    /// decides" does not quietly change it.
     func testCustomPush_insideAModalWithItsOwnNavigation_goesToThatNavigation() {
         let coordinator = PushCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
@@ -154,7 +164,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         coordinator.route(
             AnyPresentationType(
-                make: Self.makeScreen,
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
                 push: { navigation, viewController in
                     received = navigation
                     navigation.pushViewController(viewController, animated: false)
@@ -182,7 +192,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         coordinator.route(
             AnyPresentationType(
-                make: Self.makeScreen,
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
                 push: { navigation, viewController in
                     pushCalls += 1
                     navigation.pushViewController(viewController, animated: false)
@@ -222,7 +232,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         coordinator.route(
             AnyPresentationType(
-                make: Self.makeScreen,
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
                 push: { navigation, viewController in
                     navigation.pushViewController(viewController, animated: false)
                 },
@@ -244,7 +254,7 @@ final class PushShapedPresentationTests: XCTestCase {
     /// `heydealer-ios-library`), and the core has no awaitable route of its own. This stands
     /// in for that await with an expectation on the same signal, so a failure that did not
     /// run `onDismiss` would leave it unfulfilled.
-    func testCustomPush_overAModalWithoutNavigation_freesAnAwaiterOnTheRoute() async {
+    func testCustomPush_overAModalWithoutNavigation_freesAnAwaiterOnTheRoute() {
         let coordinator = PushCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
         _ = presentModalWithoutNavigation(coordinator, fixture)
@@ -252,7 +262,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         coordinator.route(
             AnyPresentationType(
-                make: Self.makeScreen,
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
                 push: { navigation, viewController in
                     navigation.pushViewController(viewController, animated: false)
                 },
@@ -262,7 +272,7 @@ final class PushShapedPresentationTests: XCTestCase {
             onDismiss: { freed.fulfill() }
         )
 
-        await fulfillment(of: [freed], timeout: 2)
+        wait(for: [freed], timeout: 2)
         withExtendedLifetime(fixture) {}
     }
 
@@ -282,7 +292,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         coordinator.route(
             AnyPresentationType(
-                make: Self.makeScreen,
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
                 present: { parent, viewController in
                     parentSeen = parent
                     parent.present(viewController, animated: false)
@@ -312,14 +322,15 @@ final class PushShapedPresentationTests: XCTestCase {
         let fixture = HostFixture(coordinator: parent)
         let child = TestChildCoordinator()
         let childNavigation = child.navigationController()
-        parent.route(.modal, to: childNavigation)
-        waitUntilStill(childNavigation, fixture)
+        let modal = holder(of: childNavigation)
+        parent.route(.modal, to: modal)
+        waitUntilStill(modal, fixture)
         var received: UINavigationController?
         let pushed = UIViewController()
 
         parent.route(
             AnyPresentationType(
-                make: Self.makeScreen,
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
                 push: { navigation, viewController in
                     received = navigation
                     navigation.pushViewController(viewController, animated: false)
@@ -427,7 +438,7 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertEqual(coordinator.failures.count, 1)
     }
 
-    func testBuiltInPush_overAModalWithoutNavigation_freesAnAwaiterOnTheRoute() async {
+    func testBuiltInPush_overAModalWithoutNavigation_freesAnAwaiterOnTheRoute() {
         let coordinator = PushCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
         _ = presentModalWithoutNavigation(coordinator, fixture)
@@ -435,7 +446,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         coordinator.route(.push, to: Text("nowhere"), onDismiss: { freed.fulfill() })
 
-        await fulfillment(of: [freed], timeout: 2)
+        wait(for: [freed], timeout: 2)
         withExtendedLifetime(fixture) {}
     }
 
@@ -462,8 +473,9 @@ final class PushShapedPresentationTests: XCTestCase {
         let fixture = HostFixture(coordinator: parent)
         let child = TestChildCoordinator()
         let childNavigation = child.navigationController()
-        parent.route(.modal, to: childNavigation)
-        waitUntilStill(childNavigation, fixture)
+        let modal = holder(of: childNavigation)
+        parent.route(.modal, to: modal)
+        waitUntilStill(modal, fixture)
         let pushed = UIViewController()
 
         parent.route(.push, to: pushed)
