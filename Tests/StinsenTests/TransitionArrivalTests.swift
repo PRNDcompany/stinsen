@@ -147,13 +147,16 @@ final class TransitionArrivalTests: XCTestCase {
     /// out inside `route(...)` had already emptied that child's host by then, so the route
     /// chained onto it was recorded on a flow nobody would ever tear down and its `onDismiss`
     /// never ran.
-    func testFailedPush_takesARouteChainedOntoTheReturnedChildWithIt() {
+    func testFailedPush_takesARouteChainedOntoTheReturnedChildWithIt() throws {
         let coordinator = TestNavigationCoordinator()
         let fixture = NavlessFixture(coordinator: coordinator)
         var flowDismissed = 0
         var stepDismissed = 0
 
-        let flow = coordinator.route(to: \.childCoordinator, onDismiss: { flowDismissed += 1 })
+        let flow = try XCTUnwrap(
+            coordinator.route(to: \.childCoordinator, onDismiss: { flowDismissed += 1 })
+                .unwrap(TestChildCoordinator.self)
+        )
         flow.route(.push, to: Text("step2"), onDismiss: { stepDismissed += 1 })
 
         XCTAssertNotNil(flow.parent, "the child was given its parent before anything was torn down")
