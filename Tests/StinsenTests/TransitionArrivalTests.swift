@@ -154,8 +154,10 @@ final class TransitionArrivalTests: XCTestCase {
     }
 
     /// What the lib's awaiting `route(to:)` needs from the core: something that frees it.
-    /// The core has no awaitable route of its own, so this is the signal such a wrapper
-    /// waits on — the route's `onDismiss` — standing in for the await.
+    /// The core has no awaitable route of its own. The lib's (`heydealer-ios-library`,
+    /// `NavigationCoordinatable+Concurrency.swift`) is a `withCheckedThrowingContinuation`
+    /// resumed from the route's `onDismiss` — so a route stuck `.presenting` is an `await`
+    /// that never returns. This stands in for that await: the same signal, an expectation.
     func testAnAwaiterOnTheRoute_isFreedByAFailure() async {
         let coordinator = makeCoordinator()
         let fixture = NavlessFixture(coordinator: coordinator)
