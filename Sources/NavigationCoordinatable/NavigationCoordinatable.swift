@@ -376,8 +376,20 @@ public extension NavigationCoordinatable {
     ///   `UINavigationController` built around it. Configure the navigation controller at
     ///   the call site, or reach it as `navigationController` from the root's own
     ///   `viewWillAppear` — by then it is there.
+    ///
+    /// - Note: The controller's `delegate` is a Stinsen proxy that forwards everything to
+    ///   whatever delegate the app sets, and uses it to notice a push or a pop the moment
+    ///   it happens, whoever made it. A navigation controller you build yourself around
+    ///   `viewController()` gets no proxy; its coordinator catches up on the next
+    ///   navigation call or lifecycle signal instead.
     func navigationController() -> UINavigationController {
-        UINavigationController(rootViewController: viewController())
+        let navigation = UINavigationController(rootViewController: viewController())
+        // The host, not the coordinator: the proxy lives as long as the controller and
+        // must not be what keeps the coordinator alive.
+        NavigationDelegateProxy.install(on: navigation) { [weak host = host] in
+            host?.reconcile()
+        }
+        return navigation
     }
 
     @discardableResult func popToRoot(_ action: (() -> ())? = nil) -> Self {
