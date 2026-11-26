@@ -509,7 +509,7 @@ final class NavigationHost {
             guard let navigationContainer = ScreenChain.navigationContainer(for: context) else {
                 fail(
                     record.id,
-                    reason: .notOnScreenAfterPresent,
+                    reason: .noNavigationContainer,
                     hint: """
                         \(type(of: context)) is not inside a UINavigationController and does not \
                         hold one, so there is nothing to push onto. Wrap the coordinator in a \
@@ -687,6 +687,8 @@ final class NavigationHost {
             what = cause
         case (nil, .notOnScreenAfterPresent):
             what = "its presentation (kind: \(record.kind)) returned and the screen is not on screen"
+        case (nil, .noNavigationContainer):
+            what = "there is no navigation container to push it onto"
         case (nil, .timedOut):
             what = "its screen was not on screen \(transitionTimeoutForTesting)s after its presentation returned"
         }

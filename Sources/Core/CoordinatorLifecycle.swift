@@ -45,11 +45,11 @@ public enum ScreenPresentationFailure: Hashable, Sendable {
     /// that moment, without waiting: for the library's own presentations, and for an app's
     /// that left nothing holding the screen it was handed — a screen nobody holds cannot
     /// arrive later.
-    ///
-    /// Also a push that had no navigation container to go onto — the frontmost screen is
-    /// not in one and does not hold one. The presentation was not called at all; the screen
-    /// is no more on screen than if it had been.
     case notOnScreenAfterPresent
+    /// A push-shaped presentation had no navigation container to go onto: the frontmost
+    /// screen is not in a `UINavigationController` and does not hold one. The presentation
+    /// was not called at all, so unlike `notOnScreenAfterPresent` nothing was handed to UIKit.
+    case noNavigationContainer
     /// The presentation returned without the screen being in the hierarchy and it still was
     /// not once the wait ran out. The wait is `NavigationHost.transitionTimeout`, which the
     /// README states.

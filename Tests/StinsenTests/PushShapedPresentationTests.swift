@@ -206,7 +206,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         XCTAssertEqual(pushCalls, 0, "the closure was never called")
         XCTAssertEqual(dismissed, 1, "onDismiss ran")
-        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent],
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer],
                        "told once, through the same callback as any screen that cannot arrive")
         XCTAssertEqual(asserted.count, 1, "reported once")
         XCTAssertTrue(asserted.first?.contains("UINavigationController") == true,
@@ -408,7 +408,7 @@ final class PushShapedPresentationTests: XCTestCase {
         fixture.settle(until: { dismissed == 1 })
 
         XCTAssertEqual(dismissed, 1, "onDismiss ran")
-        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent])
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
         XCTAssertEqual(asserted.count, 1, "reported once")
         XCTAssertTrue(asserted.first?.contains("UINavigationController") == true,
                       "and says what to do about it: \(asserted.first ?? "")")

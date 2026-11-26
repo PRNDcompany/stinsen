@@ -120,7 +120,7 @@ final class TransitionArrivalTests: XCTestCase {
         // Nothing has been waited for: no run loop turn, no timeout.
         XCTAssertEqual(dismissed, 1, "onDismiss ran, and on the spot")
         XCTAssertEqual(coordinator.stack.value.count, 0, "the record is gone")
-        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent])
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
         XCTAssertEqual(asserted.count, 1, "DEBUG's half: one report")
         XCTAssertEqual(observed.count, 1, "release's half: the same one")
         XCTAssertTrue(asserted.first?.contains("UINavigationController") == true,
@@ -327,7 +327,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(observed.count, 1, "the log path was taken")
         XCTAssertTrue(observed.first?.contains("failed to appear") == true)
         XCTAssertEqual(coordinator.failures.count, 1, "the coordinator was told")
-        XCTAssertEqual(coordinator.failures.first?.reason, .notOnScreenAfterPresent)
+        XCTAssertEqual(coordinator.failures.first?.reason, .noNavigationContainer)
         XCTAssertTrue(asserted.isEmpty, "and nothing asserted")
     }
 
