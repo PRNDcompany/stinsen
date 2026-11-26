@@ -16,7 +16,8 @@ enum PresentationTarget {
     case navigationContainer(push: (UINavigationController, UIViewController) -> Void)
 }
 
-/// Reports a presentation used in a way its shape cannot honour.
+/// Reports a presentation used in a way its shape cannot honour, and a screen that was asked
+/// for and never arrived.
 ///
 /// There is deliberately no fallback behind this. A push-shaped presentation asked to
 /// `present` could "work" in the common case by reaching for `parent.navigationController`,
@@ -34,8 +35,13 @@ enum PresentationMisuse {
         #endif
     }
 
+    /// Told of every report, in release builds too. The log line cannot be read back from
+    /// a test, so this is what stands in for it: whatever reaches the logger reaches here.
+    static var observer: ((String) -> Void)?
+
     static func report(_ message: String) {
         logger.fault("\(message, privacy: .public)")
+        observer?(message)
         assertHandler(message)
     }
 }
