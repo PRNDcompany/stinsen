@@ -4,7 +4,7 @@ import Combine
 import UIKit
 
 @MainActor
-public protocol NavigationCoordinatable: Coordinatable {
+public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing {
     typealias Route = NavigationRoute
     typealias Root = NavigationRoute
     associatedtype CustomizeViewType: View

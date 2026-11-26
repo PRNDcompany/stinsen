@@ -64,3 +64,11 @@ open class ViewWrapperCoordinator<T: Coordinatable, V: View>: Coordinatable {
 extension ViewWrapperCoordinator: CoordinatorChildForwarding {
     var forwardedChild: any Coordinatable { child }
 }
+
+/// The wrapped coordinator is this wrapper's one child.
+///
+/// Says the same thing as `CoordinatorChildForwarding` does, publicly and as a list — the
+/// internal protocol stays only until the teardown cascade reads this one instead.
+extension ViewWrapperCoordinator: ChildCoordinatorExposing {
+    public var childCoordinators: [AnyObject] { [coordinatorInstance(child)] }
+}
