@@ -176,7 +176,9 @@ final class ArrivalMeasurementTests: XCTestCase {
             dismiss: { _ in }
         )
 
-        coordinator.route(doNothing, to: Text("nothing"))
+        autoreleasepool {
+            coordinator.route(doNothing, to: Text("nothing"))
+        }
         let rightAfter = coordinator.stack.value.first?.viewController != nil
 
         var afterOneTurn: Bool?
