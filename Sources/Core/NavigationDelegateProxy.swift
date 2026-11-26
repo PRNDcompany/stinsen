@@ -67,10 +67,14 @@ import UIKit
 /// `interactionControllerFor` is not guarded: nothing is known to hand it back, and an
 /// animator is not a call that has a screen to compare.
 ///
-/// What the guard costs: while such a library holds the slot, the app's own delegate (the
-/// one the proxy forwarded to before) is not reached, because the bounce is dropped rather
-/// than passed on to it. That is what the library did to the app's delegate before the proxy
-/// existed too.
+/// What the guard costs: a bounced call is dropped, not passed on, so whatever the library
+/// meant to reach behind the proxy does not hear it. Without the proxy, `previousDelegate`
+/// would have been the app's own delegate and would have received `willShow` and `didShow`.
+/// And when two animators are stacked on one navigation controller (`setupAnimator`, then
+/// `setupInteraction`), the second saves the proxy where it would have saved the first
+/// animator, so its `animationControllerFor` bounce ends in `nil` and the first animator's
+/// transition is not used. The loop is gone and that degradation is the price; passing a
+/// bounced call on to the delegate the borrower replaced would remove it.
 final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
 
     /// Weak, as `UINavigationController.delegate` itself is: the app owns its delegate.
