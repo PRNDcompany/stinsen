@@ -51,6 +51,13 @@
 //  - `heroPush` runs on a Hero stand-in. Nothing here says anything about the Hero library
 //    and the delegate slot.
 //
+//  ### Where the presented shapes run
+//
+//  A bare XCTest host never finishes a present transition, so the tests of the presented shapes
+//  (sheet, popup, full screen, bottom sheet; and the sheet over a push) moved, bodies unchanged,
+//  to `Examples/App/HostedTests/RevoltUISystemBoundaryTests.swift`, which runs inside the example
+//  app. What stays here is the pushed shapes and the ones that never present.
+//
 //  Waits are conditions (`settle(until:)`), never durations, except where a test asserts that
 //  nothing further happens; that can only be "nothing happened for a while", and says so.
 //
@@ -448,25 +455,6 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.count, 0)
     }
 
-    /// A sheet over a pushed screen, then everything is closed in one call. The sheet has to
-    /// go before the screen it was presented from, and each closes through its own copy of
-    /// the app's `dismiss` closure.
-    func testSheetOverAPush_popToRoot_closesBothOnce_revoltCopy() {
-        makePlain()
-        var pushDismissed = 0, sheetDismissed = 0
-        showScreen(.push(), as: .pushed, id: "a", onDismiss: { pushDismissed += 1 })
-        showScreen(.sheet(), as: .presented, id: "s", onDismiss: { sheetDismissed += 1 })
-
-        coordinator.popToRoot()
-
-        settle(until: { self.presentedNow == nil && self.navigation.viewControllers.count == 1 })
-        XCTAssertNil(presentedNow, "the sheet is closed")
-        assertNavigation(holds: [base], "and so is the pushed screen")
-        XCTAssertEqual(sheetDismissed, 1)
-        XCTAssertEqual(pushDismissed, 1)
-        XCTAssertEqual(coordinator.stack.value.count, 0)
-    }
-
     // MARK: - Promise 3: onDismiss runs exactly once
 
     /// A child coordinator closed from inside, twice, and `popLast` on what is left.
@@ -570,22 +558,6 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         assertClosingFromOutside(.push(), as: .pushed, inPlainContainer: true)
     }
 
-    func testClosingFromOutside_sheet_firesOnDismissOnce_revoltCopy() {
-        assertClosingFromOutside(.sheet(), as: .presented)
-    }
-
-    func testClosingFromOutside_popupModal_firesOnDismissOnce_revoltCopy() {
-        assertClosingFromOutside(.popupModal(), as: .presented)
-    }
-
-    func testClosingFromOutside_fullScreen_firesOnDismissOnce_revoltCopy() {
-        assertClosingFromOutside(.fullScreen(), as: .presented)
-    }
-
-    func testClosingFromOutside_bottomSheet_firesOnDismissOnce_revoltCopy() {
-        assertClosingFromOutside(.bottomSheet(configure: .weak()), as: .presented)
-    }
-
     /// Closed by the screen itself, through `@Environment(\.dismissMode)`: the path a close
     /// button takes, which runs Stinsen's `make` handler, then the app's `dismiss` closure,
     /// then UIKit — and is called twice.
@@ -639,39 +611,6 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         assertClosingThroughDismissMode(.push(), as: .pushed, inPlainContainer: true)
     }
 
-    func testClosingThroughDismissMode_sheet_firesOnDismissOnce_revoltCopy() {
-        assertClosingThroughDismissMode(.sheet(), as: .presented)
-    }
-
-    func testClosingThroughDismissMode_popupModal_firesOnDismissOnce_revoltCopy() {
-        assertClosingThroughDismissMode(.popupModal(), as: .presented)
-    }
-
-    func testClosingThroughDismissMode_bottomSheet_firesOnDismissOnce_revoltCopy() {
-        assertClosingThroughDismissMode(.bottomSheet(configure: .weak()), as: .presented)
-    }
-
-    /// The bottom sheet's own `onDidDismiss` is the app's, run from `viewDidDisappear`. It
-    /// is not Stinsen's `onDismiss`, and closing the screen has to run each once.
-    func testBottomSheet_onDidDismissAndOnDismiss_eachRunOnce_revoltCopy() {
-        makePlain()
-        var didDismiss = 0
-        var fired = 0
-        guard let screen = showScreen(
-            .bottomSheet(configure: .weak(), onDidDismiss: { didDismiss += 1 }),
-            as: .presented,
-            id: "sheet",
-            onDismiss: { fired += 1 }
-        ) else { return }
-
-        coordinator.popLast()
-        waitUntilGone(screen, as: .presented)
-        settle(until: { fired > 0 && didDismiss > 0 })
-
-        XCTAssertEqual(fired, 1, "Stinsen's onDismiss")
-        XCTAssertEqual(didDismiss, 1, "the sheet's own onDidDismiss")
-    }
-
     // MARK: - Promise 4: one at a time, and arrival is judged
 
     /// The presentation returned and its screen is on screen: arrived, with nothing reported.
@@ -703,22 +642,6 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         assertArrives(.heroPush(navigation: HeroNavigation(insertion: .none, removal: .none)), as: .pushed)
     }
 
-    func testArrival_sheet_isJudgedArrived_revoltCopy() {
-        assertArrives(.sheet(), as: .presented)
-    }
-
-    func testArrival_popupModal_isJudgedArrived_revoltCopy() {
-        assertArrives(.popupModal(), as: .presented)
-    }
-
-    func testArrival_fullScreen_isJudgedArrived_revoltCopy() {
-        assertArrives(.fullScreen(), as: .presented)
-    }
-
-    func testArrival_bottomSheet_isJudgedArrived_revoltCopy() {
-        assertArrives(.bottomSheet(configure: .strong()), as: .presented)
-    }
-
     /// With a transition, so `setupAnimator` runs and the animator takes the delegate slot. Called the
     /// way the app calls it: `.animator(transition)`, the variadic overload.
     func testArrival_animator_isJudgedArrived_revoltCopy() {
@@ -742,23 +665,6 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         XCTAssertEqual(navigation.viewControllers.count, 3, "and the second follows")
         settle(until: { self.coordinator.stack.value.map(\.state) == [.live, .live] })
         XCTAssertEqual(coordinator.stack.value.map(\.state), [.live, .live])
-        assertNothingReported()
-    }
-
-    func testTwoSheetRequests_goOneAtATime_revoltCopy() {
-        makePlain()
-
-        coordinator.route(.sheet(), to: Text("first"), id: "first")
-        coordinator.route(.sheet(), to: Text("second"), id: "second")
-
-        let first = presentedNow
-        XCTAssertNotNil(first, "the first was presented")
-        XCTAssertNil(first?.presentedViewController, "the second was not handed over on top of it")
-        XCTAssertEqual(coordinator.stack.value.map(\.state), [.live, .pending])
-
-        settle(until: { first?.presentedViewController != nil })
-
-        XCTAssertNotNil(first?.presentedViewController, "and follows once the first is over")
         assertNothingReported()
     }
 
