@@ -173,32 +173,35 @@ final class NavigationDelegateProxyTests: XCTestCase {
 
     // MARK: - Delegates that went away
 
-    /// The proxy holds its delegates weakly, as UIKit does. One that is gone by the time the
-    /// borrow ends is skipped, and the one before it is the one that comes back.
-    func testHandingBack_skipsADelegateThatWentAway() {
+    /// The proxy holds its delegates weakly, as UIKit does. With nobody alive in the slot, one
+    /// that is gone by the time the borrow ends is skipped, and the one before it is the one
+    /// that comes back.
+    func testHandingBack_skipsADelegateThatWentAway_whenNobodyAliveIsInTheSlot() {
         let app = RecordingDelegate()
         let proxy = installProxy(over: app)
         let saved = navigation.delegate
         XCTAssertTrue(saved === proxy)
         let outer = RecordingDelegate()
-        let last = RecordingDelegate()
         navigation.delegate = outer
 
-        // app, then outer, then `middle`, then `last` on top; `middle` is released while
-        // `last` still holds the slot.
-        weak var vanishing: RecordingDelegate?
+        // app, then outer, then `middle`, then `last` on top; `middle` and `last` are both
+        // released, so the slot has nobody alive in it when the borrow ends.
+        weak var vanishingMiddle: RecordingDelegate?
+        weak var vanishingLast: RecordingDelegate?
         autoreleasepool {
             let middle = RecordingDelegate()
-            vanishing = middle
+            let last = RecordingDelegate()
+            vanishingMiddle = middle
+            vanishingLast = last
             navigation.delegate = middle
             navigation.delegate = last
         }
-        XCTAssertNil(vanishing, "the delegate this test is about is really gone")
+        XCTAssertNil(vanishingMiddle, "the delegates this test is about are really gone")
+        XCTAssertNil(vanishingLast)
 
         navigation.delegate = saved
         _ = showAScreen()
         XCTAssertEqual(outer.didShowCount, 1, "`middle` was skipped, so it is `outer` that is back")
-        XCTAssertEqual(last.didShowCount, 0)
 
         navigation.delegate = saved
         _ = showAScreen()
@@ -206,7 +209,84 @@ final class NavigationDelegateProxyTests: XCTestCase {
         XCTAssertEqual(outer.didShowCount, 1)
     }
 
-    func testHandingBack_whenEverythingItCouldGoBackToWentAway_forwardsToNobody() {
+    /// What the library's animators do: they give the slot back from `deinit`, in the order
+    /// their screens are released, which is not the order they took it. Two stacked
+    /// animators, the lower one released first: its give-back arrives when it is already
+    /// gone, and the upper one is still in the slot and is not done.
+    func testHandingBack_outOfOrder_lowerBorrowerFirst_keepsTheDelegateInTheSlot() {
+        let app = RecordingDelegate()
+        let proxy = installProxy(over: app)
+        let saved = navigation.delegate
+        XCTAssertTrue(saved === proxy)
+        let upper = RecordingDelegate()
+        weak var vanishingLower: RecordingDelegate?
+        autoreleasepool {
+            let lower = RecordingDelegate()
+            vanishingLower = lower
+            navigation.delegate = lower
+            navigation.delegate = upper
+        }
+        XCTAssertNil(vanishingLower)
+
+        navigation.delegate = saved   // the lower one's, arriving after it is gone
+        _ = showAScreen()
+        XCTAssertEqual(upper.didShowCount, 1, "the upper one is still the one in the slot")
+        XCTAssertEqual(app.didShowCount, 0)
+
+        navigation.delegate = saved   // the upper one's
+        _ = showAScreen()
+        XCTAssertEqual(app.didShowCount, 1, "and when it is done the app is back")
+        XCTAssertEqual(upper.didShowCount, 1)
+    }
+
+    /// The shape `popToRoot` over two animator screens makes (a screen released before the one
+    /// above it), with the app's delegate set after the proxy went in, which is the state
+    /// `navigationController()` leaves a coordinator's controller in. The app's delegate must
+    /// still be what the slot ends up forwarding to.
+    func testHandingBack_outOfOrder_overAnAppDelegateSetAfterInstall_endsAtTheAppDelegate() {
+        let proxy = installProxy()
+        let saved = navigation.delegate
+        XCTAssertTrue(saved === proxy)
+        let app = RecordingDelegate()
+        navigation.delegate = app
+        let upper = RecordingDelegate()
+        weak var vanishingLower: RecordingDelegate?
+        autoreleasepool {
+            let lower = RecordingDelegate()
+            vanishingLower = lower
+            navigation.delegate = lower
+            navigation.delegate = upper
+        }
+        XCTAssertNil(vanishingLower)
+
+        navigation.delegate = saved   // the lower one's, after it is gone
+        navigation.delegate = saved   // the upper one's
+
+        _ = showAScreen()
+        XCTAssertEqual(app.didShowCount, 1, "the app's delegate was not cut off")
+        XCTAssertEqual(upper.didShowCount, 0)
+    }
+
+    /// With the app's delegate set after install, the proxy assigned to itself by somebody who
+    /// borrowed nothing is indistinguishable from a borrow of an empty slot ending. Pins
+    /// today's behaviour, not a promise: nothing is forwarded to afterwards. The class
+    /// comment says so.
+    func testAssigningTheProxyToItself_overADelegateSetAfterInstall_CurrentBehavior_endsForwardingToIt() {
+        installProxy()
+        let app = RecordingDelegate()
+        navigation.delegate = app
+
+        navigation.delegate = navigation.delegate
+
+        XCTAssertNil(showAScreen())
+        XCTAssertEqual(app.didShowCount, 0, "the limit: it reads as the end of a borrow of nothing")
+        XCTAssertEqual(proxyDidShowCount, 1, "the proxy still does its own job")
+    }
+
+    /// What it could go back to went away, but the delegate the borrower left in the slot is
+    /// alive: the one that went away is read as the one giving back, and the slot keeps what
+    /// it has.
+    func testHandingBack_whenWhatItCouldGoBackToWentAway_butTheSlotsDelegateIsAlive_keepsIt() {
         var app: RecordingDelegate? = RecordingDelegate()
         let proxy = installProxy(over: app)
         let saved = navigation.delegate
@@ -217,8 +297,24 @@ final class NavigationDelegateProxyTests: XCTestCase {
         app = nil
         navigation.delegate = saved
 
+        _ = showAScreen()
+        XCTAssertEqual(borrower.didShowCount, 1, "the one alive in the slot is not dropped")
+        XCTAssertEqual(proxyDidShowCount, 1)
+    }
+
+    func testHandingBack_whenEverythingItCouldGoBackToWentAway_forwardsToNobody() {
+        var app: RecordingDelegate? = RecordingDelegate()
+        let proxy = installProxy(over: app)
+        let saved = navigation.delegate
+        XCTAssertTrue(saved === proxy)
+        var borrower: RecordingDelegate? = RecordingDelegate()
+        navigation.delegate = borrower
+
+        app = nil
+        borrower = nil
+        navigation.delegate = saved
+
         XCTAssertNil(showAScreen())
-        XCTAssertEqual(borrower.didShowCount, 0)
         XCTAssertEqual(proxyDidShowCount, 1)
     }
 

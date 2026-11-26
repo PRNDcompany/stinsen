@@ -128,7 +128,7 @@ final class PresentationTargetTests: XCTestCase {
             return XCTFail("expected a navigation container target")
         }
         let navigation = UINavigationController()
-        push(navigation, UIViewController())
+        XCTAssertTrue(push(navigation, UIViewController()))
         XCTAssertTrue(receivedNavigation === navigation)
     }
 
@@ -200,9 +200,10 @@ final class PresentationTargetTests: XCTestCase {
             return XCTFail("expected a navigation container target")
         }
 
-        push(UINavigationController(), UIViewController())
+        let didPush = push(UINavigationController(), UIViewController())
 
         XCTAssertEqual(reports.count, 1)
         XCTAssertFalse(pushed)
+        XCTAssertFalse(didPush, "and says so, so the core does not wait for a screen that is not coming")
     }
 }

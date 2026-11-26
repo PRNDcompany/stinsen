@@ -44,15 +44,16 @@ public enum ScreenPresentationFailure: Hashable, Sendable {
     /// The presentation returned and the screen was not in UIKit's hierarchy. Decided at
     /// that moment, without waiting: for the library's own presentations, and for an app's
     /// that left nothing holding the screen it was handed — a screen nobody holds cannot
-    /// arrive later.
-    ///
-    /// Also a push that had no navigation container to go onto — the frontmost screen is
-    /// not in one and does not hold one. The presentation was not called at all; the screen
-    /// is no more on screen than if it had been.
+    /// arrive later. Carried out one run loop turn after the verdict, never inside the
+    /// `route(...)` call.
     case notOnScreenAfterPresent
+    /// A push-shaped presentation had no navigation container to go onto: the frontmost
+    /// screen is not in a `UINavigationController` and does not hold one. The presentation
+    /// was not called at all, so unlike `notOnScreenAfterPresent` nothing was handed to UIKit.
+    case noNavigationContainer
     /// The presentation returned without the screen being in the hierarchy and it still was
-    /// not once the wait ran out. The wait is `NavigationHost.transitionTimeout`, which the
-    /// README states.
+    /// not once the wait ran out. The wait is `NavigationHost.transitionTimeout`, counted from
+    /// the moment the presentation was started, which the README states.
     case timedOut
 }
 
@@ -88,6 +89,10 @@ public protocol CoordinatorLifecycleAware: AnyObject {
     /// Reported in release builds as well as DEBUG, once per screen, and followed by that
     /// route's `onDismiss`. There is no view controller here because there may not be one
     /// any more: the usual cause is a presentation that dropped it.
+    ///
+    /// Never from inside the `route(...)` call that asked for the screen, even when the
+    /// failure was plain at once: it comes one run loop turn later, so what the caller does
+    /// with the value `route(...)` returned (a child coordinator it routes on) is done by then.
     func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure)
 }
 

@@ -109,18 +109,27 @@ final class TransitionArrivalTests: XCTestCase {
 
     /// The library's own push with no navigation controller to push onto. The closure that
     /// does the push is ours and returns having done nothing, so there is nothing to wait
-    /// for: the verdict is on the same call stack, not three seconds later.
-    func testBuiltInPushWithNowhereToPush_failsBeforeRouteReturns() {
+    /// for: the verdict is reached at once, and carried out on the next run loop turn, not
+    /// three seconds later and not inside `route(...)` — a caller that has just been handed
+    /// a child coordinator is still using it on that call stack.
+    func testBuiltInPushWithNowhereToPush_failsOnTheTurnAfterRouteReturns() {
         let coordinator = makeCoordinator()
         let fixture = NavlessFixture(coordinator: coordinator)
         var dismissed = 0
 
         coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1 })
 
-        // Nothing has been waited for: no run loop turn, no timeout.
-        XCTAssertEqual(dismissed, 1, "onDismiss ran, and on the spot")
+        // Inside the call, and on the same call stack after it: nothing has been taken back.
+        XCTAssertEqual(dismissed, 0, "route(...) returned before anything was torn down")
+        XCTAssertEqual(coordinator.stack.value.count, 1, "the record is still on the books")
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertTrue(asserted.isEmpty)
+
+        fixture.settle(until: { dismissed == 1 })
+
+        XCTAssertEqual(dismissed, 1, "onDismiss ran, and without waiting for the timeout")
         XCTAssertEqual(coordinator.stack.value.count, 0, "the record is gone")
-        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent])
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
         XCTAssertEqual(asserted.count, 1, "DEBUG's half: one report")
         XCTAssertEqual(observed.count, 1, "release's half: the same one")
         XCTAssertTrue(asserted.first?.contains("UINavigationController") == true,
@@ -131,6 +140,105 @@ final class TransitionArrivalTests: XCTestCase {
         coordinator.host.reconcile()
         XCTAssertEqual(dismissed, 1, "exactly once")
         XCTAssertEqual(coordinator.failures.count, 1)
+    }
+
+    /// The reason the failure waits for a turn. A child coordinator handed back by
+    /// `route(...)` is routed onto by the caller, on the same call stack; a failure carried
+    /// out inside `route(...)` had already emptied that child's host by then, so the route
+    /// chained onto it was recorded on a flow nobody would ever tear down and its `onDismiss`
+    /// never ran.
+    func testFailedPush_takesARouteChainedOntoTheReturnedChildWithIt() {
+        let coordinator = TestNavigationCoordinator()
+        let fixture = NavlessFixture(coordinator: coordinator)
+        var flowDismissed = 0
+        var stepDismissed = 0
+
+        let flow = coordinator.route(to: \.childCoordinator, onDismiss: { flowDismissed += 1 })
+        flow.route(.push, to: Text("step2"), onDismiss: { stepDismissed += 1 })
+
+        XCTAssertNotNil(flow.parent, "the child was given its parent before anything was torn down")
+        XCTAssertEqual(flow.stack.value.count, 1, "the chained route is on the child's books")
+        XCTAssertEqual(stepDismissed, 0)
+
+        fixture.settle(until: { flowDismissed == 1 })
+
+        XCTAssertEqual(flowDismissed, 1)
+        XCTAssertEqual(stepDismissed, 1, "the cascade took the route chained onto the returned child")
+        XCTAssertEqual(flow.stack.value.count, 0)
+        XCTAssertNil(flow.parent, "no parent left on a child nobody holds")
+
+        fixture.settle(0.3)
+        flow.host.reconcile()
+        coordinator.host.reconcile()
+        XCTAssertEqual(flowDismissed, 1, "exactly once")
+        XCTAssertEqual(stepDismissed, 1, "exactly once")
+    }
+
+    /// The caller is told first. In DEBUG the report ends the process, so an `onDismiss`
+    /// that routes again has to find it already made.
+    func testFailure_isReportedAndToldToTheCoordinator_beforeOnDismissRuns() {
+        let coordinator = makeCoordinator()
+        let fixture = NavlessFixture(coordinator: coordinator)
+        var events: [String] = []
+        PresentationMisuse.assertHandler = { _ in events.append("report") }
+        coordinator.didFail = { events.append("screenDidFailToAppear") }
+
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: { events.append("onDismiss") })
+        fixture.settle(until: { events.contains("onDismiss") })
+
+        XCTAssertEqual(events, ["report", "screenDidFailToAppear", "onDismiss"])
+    }
+
+    /// `route(to: \.x, onDismiss: { route(to: \.x, ...) })` fails in the same state every
+    /// time. Carried out inside the call that was one stack frame deeper per attempt, with no
+    /// report before the first of them; now each attempt is a turn of its own and has been
+    /// reported before the next one begins.
+    func testOnDismissThatRoutesAgain_endsWithoutRecursion_andEachAttemptIsReported() {
+        let coordinator = makeCoordinator()
+        let fixture = NavlessFixture(coordinator: coordinator)
+        var attempts = 0
+        var reportsSeenAtAttempt: [Int] = []
+
+        func attempt() {
+            attempts += 1
+            reportsSeenAtAttempt.append(asserted.count)
+            coordinator.route(.push, to: Text("again"), onDismiss: {
+                if attempts < 3 { attempt() }
+            })
+        }
+        attempt()
+
+        XCTAssertEqual(attempts, 1, "the first failure was not carried out inside route(...)")
+
+        fixture.settle(until: { coordinator.failures.count == 3 })
+
+        XCTAssertEqual(attempts, 3)
+        XCTAssertEqual(coordinator.failures.count, 3)
+        XCTAssertEqual(asserted.count, 3, "one report per attempt")
+        XCTAssertEqual(reportsSeenAtAttempt, [0, 1, 2],
+                       "each attempt began after the one before it had been reported")
+        XCTAssertEqual(coordinator.stack.value.count, 0)
+    }
+
+    /// The failure was decided and is waiting for its turn when something else takes the
+    /// record off the books. It is not failed on top of that: no second `onDismiss`, no
+    /// report for a screen that was already dealt with. The queue is released all the same.
+    func testRecordTakenOffTheBooksBeforeTheDeferredFailure_isNotFailedAgain() {
+        let coordinator = makeCoordinator()
+        let fixture = NavlessFixture(coordinator: coordinator)
+        var dismissed = 0
+
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1 })
+        coordinator.popToRoot()
+        XCTAssertEqual(dismissed, 1, "the unwind dismissed it")
+
+        coordinator.route(.modal, to: Text("after"))
+        fixture.settle(until: { fixture.base.presentedViewController != nil })
+
+        XCTAssertNotNil(fixture.base.presentedViewController, "the queue was released")
+        XCTAssertEqual(dismissed, 1, "exactly once")
+        XCTAssertTrue(coordinator.failures.isEmpty, "nothing was left to fail")
+        XCTAssertTrue(asserted.isEmpty)
     }
 
     /// Two routes recorded before there was anywhere to put them, the first of which cannot
@@ -247,6 +355,42 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.count, 1)
     }
 
+    /// The presentation that shows its screen after the wait is over. The route has been
+    /// taken back by then, so the screen is nobody's route: it is not reported as one
+    /// appearing, and it is a stranger among the coordinator's places, which `popLast` closes.
+    func testScreenArrivingAfterATimeoutFailure_isNotReportedAsTheRoute_andIsAStranger() {
+        let coordinator = makeCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        coordinator.host.transitionTimeoutForTesting = 0.3
+        let late = UIViewController()
+        let pushesLate = AnyPresentationType(
+            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+            present: { parent, viewController in
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
+                    parent.navigationController?.pushViewController(viewController, animated: false)
+                }
+            },
+            dismiss: { _ in }
+        )
+
+        coordinator.route(pushesLate, to: late)
+        fixture.settle(until: { !coordinator.failures.isEmpty }, timeout: 2)
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.timedOut])
+
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 }, timeout: 2)
+        fixture.settle(0.2)
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 2, "it did arrive, late")
+        XCTAssertFalse(coordinator.appeared.contains { $0 === late }, "and is not reported as the route that failed")
+        XCTAssertEqual(coordinator.stack.value.count, 1, "it is a stranger among the places now")
+        XCTAssertNil(coordinator.stack.currentRouteKey)
+
+        coordinator.popLast()
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 1 })
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1, "and the coordinator can close it")
+    }
+
     // MARK: - An app's presentation that is merely late
 
     /// The closure that attaches on the next turn. After it returns the screen is not
@@ -323,11 +467,12 @@ final class TransitionArrivalTests: XCTestCase {
         defer { withExtendedLifetime(fixture) {} }
 
         coordinator.route(.push, to: Text("nowhere"))
+        fixture.settle(until: { !coordinator.failures.isEmpty })
 
         XCTAssertEqual(observed.count, 1, "the log path was taken")
         XCTAssertTrue(observed.first?.contains("failed to appear") == true)
         XCTAssertEqual(coordinator.failures.count, 1, "the coordinator was told")
-        XCTAssertEqual(coordinator.failures.first?.reason, .notOnScreenAfterPresent)
+        XCTAssertEqual(coordinator.failures.first?.reason, .noNavigationContainer)
         XCTAssertTrue(asserted.isEmpty, "and nothing asserted")
     }
 
@@ -338,6 +483,7 @@ final class TransitionArrivalTests: XCTestCase {
         defer { withExtendedLifetime(fixture) {} }
 
         coordinator.route(.push, to: Text("nowhere"))
+        fixture.settle(until: { observed.count == 1 })
 
         XCTAssertEqual(coordinator.stack.value.count, 0)
         XCTAssertEqual(observed.count, 1)
@@ -400,7 +546,20 @@ private final class FailureAwareCoordinator: NavigationCoordinatable, Coordinato
 
     private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
 
+    /// The screens reported as appearing. The coordinator's own anchor is among them, so a test
+    /// asks about the screen it cares about, not whether the list is empty.
+    private(set) var appeared: [UIViewController] = []
+
+    func screenDidAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {
+        appeared.append(viewController)
+    }
+
+    /// Called as the first thing `screenDidFailToAppear` does, to see where it falls among
+    /// the other things a failure sets off.
+    var didFail: (() -> Void)?
+
     func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure) {
+        didFail?()
         failures.append((route, reason))
     }
 

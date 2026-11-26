@@ -40,8 +40,17 @@ import UIKit
 ///
 /// The memory is a stack of weak references, in step with how borrows nest: the last one
 /// to take the slot is the first to give it back. A remembered delegate that has gone away
-/// in the meantime is skipped. Assigning the proxy when nothing was borrowed changes
+/// in the meantime is skipped — unless the delegate in the slot is still alive, in which
+/// case the one that went away is read as the borrower giving back out of order, and the
+/// slot keeps its delegate (the library's animators give back from `deinit`, in the order
+/// their screens are released). Assigning the proxy when nothing was borrowed changes
 /// nothing.
+///
+/// What it cannot tell apart is an assignment of the proxy to itself by an app that never
+/// borrowed anything, over a delegate the app set after the proxy was installed. That looks
+/// exactly like the end of a borrow of a slot that was empty, and the proxy goes back to
+/// having no delegate to forward to. The app's own delegate is then silent until the app sets
+/// it again. Assign the proxy back only to end a borrow.
 ///
 /// - Note: The proxy is installed only on containers Stinsen creates itself. A container an
 ///   app or a library made is never touched; it is brought up to date on the next
@@ -229,11 +238,23 @@ final class NavigationDelegateProxy: NSObject, UINavigationControllerDelegate {
     }
 
     /// Forwards to the delegate that was replaced most recently and is still around.
+    ///
+    /// The exception is a most recent one that has already gone away while the delegate
+    /// forwarded to now is alive. Borrows are not always given back last-first: the library's
+    /// animators give theirs back from `deinit`, in whatever order their screens are released,
+    /// so a borrower lower down can finish before the one above it. The one that went away is
+    /// the likelier one to be handing the slot back — it cannot be answered for any more —
+    /// and the delegate in the slot is not done. So only the record of the one that went away
+    /// is dropped, and the delegate in the slot stays; skipping past it to an older record
+    /// would cut off the delegate still forwarded to, and then the app's own.
     private func goBackToWhatWasReplaced() {
         // Nothing was borrowed, so there is nothing to give back.
         guard !replaced.isEmpty else { return }
         while let last = replaced.popLast() {
-            if last.isGone { continue }
+            if last.isGone {
+                if forwardee != nil { return }
+                continue
+            }
             forwardee = last.delegate
             return
         }

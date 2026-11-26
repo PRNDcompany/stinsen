@@ -105,6 +105,33 @@ final class ChildCoordinatorCascadeTests: XCTestCase {
         XCTAssertEqual(fired, 1)
     }
 
+    // MARK: - Which hosts a flow is watched by
+
+    /// Asked of a coordinator the library has never heard of, and without binding anything: the
+    /// answer is read-only, so a host nobody has bound is still a host nobody has bound.
+    func testHostsUnder_followsExposedChildren_withoutBindingAnything() {
+        let grandchild = TestChildCoordinator()
+        let custom = ExposingCustomCoordinator(holding: [grandchild])
+
+        let hosts = NavigationHost.hosts(under: custom)
+
+        XCTAssertEqual(hosts.count, 1)
+        XCTAssertTrue(hosts.first === grandchild.stack.host)
+        XCTAssertNil(grandchild.stack.host.owner, "asking did not bind the host to its coordinator")
+    }
+
+    func testHostsUnder_aNavigationCoordinator_isItsOwnHostAndThoseOfItsRoutes() {
+        let grandchild = TestChildCoordinator()
+        let child = TestChildCoordinator()
+        child.route(.push, to: ExposingCustomCoordinator(holding: [grandchild]))
+
+        let hosts = NavigationHost.hosts(under: child)
+
+        XCTAssertEqual(hosts.count, 2)
+        XCTAssertTrue(hosts.first === child.stack.host)
+        XCTAssertTrue(hosts.last === grandchild.stack.host)
+    }
+
     // MARK: - Through a tab coordinator
 
     /// The tab coordinator fans out through the same protocol, and the cascade does not

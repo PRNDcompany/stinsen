@@ -113,26 +113,44 @@ enum ScreenChain {
     ///   (a presented container with a navigation controller of its own). Everything
     ///   that belongs to one owner is one slot, however many entries it spans.
     /// - **Not a place at all.** The entry is the coordinator's own content (a
-    ///   `NavigationView` root inside `base`), or another Stinsen screen: a child
-    ///   coordinator's screens belong to the flow their parent's route opened, so closing
-    ///   that route closes them, and counting them as places would make `popLast` close
-    ///   half of a flow.
-    /// - **Foreign.** Anything else.
+    ///   `NavigationView` root inside `base`), or a screen that the flow of an owner placed
+    ///   before it is showing: a child coordinator's screens belong to the flow their
+    ///   parent's route opened, so closing that route closes them, and counting them as
+    ///   places would make `popLast` close half of a flow.
+    /// - **Foreign.** Anything else. That includes a Stinsen screen that is no part of such a
+    ///   flow — another coordinator's, put up by the app itself (a sheet around its
+    ///   `viewController()`, say). It is not this coordinator's to close with a route
+    ///   beneath it, so it is a place like any other stranger.
+    ///
+    /// `flows[index]` is the hosts that watch the screens of the flow `owners[index]` opened:
+    /// the child coordinator's own and those of every coordinator beneath it. A screen is a
+    /// flow's when one of those hosts is the one watching it, and only the flows of owners
+    /// already placed count — a flow's screens come after the route that opened it.
+    ///
+    /// `contentHosts` is the same for what is the coordinator's own content rather than
+    /// something it opened: a coordinator that is its root. Its screens are there from the
+    /// start, so they count whatever has been placed.
     static func slots(
         for chain: [UIViewController],
         above base: UIViewController,
-        owners: [UIViewController?]
+        owners: [UIViewController?],
+        flows: [[NavigationHost]] = [],
+        contentHosts: [NavigationHost] = []
     ) -> [Slot] {
         var out: [Slot] = []
         var placed = Set<Int>()
         var foreign: [UIViewController] = []
+        var flowHosts = contentHosts
 
         for screen in chain {
             if let match = owner(of: screen, in: owners) {
-                if placed.insert(match).inserted { out.append(.owner(index: match)) }
+                if placed.insert(match).inserted {
+                    out.append(.owner(index: match))
+                    if flows.indices.contains(match) { flowHosts.append(contentsOf: flows[match]) }
+                }
                 continue
             }
-            if screen.isContained(in: base) || screen.isStinsenScreen { continue }
+            if screen.isContained(in: base) || screen.isObserved(byAnyOf: flowHosts) { continue }
             // Inside a foreign screen that holds a navigation controller of its own (a
             // sheet around a `NavigationStack`): the walk reports the screen and what is
             // inside it, which is one place to go back through, not two.
@@ -180,15 +198,19 @@ extension UIViewController {
         return false
     }
 
-    /// Whether Stinsen is watching this screen, or is what this screen is.
+    /// Whether one of `hosts` is watching this screen, or a screen inside it.
     ///
-    /// A lifecycle probe is a child view controller of the screen it watches, and a
-    /// library-owned container reports for itself. Either is the mark of a screen some
-    /// coordinator opened. Searched through descendants because a wrapped screen carries
-    /// its probe on the screen inside the wrapper.
-    var isStinsenScreen: Bool {
-        if self is ScreenLifecycleReporting { return true }
-        return children.contains { $0 is ScreenProbe || $0.isStinsenScreen }
+    /// Asked of who receives the screen's lifecycle, not of what kind of screen it is: a
+    /// lifecycle probe is a child view controller of the screen it watches, and a
+    /// library-owned container reports for itself, and either says *which* host it reports
+    /// to. Searched through descendants because a wrapped screen carries its probe on the
+    /// screen inside the wrapper.
+    func isObserved(byAnyOf hosts: [NavigationHost]) -> Bool {
+        guard !hosts.isEmpty else { return false }
+        if hosts.contains(where: { ScreenLifecycleAttachment.attached(to: self, receiver: $0) != nil }) {
+            return true
+        }
+        return children.contains { $0.isObserved(byAnyOf: hosts) }
     }
 
     /// The ancestor (or self) that sits directly in `navigationController.viewControllers`.
