@@ -208,14 +208,29 @@ extension AnyPresentationType {
     }
 
     /// Push presentation using UINavigationController.
+    ///
+    /// Pushes onto the navigation container the core hands it, and keeps the default
+    /// dismiss. Its `present` is the same trap as any push-shaped presentation's: it used to
+    /// push through `parent.navigationController`, which is a second rule for where a push
+    /// goes, and when the frontmost screen had no navigation controller it did nothing.
     public static var push: AnyPresentationType {
-        builtIn(
+        var presentation = AnyPresentationType(UIKitPresentation(
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-            present: { parent, viewController in
-                parent.navigationController?.pushViewController(viewController, animated: true)
+            present: { _, viewController in
+                PresentationMisuse.report("""
+                    Stinsen: the built-in .push was asked to `present` \(type(of: viewController)) \
+                    from a parent screen. It pushes onto a navigation controller the core \
+                    hands it, and nothing did. There is deliberately no fallback to \
+                    `parent.navigationController`.
+                    """)
             },
             kind: .push
-        )
+        ))
+        presentation.isBuiltIn = true
+        presentation.target = .navigationContainer(push: { navigationController, viewController in
+            navigationController.pushViewController(viewController, animated: true)
+        })
+        return presentation
     }
 
     /// Modal presentation.

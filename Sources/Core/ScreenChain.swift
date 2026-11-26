@@ -70,6 +70,27 @@ enum ScreenChain {
         }
     }
 
+    /// The navigation controller a push belongs on, given the frontmost screen.
+    ///
+    /// The one place that rule is written. A presentation that pushes is handed the result
+    /// instead of looking for a navigation controller itself, so "where does a push go" has
+    /// one answer for the built-in `.push` and for every custom one.
+    ///
+    /// The rule is the navigation controller the frontmost screen **sits in**, or else the
+    /// one it **holds**. The second is what a SwiftUI `NavigationView` looks like from UIKit
+    /// (see `walk(from:)`): a hosting controller with the `UINavigationController` as its
+    /// child, so the hosting controller itself has no `navigationController`. Sitting in one
+    /// wins over holding one, for the same reason it does in `walk(from:)`.
+    ///
+    /// `nil` means the frontmost screen has no navigation controller — a modal that is not
+    /// wrapped in one, say. There is deliberately no looking further: not at the anchor's,
+    /// not at a screen underneath. A push onto a navigation controller the modal covers
+    /// would arrive where nobody can see it, and would put the stack out of the order
+    /// UIKit shows.
+    static func navigationContainer(for frontmostScreen: UIViewController) -> UINavigationController? {
+        frontmostScreen.navigationController ?? frontmostScreen.containedNavigationController
+    }
+
     /// One place in the order the user would go back through.
     enum Slot: Equatable {
         /// The screen (or the flow it opened) that `owners[index]` produced.

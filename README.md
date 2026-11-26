@@ -291,6 +291,7 @@ covered and sends nothing more when it is finally removed.
 | The stack matching what is on screen | Membership is derived from UIKit on every operation, so it is correct even after a close the coordinator did not initiate. |
 | One transition at a time | A route waits for the one before it to finish. The wait is bounded by **3 seconds** (`NavigationHost.transitionTimeout`): that long after a presentation returns without its screen being on screen, the route is declared failed. |
 | A waiting route arrives or visibly fails | A screen that never gets on screen is removed, its `onDismiss` runs once, `CoordinatorLifecycleAware.screenDidFailToAppear(_:reason:)` is called, and a fault is written to the log (`subsystem: Stinsen`, `category: presentation`) — in release builds too. DEBUG also asserts. The queue then moves on. |
+| A push goes onto the navigation container the core chose | A push-shaped presentation (the built-in `.push`, or `AnyPresentationType(make:push:dismiss:)`) is handed the `UINavigationController` that the frontmost screen sits in or holds. If there is none — the frontmost screen is a modal that is not inside a navigation controller — its closure is **not called**, the failure is reported as above, and `onDismiss` still runs **exactly once**. |
 
 `onDismiss` says *the coordinator is no longer showing this screen*, which is not quite the
 same as *the animation has finished*. It runs synchronously when the screen is dropped:
@@ -321,6 +322,20 @@ static let overlay = AnyPresentationType(
 
 coordinator.route(Self.overlay, to: ProductView(id: 42))
 ```
+
+A presentation that pushes says so with `push:` instead of `present:`. The closure is handed
+the navigation controller to push onto, so there is nothing to look up, and when there is
+none it is not called:
+
+```swift
+static let slide = AnyPresentationType(
+    make: { content, dismiss in SlideViewController(rootView: content, onDismiss: dismiss) },
+    push: { navigation, vc in navigation.pushViewController(vc, animated: true) },
+    dismiss: { vc in vc.navigationController?.popViewController(animated: true) }
+)
+```
+
+`present:` keeps its meaning: it is handed the frontmost screen, whatever that is.
 
 Teardown always goes through your `dismiss` closure, so a reverse animation or your own
 cleanup is never skipped — including when your presentation declares a `kind:` of `.push`

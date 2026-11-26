@@ -277,8 +277,98 @@ final class NavigationDelegateProxyTests: XCTestCase {
         _ = showAScreen()
 
         XCTAssertEqual(bouncer.didShowCount, 1, "nothing more for the borrower")
-        XCTAssertEqual(app.didShowCount, 1)
+        XCTAssertEqual(app.didShowCount, 2, "the bounce during the borrow reached the app too, then the app got the next show directly")
         XCTAssertEqual(proxyDidShowCount, 2)
+    }
+
+    // MARK: - A bounce goes to the delegate that was replaced
+
+    /// What the animators now get instead of `nil`: the call they handed back to the proxy
+    /// reaches the delegate they replaced, so the app still hears `willShow` and `didShow`
+    /// and still supplies the transition.
+    func testABounce_goesToTheDelegateTheBouncerReplaced() {
+        let app = RecordingDelegate()
+        installProxy(over: app)
+        let bouncer = BouncingDelegate()
+        bouncer.previous = navigation.delegate
+        navigation.delegate = bouncer
+
+        let animator = showAScreen()
+
+        XCTAssertTrue(animator === app.animator, "the app's transition, not the default")
+        XCTAssertEqual(bouncer.willShowCount, 1)
+        XCTAssertEqual(bouncer.didShowCount, 1)
+        XCTAssertEqual(bouncer.animationQueries, 1)
+        XCTAssertEqual(app.willShowCount, 1, "and the app hears it, once")
+        XCTAssertEqual(app.didShowCount, 1)
+        XCTAssertEqual(app.animationQueries, 1)
+        XCTAssertEqual(proxyDidShowCount, 1, "the reconcile belongs to the outer call, and runs once")
+    }
+
+    /// Two animators stacked on one controller: the app's delegate A, then B saving the proxy
+    /// and taking the slot, then C doing the same. UIKit asks the proxy, which asks C; C
+    /// hands the call back and it goes to B; B hands it back and it reaches A. Each of them
+    /// hears it once, and nothing recurses.
+    func testTwoBouncers_theCallReachesCThenBThenA_onceEach() {
+        let app = RecordingDelegate()
+        installProxy(over: app)
+        let first = BouncingDelegate()
+        first.previous = navigation.delegate
+        navigation.delegate = first
+        let second = BouncingDelegate()
+        second.previous = navigation.delegate
+        navigation.delegate = second
+
+        let animator = showAScreen()
+
+        XCTAssertTrue(animator === app.animator, "A's transition came back through both")
+        XCTAssertEqual(second.animationQueries, 1)
+        XCTAssertEqual(first.animationQueries, 1)
+        XCTAssertEqual(app.animationQueries, 1)
+        XCTAssertEqual([second.willShowCount, first.willShowCount, app.willShowCount], [1, 1, 1])
+        XCTAssertEqual([second.didShowCount, first.didShowCount, app.didShowCount], [1, 1, 1])
+        XCTAssertEqual(proxyDidShowCount, 1, "one navigation, one reconcile, however far the call went back")
+    }
+
+    /// The chain is as long as the borrows were. With no app delegate under them, the call
+    /// ends at the first borrower and a transition object comes back as `nil`.
+    func testTwoBouncers_withNoAppDelegateUnderThem_endAtTheFirst_withNil() {
+        installProxy()
+        let first = BouncingDelegate()
+        first.previous = navigation.delegate
+        navigation.delegate = first
+        let second = BouncingDelegate()
+        second.previous = navigation.delegate
+        navigation.delegate = second
+
+        let animator = showAScreen()
+
+        XCTAssertNil(animator)
+        XCTAssertEqual([second.willShowCount, first.willShowCount], [1, 1])
+        XCTAssertEqual([second.didShowCount, first.didShowCount], [1, 1])
+        XCTAssertEqual([second.animationQueries, first.animationQueries], [1, 1])
+        XCTAssertEqual(proxyDidShowCount, 1)
+    }
+
+    /// A delegate that was replaced and has since gone away is not somebody to hand the
+    /// call to; the one before it is.
+    func testABounce_skipsAReplacedDelegateThatWentAway() {
+        let app = RecordingDelegate()
+        installProxy(over: app)
+        var first: BouncingDelegate? = BouncingDelegate()
+        first?.previous = navigation.delegate
+        navigation.delegate = first
+        let second = BouncingDelegate()
+        second.previous = navigation.delegate
+        navigation.delegate = second
+        first = nil
+
+        let animator = showAScreen()
+
+        XCTAssertTrue(animator === app.animator)
+        XCTAssertEqual(second.animationQueries, 1)
+        XCTAssertEqual(app.animationQueries, 1)
+        XCTAssertEqual(app.didShowCount, 1)
     }
 
     /// A delegate may navigate from inside `didShow`. That arrives as a different call, and a
