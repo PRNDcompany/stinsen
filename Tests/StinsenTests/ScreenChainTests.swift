@@ -327,6 +327,98 @@ final class ScreenChainTests: XCTestCase {
         XCTAssertTrue(ScreenChain.navigationContainer(for: host) === secondTabNav)
     }
 
+    // MARK: - Where a push goes: over another screen's navigation controller
+    //
+    // U1-B1 promise 2 says a push goes to the navigation container of the frontmost screen,
+    // and not to one that screen covers. `PushShapedPresentationTests` asked that with a
+    // modal presented over a window, which a bare XCTest host never finishes presenting, so
+    // those tests cannot stand there. The rule they ask is this function's, and it is asked
+    // of it here directly: given the frontmost screen, which container, with the covered one
+    // in the same world and never the answer. What stays with the original tests is that the
+    // host reaches the call from a presented screen.
+
+    /// A modal that holds a navigation controller of its own (what a coordinator wrapped in a
+    /// `NavigationView` is when it is presented) over one with a stack of its own. The
+    /// frontmost screen is the modal's root, and the push goes to the modal's navigation
+    /// controller, not to the one it covers.
+    ///
+    /// Stands for `testCustomPush_insideAModalWithItsOwnNavigation_goesToThatNavigation` and
+    /// `testBuiltInPush_insideAModalWithItsOwnNavigation_goesToThatNavigation`, which route
+    /// through the same function.
+    func testNavigationContainer_ofAModalHoldingItsOwnNavigation_isThatOne_notTheOneItCovers() {
+        let (coveredNav, covered) = navigationStack()
+        let (modalNav, modalRoot) = navigationStack()
+        let modal = hostContaining(modalNav, label: "modal")
+
+        XCTAssertNil(modal.navigationController, "precondition: the modal sits in no navigation controller")
+        XCTAssertTrue(ScreenChain.navigationContainer(for: modalRoot) === modalNav,
+                      "the frontmost screen is the modal's root, which sits in the modal's own")
+        XCTAssertTrue(ScreenChain.navigationContainer(for: modal) === modalNav,
+                      "and the modal itself holds it")
+        XCTAssertFalse(ScreenChain.navigationContainer(for: modalRoot) === coveredNav,
+                       "never the one the modal covers")
+        XCTAssertTrue(ScreenChain.navigationContainer(for: covered) === coveredNav,
+                      "which is still the answer for a screen that sits in it")
+    }
+
+    /// After a screen has been pushed inside the modal, the frontmost one is that screen, and
+    /// the answer is still the modal's navigation controller.
+    func testNavigationContainer_ofAScreenPushedInsideAModalsNavigation_isTheModalsNotTheOneItCovers() {
+        let (coveredNav, _) = navigationStack()
+        let (modalNav, _) = navigationStack()
+        let modal = hostContaining(modalNav, label: "modal")
+        let deep = vc("deep")
+        modalNav.pushViewController(deep, animated: false)
+
+        XCTAssertTrue(modalNav.viewControllers.last === deep, "precondition")
+        XCTAssertTrue(ScreenChain.navigationContainer(for: deep) === modalNav)
+        XCTAssertTrue(ScreenChain.navigationContainer(for: modal) === modalNav)
+        XCTAssertEqual(coveredNav.viewControllers.count, 1, "and the covered one was not touched")
+    }
+
+    /// A child coordinator in the navigation controller it made for itself, shown modally by
+    /// its parent. Pins what is true today, not a promise: the frontmost screen is the child's,
+    /// so it is the child's navigation controller the core picks, and the parent's own is not.
+    ///
+    /// Stands for `testParentPush_whileAChildCoordinatorIsShownModally_CurrentBehavior_...`
+    /// (the custom push).
+    func testNavigationContainer_ofAChildCoordinatorsNavigationShownModally_isTheChilds_notTheParents() {
+        let (parentNav, parentRoot) = navigationStack()
+        let child = TestChildCoordinator()
+        let childNav = child.navigationController()
+        _ = childNav.view
+        let childRoot = childNav.viewControllers[0]
+        let modal = hostContaining(childNav, label: "child's flow")
+
+        XCTAssertTrue(ScreenChain.navigationContainer(for: childRoot) === childNav, "the child's own")
+        XCTAssertTrue(ScreenChain.navigationContainer(for: modal) === childNav)
+        XCTAssertFalse(ScreenChain.navigationContainer(for: childRoot) === parentNav,
+                       "the parent's own navigation controller is not the answer")
+        XCTAssertTrue(ScreenChain.navigationContainer(for: parentRoot) === parentNav)
+        withExtendedLifetime(child) {}
+    }
+
+    /// The same, after the parent's screen has gone into the child's flow: it sits there, so
+    /// the next push goes there too, and the parent's navigation controller holds only what it
+    /// held.
+    ///
+    /// Stands for `testParentBuiltInPush_whileAChildCoordinatorIsShownModally_CurrentBehavior_...`
+    /// (the built-in push).
+    func testNavigationContainer_afterAPushIntoAChildCoordinatorsNavigation_isStillTheChilds_notTheParents() {
+        let (parentNav, _) = navigationStack()
+        let child = TestChildCoordinator()
+        let childNav = child.navigationController()
+        _ = childNav.view
+        _ = hostContaining(childNav, label: "child's flow")
+        let pushed = vc("pushed")
+        childNav.pushViewController(pushed, animated: false)
+
+        XCTAssertTrue(childNav.viewControllers.last === pushed, "precondition")
+        XCTAssertTrue(ScreenChain.navigationContainer(for: pushed) === childNav)
+        XCTAssertEqual(parentNav.viewControllers.count, 1, "the parent's own navigation controller got nothing")
+        withExtendedLifetime(child) {}
+    }
+
     // MARK: - Slots
 
     /// A foreign screen that holds a navigation controller of its own — a sheet around a
