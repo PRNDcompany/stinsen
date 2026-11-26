@@ -50,18 +50,21 @@ public class CoordinatorStack<T: NavigationCoordinatable> {
 public extension CoordinatorStack {
 
     /// The route at the top of the stack, or `nil` when the coordinator is showing only
-    /// its root.
+    /// its root — or when the top screen is one this coordinator did not open, because
+    /// that screen has no route to report.
     ///
     /// Derived from UIKit on every read, so it cannot report a screen the user has
-    /// already closed — including one closed by something other than this coordinator.
+    /// already closed — including one closed by something other than this coordinator —
+    /// and it follows the order UIKit holds the screens in, not the order they were
+    /// routed to.
     var currentRouteKey: RouteKey? {
-        host.liveRecords().last?.route
+        host.currentRecord()?.route
     }
 
     /// Whether a declared route is currently on screen.
     func isInStack(_ keyPath: AnyKeyPath) -> Bool {
         let key = RouteKey.declared(keyPath)
-        return host.liveRecords().contains { $0.route == key }
+        return host.liveRecordsInChainOrder().contains { $0.route == key }
     }
 
     /**
@@ -70,7 +73,7 @@ public extension CoordinatorStack {
      */
     @available(*, deprecated, renamed: "currentRouteKey")
     var currentRoute: Int {
-        host.liveRecords().last?.keyPath ?? -1
+        host.currentRecord()?.keyPath ?? -1
     }
 
     /**
@@ -80,7 +83,7 @@ public extension CoordinatorStack {
      */
     @available(*, deprecated, message: "Use isInStack(_ keyPath: AnyKeyPath) — hashes can collide")
     func isInStack(_ keyPathHash: Int) -> Bool {
-        host.liveRecords().contains { $0.keyPath == keyPathHash }
+        host.liveRecordsInChainOrder().contains { $0.keyPath == keyPathHash }
     }
 }
 

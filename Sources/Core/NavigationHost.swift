@@ -203,6 +203,33 @@ final class NavigationHost {
         }
     }
 
+    /// What is on screen that this coordinator opened, in the order UIKit holds it.
+    ///
+    /// `liveRecords()` filtered to the same order `records` uses, so a read that asks "is
+    /// this route on screen" or "which one is on top" answers for what the user sees rather
+    /// than for the order the routes were requested in. Screens this coordinator did not
+    /// open are not in it: nothing can ask for them by route.
+    func liveRecordsInChainOrder() -> [RouteRecord] {
+        let alive = Set(liveRecords().map(\.id))
+        return records.filter { alive.contains($0.id) }
+    }
+
+    /// The record of the top screen, or `nil` when there is none or when the top screen is
+    /// one this coordinator did not open.
+    ///
+    /// "Unknown" rather than "the last one we know": a stranger on top means the screen the
+    /// user is looking at has no route, and answering with the route underneath it would
+    /// say something that is not true.
+    func currentRecord() -> RouteRecord? {
+        let alive = Set(liveRecords().map(\.id))
+        let known = Set(routeRecords.map(\.id))
+        // A stand-in is not in `routeRecords`, so it is not in `alive` either; it still
+        // counts as a place, which is the point.
+        guard let top = records.last(where: { alive.contains($0.id) || !known.contains($0.id) }),
+              known.contains(top.id) else { return nil }
+        return top
+    }
+
     // MARK: - Reconciling
 
     /// Commits `liveRecords()` and reports what went away.
