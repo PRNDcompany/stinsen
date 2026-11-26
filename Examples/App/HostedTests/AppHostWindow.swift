@@ -6,6 +6,12 @@
 //  window belongs on the app's scene; a `UIWindow(frame:)` with no scene is how the bare
 //  XCTest host builds one, and the fixtures in `Tests/StinsenTests` do that.
 //
+//  Measured (U1-D-hosted, simulator iOS 26.5): a present from a scene-less `HostFixture` window
+//  inside the app host reports completion after 0.005s (animated) — the transition is skipped,
+//  so nothing is ever in flight. From a window on the app's scene it reports after 0.522s
+//  (animated) and 0.217s (not), as a push does. The tests moved here are about what the host
+//  does while a transition is in flight, so they run on the scene window.
+//
 
 import UIKit
 
