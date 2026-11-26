@@ -1,16 +1,6 @@
 import SwiftUI
 import UIKit
 
-/// Forwards a teardown cascade to whatever coordinator is wrapped.
-///
-/// A `ViewWrapperCoordinator` is not itself a navigation coordinator — it only decorates
-/// one — so a cascade that stopped there would leave the wrapped coordinator's screens
-/// believing they were still open.
-@MainActor
-protocol CoordinatorChildForwarding: AnyObject {
-    var forwardedChild: any Coordinatable { get }
-}
-
 /// Owns one coordinator's screens and keeps them in step with UIKit.
 ///
 /// One per coordinator, not one per screen. The trio it replaces — `PresentationHelper`,
@@ -371,23 +361,25 @@ final class NavigationHost {
 
     /// Passes the cascade on to whatever coordinators this one is holding.
     ///
-    /// Every kind of coordinator has to be answered for here, because the cascade is the
-    /// only thing that reaches a coordinator whose screens were removed from a hierarchy it
-    /// was not watching. A kind that is not handled does not fail loudly — it simply keeps
-    /// its screens on the books, never runs their `onDismiss`, and is then left with
-    /// nothing alive to ever reconcile them away.
+    /// The cascade is the only thing that reaches a coordinator whose screens were removed
+    /// from a hierarchy it was not watching. A coordinator it does not reach does not fail
+    /// loudly — it simply keeps its screens on the books, never runs their `onDismiss`, and
+    /// is then left with nothing alive to ever reconcile them away.
     ///
-    /// A tab coordinator was the missing kind. Its tabs are coordinators with hosts and
-    /// records of their own, and unlike a wrapper it holds several — so the cascade fans
-    /// out here rather than following a single child.
+    /// So the cascade follows the public protocol `ChildCoordinatorExposing`, not a list of
+    /// coordinator types: a custom coordinator in an app or a library joins it by adopting
+    /// that protocol and nothing else.
+    ///
+    /// A navigation coordinator comes first and is not asked for its children. It is also
+    /// a `ChildCoordinatorExposing`, but answering it that way would skip emptying its own
+    /// host and running its screens' `onDismiss`; `teardownHost()` does that and walks its
+    /// records' children itself.
     static func teardownHost(of object: AnyObject) {
         let instance = coordinatorInstance(object: object)
         if let navigation = instance as? any NavigationCoordinatable {
             navigation.teardownHost()
-        } else if let forwarding = instance as? CoordinatorChildForwarding {
-            teardownHost(of: forwarding.forwardedChild)
-        } else if let tabs = instance as? any TabCoordinatable {
-            for child in tabs.tabbedCoordinators {
+        } else if let exposing = instance as? ChildCoordinatorExposing {
+            for child in exposing.childCoordinators {
                 teardownHost(of: child)
             }
         }
