@@ -18,6 +18,20 @@
 //  Waits are conditions (`settle(until:)`), never durations. The one fixed wait is in a test
 //  that asserts something did *not* happen again, which can only be "not for a while".
 //
+//  ### Where "no navigation container" comes from
+//
+//  The `...overAModalWithoutNavigation_*` tests do not put a modal up. A bare XCTest host
+//  never finishes a present transition, so a modal over `HostFixture` stays `isBeingPresented`
+//  and the host waits for it instead of reaching the push. They run on `NavlessHostFixture`,
+//  an anchor that is the window's root with no navigation controller anywhere: the frontmost
+//  screen is then the same kind of screen a modal without navigation is. The names are the
+//  original ones and still read "over a modal"; that the modal covers a navigation controller
+//  underneath is `ScreenChainTests`' to say (`testNavigationContainer_*`), not these.
+//
+//  The `...insideAModalWithItsOwnNavigation_*` and `...whileAChildCoordinatorIsShownModally_*`
+//  tests do present, and wait for it; they are not settled in a bare host and are left as they
+//  are until the presented screen can be shown to arrive. `ScreenChainTests` asks their rule.
+//
 
 import XCTest
 @testable import Stinsen
@@ -45,19 +59,6 @@ final class PushShapedPresentationTests: XCTestCase {
     }
 
     // MARK: - Helpers
-
-    /// Puts a plain screen, not inside a navigation controller, over the coordinator's
-    /// anchor and waits until it is up and still: the frontmost screen has no navigation
-    /// controller, which is the case a push cannot be done in.
-    private func presentModalWithoutNavigation(
-        _ coordinator: PushCoordinator,
-        _ fixture: HostFixture
-    ) -> UIViewController {
-        let modal = UIViewController()
-        coordinator.route(.modal, to: modal)
-        waitUntilStill(modal, fixture)
-        return modal
-    }
 
     /// A plain screen that *holds* `navigation` — the shape a SwiftUI `NavigationView`
     /// takes from UIKit, and what a coordinator wrapped in one is when it is presented.
@@ -185,8 +186,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
     func testCustomPush_overAModalWithoutNavigation_isNotCalled_andFailsOnce() {
         let coordinator = PushCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        let modal = presentModalWithoutNavigation(coordinator, fixture)
+        let fixture = NavlessHostFixture(coordinator: coordinator)
         var pushCalls = 0
         var dismissed = 0
 
@@ -202,7 +202,8 @@ final class PushShapedPresentationTests: XCTestCase {
             to: Text("nowhere"),
             onDismiss: { dismissed += 1 }
         )
-        fixture.settle(until: { dismissed == 1 })
+        // The failure is carried out a turn after the call returns, so it is waited for.
+        fixture.settle(until: { dismissed == 1 && !coordinator.failures.isEmpty })
 
         XCTAssertEqual(pushCalls, 0, "the closure was never called")
         XCTAssertEqual(dismissed, 1, "onDismiss ran")
@@ -211,10 +212,8 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertEqual(asserted.count, 1, "reported once")
         XCTAssertTrue(asserted.first?.contains("UINavigationController") == true,
                       "and says what is missing: \(asserted.first ?? "")")
-        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
-                       "nothing was pushed onto the navigation controller the modal covers")
-        XCTAssertEqual(coordinator.stack.value.count, 1, "only the modal is left on the books")
-        XCTAssertTrue(fixture.base.presentedViewController === modal)
+        XCTAssertNil(fixture.base.presentedViewController, "nothing was put up instead")
+        XCTAssertEqual(coordinator.stack.value.count, 0, "the failed route is off the books")
 
         // Not a second time, whichever path comes along next.
         fixture.settle(0.3)
@@ -226,8 +225,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
     func testCustomPush_overAModalWithoutNavigation_letsTheNextRouteGoUp() {
         let coordinator = PushCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        let modal = presentModalWithoutNavigation(coordinator, fixture)
+        let fixture = NavlessHostFixture(coordinator: coordinator)
         var dismissed = 0
 
         coordinator.route(
@@ -242,23 +240,24 @@ final class PushShapedPresentationTests: XCTestCase {
             onDismiss: { dismissed += 1 }
         )
         coordinator.route(.modal, to: Text("next"))
-        fixture.settle(until: { modal.presentedViewController != nil })
+        // `presentedViewController` is set when `present` is called, not when the transition
+        // ends, which a bare host never reports.
+        fixture.settle(until: { fixture.base.presentedViewController != nil })
 
         XCTAssertEqual(dismissed, 1)
-        XCTAssertNotNil(modal.presentedViewController, "the route behind the failed one went up, on the modal")
-        XCTAssertEqual(coordinator.failures.count, 1)
+        XCTAssertNotNil(fixture.base.presentedViewController, "the route behind the failed one went up")
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
     }
 
     /// What the lib's awaiting `route(to:)` needs: its continuation is resumed from the
     /// route's `onDismiss` (`NavigationCoordinatable+Concurrency.swift` in
     /// `heydealer-ios-library`), and the core has no awaitable route of its own. This stands
-    /// in for that await with an expectation on the same signal, so a failure that did not
-    /// run `onDismiss` would leave it unfulfilled.
+    /// in for that await with a wait on the same signal, so a failure that did not run
+    /// `onDismiss` would leave it unresumed.
     func testCustomPush_overAModalWithoutNavigation_freesAnAwaiterOnTheRoute() {
         let coordinator = PushCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        _ = presentModalWithoutNavigation(coordinator, fixture)
-        let freed = expectation(description: "the route's onDismiss ran")
+        let fixture = NavlessHostFixture(coordinator: coordinator)
+        var freed = 0
 
         coordinator.route(
             AnyPresentationType(
@@ -269,11 +268,11 @@ final class PushShapedPresentationTests: XCTestCase {
                 dismiss: { _ in }
             ),
             to: Text("nowhere"),
-            onDismiss: { freed.fulfill() }
+            onDismiss: { freed += 1 }
         )
+        fixture.settle(until: { freed > 0 })
 
-        wait(for: [freed], timeout: 2)
-        withExtendedLifetime(fixture) {}
+        XCTAssertEqual(freed, 1, "the awaiter was resumed, by the route's onDismiss")
     }
 
     // MARK: - A push-shaped presentation that cannot take the screen
@@ -433,54 +432,52 @@ final class PushShapedPresentationTests: XCTestCase {
 
     func testBuiltInPush_overAModalWithoutNavigation_failsOnce_andPushesNothing() {
         let coordinator = PushCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        let modal = presentModalWithoutNavigation(coordinator, fixture)
+        let fixture = NavlessHostFixture(coordinator: coordinator)
         var dismissed = 0
 
         coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1 })
-        fixture.settle(until: { dismissed == 1 })
+        // The failure is carried out a turn after the call returns, so it is waited for.
+        fixture.settle(until: { dismissed == 1 && !coordinator.failures.isEmpty })
 
         XCTAssertEqual(dismissed, 1, "onDismiss ran")
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
         XCTAssertEqual(asserted.count, 1, "reported once")
         XCTAssertTrue(asserted.first?.contains("UINavigationController") == true,
                       "and says what to do about it: \(asserted.first ?? "")")
-        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
-                       "nothing was pushed onto the navigation controller the modal covers")
-        XCTAssertEqual(coordinator.stack.value.count, 1, "only the modal is left on the books")
+        XCTAssertNil(fixture.base.presentedViewController, "nothing was put up instead")
+        XCTAssertEqual(coordinator.stack.value.count, 0, "the failed route is off the books")
 
-        fixture.settle(0.3)
+        fixture.settle(0.3)   // asserting that nothing further happens
         coordinator.host.reconcile()
         XCTAssertEqual(dismissed, 1, "exactly once")
         XCTAssertEqual(coordinator.failures.count, 1)
-        XCTAssertTrue(fixture.base.presentedViewController === modal)
     }
 
     func testBuiltInPush_overAModalWithoutNavigation_letsTheNextRouteGoUp() {
         let coordinator = PushCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        let modal = presentModalWithoutNavigation(coordinator, fixture)
+        let fixture = NavlessHostFixture(coordinator: coordinator)
         var dismissed = 0
 
         coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1 })
         coordinator.route(.modal, to: Text("next"))
-        fixture.settle(until: { modal.presentedViewController != nil })
+        // `presentedViewController` is set when `present` is called, not when the transition
+        // ends, which a bare host never reports.
+        fixture.settle(until: { fixture.base.presentedViewController != nil })
 
         XCTAssertEqual(dismissed, 1)
-        XCTAssertNotNil(modal.presentedViewController, "the route behind the failed one went up, on the modal")
-        XCTAssertEqual(coordinator.failures.count, 1)
+        XCTAssertNotNil(fixture.base.presentedViewController, "the route behind the failed one went up")
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
     }
 
     func testBuiltInPush_overAModalWithoutNavigation_freesAnAwaiterOnTheRoute() {
         let coordinator = PushCoordinator()
-        let fixture = HostFixture(coordinator: coordinator)
-        _ = presentModalWithoutNavigation(coordinator, fixture)
-        let freed = expectation(description: "the route's onDismiss ran")
+        let fixture = NavlessHostFixture(coordinator: coordinator)
+        var freed = 0
 
-        coordinator.route(.push, to: Text("nowhere"), onDismiss: { freed.fulfill() })
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: { freed += 1 })
+        fixture.settle(until: { freed > 0 })
 
-        wait(for: [freed], timeout: 2)
-        withExtendedLifetime(fixture) {}
+        XCTAssertEqual(freed, 1, "the awaiter was resumed, by the route's onDismiss")
     }
 
     /// The one way past the core is the public `presented(parent:)`, and it is a trap with
