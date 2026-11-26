@@ -304,7 +304,7 @@ final class ExternalNavigationOrderTests: XCTestCase {
     /// The counterpart: a flow this coordinator opened is still one place, however many
     /// screens the child coordinator has pushed inside it.
     func testAChildCoordinatorsScreens_areStillOnePlace() throws {
-        let child = coordinator.route(to: \.childCoordinator)
+        let child = try XCTUnwrap(coordinator.route(to: \.childCoordinator).unwrap(TestChildCoordinator.self))
         _ = try XCTUnwrap(settleOnNewTop(depth: 2))
         child.route(.push, to: UIViewController())
         _ = try XCTUnwrap(settleOnNewTop(depth: 3))
