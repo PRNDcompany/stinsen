@@ -869,7 +869,11 @@ public class HeroHostingController<Content: View>: PrndHostingController<Content
 // animator's `deinit`, `switchDelegate` and its stack, the animator's references kept on
 // the pushed view controller in a weak map table, and the `willShow` / `didShow` /
 // `animationControllerFor` calls handed on to `previousDelegate`. The `WeakMapTable` is
-// Stinsen's public one, which has the same behaviour as lib's own copy.
+// Stinsen's public one. It is not byte-for-byte lib's: lib's has two more methods
+// (`value(forKey:default:)`, `forceCastedValue`) that nothing here calls, and the rest differs
+// in `self.` prefixes and access modifiers only. `value(forKey:)`, `setValue(_:forKey:)`, the
+// weak key and the dealloc hook that releases the animator are the same logic (full `diff`
+// read in U1-C-a).
 //
 // The one substitution is `SharedTransitionInteractionController`, the interactive
 // transition's driver (a shared-frame pan transition). It is a no-op here, so an interactive
