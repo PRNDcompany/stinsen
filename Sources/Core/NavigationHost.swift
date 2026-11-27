@@ -294,8 +294,13 @@ final class NavigationHost {
     /// was fixed by reordering, which protects exactly one caller.
     private func reattachLostProbes() {
         for record in routeRecords where record.state == .live {
+            // A screen on its way out is not a screen that lost its probe. A host that sheds
+            // its descendants as it is dismissed (see `reportDismissalWhenOver`) is
+            // *expected* to have none, and a probe put back there would report the same
+            // departure a second time.
             guard let viewController = record.viewController,
                   viewController.isAttachedToHierarchy,
+                  !viewController.isBeingDismissed,
                   ScreenLifecycleAttachment.attached(to: viewController, receiver: self) == nil else { continue }
 
             #if DEBUG
@@ -1175,6 +1180,7 @@ extension NavigationHost: ScreenLifecycleReceiver {
             lifecycleAware?.screenDidAppear(route, viewController: viewController, animated: animated)
         case .willDisappear:
             lifecycleAware?.screenWillDisappear(route, viewController: viewController, animated: animated)
+            reportDismissalWhenOver(observation: observation, of: viewController, route: route)
         case .didDisappear(let reason):
             noteDisappearance(
                 observation: observation,
@@ -1218,6 +1224,70 @@ extension NavigationHost: ScreenLifecycleReceiver {
     private func endTransitionOnDeparture(of viewController: UIViewController) {
         guard viewController === transitionScreen, let token = transitionToken else { return }
         endTransition(token)
+    }
+
+    /// Hears a presented screen being closed from outside, without waiting for the probe's
+    /// `viewDidDisappear`.
+    ///
+    /// UIKit runs a host's own `viewDidDisappear` *before* it forwards the callback to the
+    /// host's children, so a host that sheds its descendants there (the library's
+    /// `PrndHostingController` does, when it is dismissed) takes the probe away before the
+    /// probe can hear it. The probe's `viewWillDisappear` does arrive, and the transition
+    /// coordinator's completion is the one signal UIKit gives that the closing is over —
+    /// neither needs a presentation controller delegate, which is the app's and the
+    /// library's to own.
+    ///
+    /// Only the host's own `isBeingDismissed`: a screen that merely sits under something
+    /// being dismissed is not shedding anything, and still reports through its probe.
+    ///
+    /// Reported once: this goes through `noteDisappearance`, whose `claimDisappearanceReport`
+    /// refuses a second report for the same observation (a probe that did hear it claims
+    /// first), and `onDismiss` is only ever run by `release`, `fail` and `unwind`, each of
+    /// which has taken the record off `routeRecords` before calling it.
+    private func reportDismissalWhenOver(
+        observation: any ScreenLifecycleObservation,
+        of viewController: UIViewController,
+        route: RouteKey
+    ) {
+        guard viewController.isBeingDismissed else { return }
+        guard let coordinator = viewController.transitionCoordinator else {
+            // No hop here instead: on `willDisappear` an animated dismissal still reads as
+            // attached, so a check made now would find nothing to report and only look
+            // like it had covered the case. The screen is reconciled on the next
+            // navigation or lifecycle event, as before.
+            #if DEBUG
+            print("""
+                Stinsen: \(route) is being dismissed with no transition coordinator, so its \
+                closing is noticed on the next navigation rather than when it ends.
+                """)
+            #endif
+            return
+        }
+        // `observation` is held strongly: the probe may already have been shed by the time
+        // this runs, and all it is needed for is the claim.
+        coordinator.animate(alongsideTransition: nil) { [weak self, weak viewController] context in
+            // Cancelled is a drag let go of halfway: the screen is staying. UIKit sends
+            // `viewWillAppear` again, and the probe is still there for the next attempt.
+            guard !context.isCancelled, let viewController else { return }
+            // One turn later, and only if nothing holds the screen any more. The completion
+            // can come while a screen under a chain of dismissed ones still reads as
+            // attached; reporting then would reconcile nothing and put a probe back on a
+            // screen that is leaving. If it still reads as attached the report is simply not
+            // made, and the next navigation settles it as it did before.
+            //
+            // `viewController` is held strongly across the hop. Nothing of ours holds a
+            // SwiftUI screen (see `releasedScreenCheck`), so a weak reference here could be
+            // gone by the time the turn comes and the report would go with it.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !viewController.isAttachedToHierarchy else { return }
+                self.noteDisappearance(
+                    observation: observation,
+                    of: viewController,
+                    route: route,
+                    reason: .dismissed
+                )
+            }
+        }
     }
 
     private func noteDisappearance(
