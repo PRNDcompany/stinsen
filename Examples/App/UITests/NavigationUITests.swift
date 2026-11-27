@@ -76,6 +76,9 @@ final class NavigationUITests: XCTestCase {
         }
         rootSerial = root
         rootCoordinatorLabel = frontCoordinatorNumbers().first
+
+        let expectedEntry = ProcessInfo.processInfo.environment["STINSEN_UIKIT_ENTRY"] == "1" ? "Entry-uikit" : "Entry-swiftui"
+        XCTAssertTrue(app.staticTexts[expectedEntry].waitForExistence(timeout: 5), "expected app-side entry marker \(expectedEntry)")
     }
 
     /// The label of the coordinator that owns the testbed's root screen.

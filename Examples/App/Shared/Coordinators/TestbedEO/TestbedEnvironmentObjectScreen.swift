@@ -68,6 +68,9 @@ struct TestbedEnvironmentObjectScreen: View {
                 Text("Coordinator \(coordinator.number)")
                     .accessibilityIdentifier("CoordinatorID")
 
+                Text("Entry \(AppEntryMarker.mode)")
+                    .accessibilityIdentifier("Entry-\(AppEntryMarker.mode)")
+
                 // What the coordinator *believes* about its stack, sampled on demand.
                 //
                 // Read explicitly rather than straight from `body`: this view holds the

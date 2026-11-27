@@ -290,7 +290,7 @@ covered and sends nothing more when it is finally removed.
 | `CoordinatorLifecycleAware` | **Observations.** Reported when UIKit says so, and they inherit UIKit's silences. |
 | The stack matching what is on screen | Membership is derived from UIKit on every operation, so it is correct even after a close the coordinator did not initiate. |
 | One transition at a time | A route waits for the one before it to finish. The wait is bounded by **3 seconds** (`NavigationHost.transitionTimeout`): that long after the presentation is started, a route whose screen is still not on screen is declared failed. |
-| A waiting route arrives or visibly fails | A screen that never gets on screen is removed, its `onDismiss` runs once, `CoordinatorLifecycleAware.screenDidFailToAppear(_:reason:)` is called, and a fault is written to the log (`subsystem: Stinsen`, `category: presentation`) — in release builds too. DEBUG also asserts. The queue then moves on. |
+| A waiting route arrives or visibly fails | A screen that never gets on screen is removed, its `onDismiss` runs once, `CoordinatorLifecycleAware.screenDidFailToAppear(_:reason:)` is called, and a fault is written to the log (`subsystem: Stinsen`, `category: presentation`) — in both release and DEBUG builds. DEBUG also asserts on structural failures (`.noNavigationContainer`, `.notOnScreenAfterPresent`); `.timedOut` logs without asserting. The queue then moves on. |
 | A push goes onto the navigation container the core chose | A push-shaped presentation (the built-in `.push`, or `AnyPresentationType(make:push:dismiss:)`) is handed the `UINavigationController` that the frontmost screen sits in or holds. If there is none — the frontmost screen is a modal that is not inside a navigation controller — its closure is **not called**, the failure is reported as above with the reason `.noNavigationContainer` (one run loop turn after the `route(...)` call returns), and `onDismiss` still runs **exactly once**. |
 | View controllers you pass in | **Left as you built them** is the rule: Stinsen does not wrap, subclass or attach anything to a view controller you route to. Today one exception remains — an invisible lifecycle child is attached, so `viewDidLoad` runs before the push. Removing it is planned for the next unit. |
 | Navigation outside the coordinator | **Tolerated.** `.sheet`, a `NavigationLink` without its own stack, `@Environment(\.dismiss)` and swipe-back all change UIKit, and Stinsen reads UIKit back. On a navigation controller Stinsen created, pushes and pops are picked up as they happen. On one your app or library created, they are picked up at the next coordinator operation or lifecycle signal. Stinsen knows such a screen is there and where it sits, but not which route it is, so it is not a target for `popTo`. |
@@ -337,7 +337,9 @@ static let slide = AnyPresentationType(
 )
 ```
 
-`present:` keeps its meaning: it is handed the frontmost screen, whatever that is.
+`present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)` rather than wrapping `UIKitPresentation(...)`.
+
+When you omit `dismiss:` on the two-argument `UIKitPresentation(make:present:)`, its default dismiss checks `viewControllers.count > 1` (changed from `> 2` in #16), so a depth-1 pushed screen also closes via `popViewController`.
 
 Teardown always goes through your `dismiss` closure, so a reverse animation or your own
 cleanup is never skipped — including when your presentation declares a `kind:` of `.push`

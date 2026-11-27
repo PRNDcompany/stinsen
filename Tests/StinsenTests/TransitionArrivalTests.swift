@@ -331,7 +331,8 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.timedOut])
         XCTAssertEqual(dismissed, 1, "exactly once")
         XCTAssertEqual(coordinator.stack.value.count, 0, "no record left `.presenting` for good")
-        XCTAssertEqual(asserted.count, 1)
+        XCTAssertEqual(asserted.count, 0)
+        XCTAssertEqual(observed.count, 1)
     }
 
     /// The timeout failure also lets the queue go on, which is what `.presenting` forever
@@ -512,6 +513,68 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3, "and the second follows")
         XCTAssertTrue(coordinator.failures.isEmpty)
     }
+
+    // MARK: - Busy context retry give-up
+
+    /// `scheduleRetry()` bounds how long a `.busy` context holds queued routes. Once the
+    /// timeout expires, pending routes fail with `.timedOut` (logged, not DEBUG-asserted),
+    /// run `onDismiss` once each, and clear the stack so a subsequent push lands once the
+    /// context stops being busy.
+    func testScheduleRetryGiveUp_whenContextStaysBusy_failsPendingRoutesWithTimedOut() {
+        let coordinator = makeCoordinator()
+        coordinator.host.transitionTimeoutForTesting = 0.2
+
+        let base = BusyControlViewController()
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        let navigation = UINavigationController(rootViewController: base)
+        window.rootViewController = navigation
+        window.makeKeyAndVisible()
+        navigation.loadViewIfNeeded()
+        base.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        coordinator.host.bind(base: base)
+        base.simulatedBusy = true
+
+        var firstDismissed = 0
+        var secondDismissed = 0
+        coordinator.route(.push, to: Text("pending 1"), onDismiss: { firstDismissed += 1 })
+        coordinator.route(.push, to: Text("pending 2"), onDismiss: { secondDismissed += 1 })
+
+        XCTAssertEqual(coordinator.stack.value.count, 2)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+
+        let deadline = Date().addingTimeInterval(2)
+        while coordinator.failures.count < 2, Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.timedOut, .timedOut])
+        XCTAssertEqual(firstDismissed, 1)
+        XCTAssertEqual(secondDismissed, 1)
+        XCTAssertTrue(coordinator.stack.value.isEmpty)
+        XCTAssertEqual(observed.count, 2)
+        XCTAssertTrue(asserted.isEmpty)
+
+        base.simulatedBusy = false
+        let nextScreen = UIViewController()
+        coordinator.route(.push, to: nextScreen)
+
+        let pushDeadline = Date().addingTimeInterval(2)
+        while (navigation.viewControllers.count < 2 || coordinator.stack.value.first?.state != .live),
+              Date() < pushDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+
+        XCTAssertEqual(navigation.viewControllers.count, 2)
+        XCTAssertTrue(navigation.viewControllers.last === nextScreen)
+        XCTAssertEqual(coordinator.stack.value.count, 1)
+        XCTAssertEqual(coordinator.stack.value.first?.state, .live)
+        XCTAssertEqual(coordinator.failures.count, 2)
+        XCTAssertTrue(asserted.isEmpty)
+    }
 }
 
 // MARK: - Test Helpers
@@ -580,4 +643,12 @@ private final class NavlessFixture {
 
 private final class SilentContainer: UIViewController {
     override var shouldAutomaticallyForwardAppearanceMethods: Bool { false }
+}
+
+private final class BusyControlViewController: UIViewController {
+    var simulatedBusy = false
+
+    override var isBeingDismissed: Bool {
+        simulatedBusy || super.isBeingDismissed
+    }
 }

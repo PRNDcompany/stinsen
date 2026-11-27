@@ -56,6 +56,8 @@ class DefaultSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func scene(_ scene: UIScene, willConnectTo session: UISceneSession, options connectionOptions: UIScene.ConnectionOptions) {
         guard let windowScene = scene as? UIWindowScene else { return }
 
+        AppEntryMarker.mode = "uikit"
+
         let window = UIWindow(windowScene: windowScene)
         // No `UIHostingController` in sight. This used to read
         // `UIHostingController(rootView: MainCoordinator().view())` — a UIKit app had to

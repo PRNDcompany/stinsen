@@ -98,6 +98,60 @@ final class PresentationTypeTests: XCTestCase {
         presented.dismiss()
         XCTAssertTrue(pt.dismissedCalled)
     }
+
+    // MARK: - Default dismiss on 2-argument UIKitPresentation(make:present:)
+
+    /// Depth-1 pushed screen (`viewControllers.count == 2`) should pop via
+    /// `popViewController(animated:)` instead of falling through to `dismiss(animated:)`.
+    func testDefaultDismiss_depthOnePushedScreen_popsNavigationStack() {
+        let root = UIViewController()
+        let nav = UINavigationController(rootViewController: root)
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        nav.loadViewIfNeeded()
+        root.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        defer { window.isHidden = true }
+
+        let presentation = UIKitPresentation(
+            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+            present: { parent, vc in
+                parent.navigationController?.pushViewController(vc, animated: false)
+            }
+        )
+        let pushed = presentation.makeViewController(content: Text("DepthOne"))
+        presentation.presented(parent: root, content: pushed, onAppeared: {}, onDismissed: {})
+        XCTAssertEqual(nav.viewControllers.count, 2)
+
+        presentation.dismissed(viewController: pushed)
+        XCTAssertEqual(nav.viewControllers.count, 1)
+        XCTAssertTrue(nav.topViewController === root)
+    }
+
+    /// When there is no navigation stack with more than one controller
+    /// (`navigationController == nil` or `viewControllers.count <= 1`), the default
+    /// dismiss falls back to `dismiss(animated: true)`.
+    func testDefaultDismiss_whenNotPushedDepthOne_callsDismiss() {
+        let presentation = UIKitPresentation(
+            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+            present: { _, _ in }
+        )
+
+        let standalone = SpyDismissViewController()
+        presentation.dismissed(viewController: standalone)
+        XCTAssertEqual(standalone.dismissCallCount, 1)
+        XCTAssertEqual(standalone.lastDismissAnimated, true)
+
+        let rootOnly = SpyDismissViewController()
+        let nav = UINavigationController(rootViewController: rootOnly)
+        nav.loadViewIfNeeded()
+        XCTAssertEqual(nav.viewControllers.count, 1)
+
+        presentation.dismissed(viewController: rootOnly)
+        XCTAssertEqual(rootOnly.dismissCallCount, 1)
+        XCTAssertEqual(rootOnly.lastDismissAnimated, true)
+    }
 }
 
 // MARK: - Test Helpers
@@ -133,5 +187,16 @@ private class TestDirectPresentationType: PresentationType {
 
     func dismissed(viewController: UIViewController) {
         dismissedCalled = true
+    }
+}
+
+private final class SpyDismissViewController: UIViewController {
+    private(set) var dismissCallCount = 0
+    private(set) var lastDismissAnimated: Bool?
+
+    override func dismiss(animated flag: Bool, completion: (() -> Void)? = nil) {
+        dismissCallCount += 1
+        lastDismissAnimated = flag
+        super.dismiss(animated: flag, completion: completion)
     }
 }
