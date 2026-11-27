@@ -302,16 +302,27 @@ final class NavigationDelegateProxyTests: XCTestCase {
         XCTAssertEqual(proxyDidShowCount, 1)
     }
 
+    /// Both the delegate the proxy replaced and the one that replaced it are gone, so there is
+    /// nobody to forward to. Setting a delegate to `nil` is not enough to make one gone: the
+    /// slot is observed with KVO, and the change dictionary UIKit hands the observer keeps the
+    /// new delegate alive until the enclosing pool drains. They are made and dropped inside
+    /// `autoreleasepool`, as the other tests here do, and the weak references say they went.
     func testHandingBack_whenEverythingItCouldGoBackToWentAway_forwardsToNobody() {
-        var app: RecordingDelegate? = RecordingDelegate()
-        let proxy = installProxy(over: app)
-        let saved = navigation.delegate
-        XCTAssertTrue(saved === proxy)
-        var borrower: RecordingDelegate? = RecordingDelegate()
-        navigation.delegate = borrower
+        weak var vanishingApp: RecordingDelegate?
+        weak var vanishingBorrower: RecordingDelegate?
+        autoreleasepool {
+            let app = RecordingDelegate()
+            vanishingApp = app
+            installProxy(over: app)
+            let borrower = RecordingDelegate()
+            vanishingBorrower = borrower
+            navigation.delegate = borrower
+        }
+        XCTAssertNil(vanishingApp, "the delegates this test is about are really gone")
+        XCTAssertNil(vanishingBorrower)
 
-        app = nil
-        borrower = nil
+        let saved = navigation.delegate
+        XCTAssertTrue(saved === NavigationDelegateProxy.installed(on: navigation))
         navigation.delegate = saved
 
         XCTAssertNil(showAScreen())
