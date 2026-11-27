@@ -339,7 +339,7 @@ static let slide = AnyPresentationType(
 
 `present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)` rather than wrapping `UIKitPresentation(...)`.
 
-When you omit `dismiss:` on the two-argument `UIKitPresentation(make:present:)`, its default dismiss checks `viewControllers.count > 1` (changed from `> 2` in #16), so a depth-1 pushed screen also closes via `popViewController`.
+When you omit `dismiss:` on the two-argument `UIKitPresentation(make:present:)`, its default dismiss checks `viewControllers.count > 1` (changed from `> 2`), so a depth-1 pushed screen also closes via `popViewController`.
 
 Teardown always goes through your `dismiss` closure, so a reverse animation or your own
 cleanup is never skipped — including when your presentation declares a `kind:` of `.push`

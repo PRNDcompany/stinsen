@@ -115,15 +115,22 @@ final class UtilityTests: XCTestCase {
 
     @MainActor
     func testWeakMapTableCleansUpOnKeyDeallocation() {
-        let table = WeakMapTable<NSObject, String>()
+        let table = WeakMapTable<NSObject, NSObject>()
+        weak var weakKey: NSObject?
+        weak var weakValue: NSObject?
 
         autoreleasepool {
             let key = NSObject()
-            table.setValue("value", forKey: key)
-            XCTAssertEqual(table.value(forKey: key), "value")
+            let value = NSObject()
+            weakKey = key
+            weakValue = value
+
+            table.setValue(value, forKey: key)
+            XCTAssertTrue(table.value(forKey: key) === value)
         }
 
-        // After key is deallocated, the dealloc hook should clean up the entry
-        // We can't easily verify this directly, but at least it shouldn't crash
+        XCTAssertNil(weakKey)
+        XCTAssertNil(weakValue)
+        withExtendedLifetime(table) {}
     }
 }

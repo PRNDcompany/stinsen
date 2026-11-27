@@ -361,6 +361,64 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertTrue(completionCalled)
         XCTAssertTrue(asserted.isEmpty, "nothing was misused: \(asserted)")
     }
+
+    func testCustomizeNavContainer_pushedInsideModalOuterNav_dismissCoordinatorDoesNotDismissOuterModal() {
+        let presenter = UIViewController()
+        presenter.view.backgroundColor = .systemBackground
+        showInHostedWindow(presenter)
+        settle(until: { presenter.viewIfLoaded?.window != nil })
+
+        let outerRoot = UIViewController()
+        outerRoot.view.backgroundColor = .systemBackground
+        let outerNav = UINavigationController(rootViewController: outerRoot)
+        presenter.present(outerNav, animated: true)
+        settle(until: {
+            presenter.presentedViewController === outerNav
+                && !outerNav.isBeingPresented
+                && outerNav.transitionCoordinator == nil
+                && outerRoot.viewIfLoaded?.window != nil
+        }, timeout: 5)
+        XCTAssertTrue(presenter.presentedViewController === outerNav, "precondition: outerNav is modally presented")
+
+        let nested = HostedCustomNavCoordinator()
+        XCTAssertNil(nested.stack.parent)
+        let pushedHosting = UIHostingController(rootView: nested.view())
+
+        outerNav.pushViewController(pushedHosting, animated: true)
+        settle(until: {
+            outerNav.viewControllers.count == 2
+                && outerNav.transitionCoordinator == nil
+                && pushedHosting.viewIfLoaded?.window != nil
+                && nested.capturedNavigation != nil
+                && nested.host.base != nil
+                && nested.stack.parent != nil
+        }, timeout: 5)
+
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+        XCTAssertTrue(outerNav.topViewController === pushedHosting)
+        XCTAssertTrue(nested.stack.parent is DismissProxy)
+
+        var completionCalled = false
+        nested.dismissCoordinator {
+            completionCalled = true
+        }
+        settle(until: {
+            completionCalled
+                && (presenter.presentedViewController == nil
+                    || (outerNav.viewControllers.count == 1 && outerNav.transitionCoordinator == nil))
+                && !outerNav.isBeingDismissed
+        }, timeout: 5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+        XCTAssertTrue(completionCalled)
+        XCTAssertTrue(
+            presenter.presentedViewController === outerNav,
+            "dismissing a pushed customize-nav coordinator inside a modal outer navigation controller must not dismiss the outer modal"
+        )
+        XCTAssertEqual(outerNav.viewControllers.count, 1)
+        XCTAssertTrue(outerNav.topViewController === outerRoot)
+        XCTAssertTrue(asserted.isEmpty, "nothing was misused: \(asserted)")
+    }
 }
 
 // MARK: - Test Helpers

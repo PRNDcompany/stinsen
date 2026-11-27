@@ -516,14 +516,9 @@ final class TransitionArrivalTests: XCTestCase {
 
     // MARK: - Busy context retry give-up
 
-    /// `scheduleRetry()` bounds how long a `.busy` context holds queued routes. Once the
-    /// timeout expires, pending routes fail with `.timedOut` (logged, not DEBUG-asserted),
-    /// run `onDismiss` once each, and clear the stack so a subsequent push lands once the
-    /// context stops being busy.
-    func testScheduleRetryGiveUp_whenContextStaysBusy_failsPendingRoutesWithTimedOut() {
-        let coordinator = makeCoordinator()
-        coordinator.host.transitionTimeoutForTesting = 0.2
-
+    private func makeBusyNavigation(
+        for coordinator: FailureAwareCoordinator
+    ) -> (window: UIWindow, navigation: UINavigationController, base: BusyControlViewController) {
         let base = BusyControlViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         let navigation = UINavigationController(rootViewController: base)
@@ -532,10 +527,22 @@ final class TransitionArrivalTests: XCTestCase {
         navigation.loadViewIfNeeded()
         base.loadViewIfNeeded()
         window.layoutIfNeeded()
-        defer { window.isHidden = true }
-
         coordinator.host.bind(base: base)
-        base.simulatedBusy = true
+        return (window, navigation, base)
+    }
+
+    /// `scheduleRetry()` bounds how long a `.busy` context holds queued routes. Once the
+    /// timeout expires, pending routes fail with `.timedOut` (logged, not DEBUG-asserted),
+    /// run `onDismiss` once each, and clear the stack so a subsequent push lands once the
+    /// context stops being busy.
+    func testScheduleRetryGiveUp_whenContextStaysBusy_failsPendingRoutesWithTimedOut() {
+        let coordinator = makeCoordinator()
+        coordinator.host.transitionTimeoutForTesting = 0.2
+
+        let busy = makeBusyNavigation(for: coordinator)
+        defer { busy.window.isHidden = true }
+
+        busy.base.simulatedBusy = true
 
         var firstDismissed = 0
         var secondDismissed = 0
@@ -557,22 +564,72 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(observed.count, 2)
         XCTAssertTrue(asserted.isEmpty)
 
-        base.simulatedBusy = false
+        busy.base.simulatedBusy = false
         let nextScreen = UIViewController()
         coordinator.route(.push, to: nextScreen)
 
         let pushDeadline = Date().addingTimeInterval(2)
-        while (navigation.viewControllers.count < 2 || coordinator.stack.value.first?.state != .live),
+        while (busy.navigation.viewControllers.count < 2 || coordinator.stack.value.first?.state != .live),
               Date() < pushDeadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
         RunLoop.current.run(until: Date().addingTimeInterval(0.3))
 
-        XCTAssertEqual(navigation.viewControllers.count, 2)
-        XCTAssertTrue(navigation.viewControllers.last === nextScreen)
+        XCTAssertEqual(busy.navigation.viewControllers.count, 2)
+        XCTAssertTrue(busy.navigation.viewControllers.last === nextScreen)
         XCTAssertEqual(coordinator.stack.value.count, 1)
         XCTAssertEqual(coordinator.stack.value.first?.state, .live)
         XCTAssertEqual(coordinator.failures.count, 2)
+        XCTAssertTrue(asserted.isEmpty)
+    }
+
+    /// Cancelling a busy-deferred route via `popToRoot()` clears any `retryDeadline` it
+    /// started, so a new route issued while the context is still busy past the old
+    /// deadline does not fail synchronously against the stale deadline.
+    func testScheduleRetry_staleDeadlineClearedAfterPopToRoot_doesNotImmediatelyFailNextRoute() {
+        let coordinator = makeCoordinator()
+        coordinator.host.transitionTimeoutForTesting = 0.2
+
+        let busy = makeBusyNavigation(for: coordinator)
+        defer { busy.window.isHidden = true }
+
+        busy.base.simulatedBusy = true
+
+        var cancelledDismissed = 0
+        coordinator.route(.push, to: Text("route A"), onDismiss: { cancelledDismissed += 1 })
+        XCTAssertEqual(coordinator.stack.value.count, 1)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+
+        coordinator.popToRoot()
+        XCTAssertEqual(cancelledDismissed, 1)
+        XCTAssertTrue(coordinator.stack.value.isEmpty)
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        XCTAssertTrue(coordinator.failures.isEmpty)
+
+        let nextScreen = UIViewController()
+        coordinator.route(.push, to: nextScreen)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertEqual(coordinator.stack.value.count, 1)
+        XCTAssertEqual(coordinator.stack.value.first?.state, .pending)
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertEqual(coordinator.stack.value.count, 1)
+
+        busy.base.simulatedBusy = false
+
+        let pushDeadline = Date().addingTimeInterval(2)
+        while (busy.navigation.viewControllers.last !== nextScreen || coordinator.stack.value.first?.state != .live),
+              Date() < pushDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        XCTAssertEqual(busy.navigation.viewControllers.count, 2)
+        XCTAssertTrue(busy.navigation.viewControllers.last === nextScreen)
+        XCTAssertEqual(coordinator.stack.value.count, 1)
+        XCTAssertEqual(coordinator.stack.value.first?.state, .live)
+        XCTAssertTrue(coordinator.failures.isEmpty)
         XCTAssertTrue(asserted.isEmpty)
     }
 }
