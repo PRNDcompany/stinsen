@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import UIKit
 
 
 /// A coordinator's root screen, and the anchor its later screens hang off.
@@ -22,30 +23,31 @@ struct NavigationCoordinatableView<T: NavigationCoordinatable>: View {
                     root: root,
                     coordinator: coordinator
                 )
+                // The introspection view controller *is* the anchor — it is not used to
+                // go looking for someone else's — and it lives *inside* `customize(_:)`
+                // rather than outside it (while staying out of `NavigationRootView`,
+                // which `CoordinatorNavigationViewController` also renders with itself
+                // as the anchor).
+                //
+                // Placing it inside `customize(_:)` puts the anchor inside whatever
+                // container `customize(_:)` wraps around the root (`HiddenNavigationView`,
+                // `NavigationView`, `FloatingPanelRoot`, …), so `navigationController`
+                // resolves naturally through UIKit containment instead of landing
+                // alongside the container on the outer hosting controller.
+                //
+                // Keeping a representable per coordinator also keeps siblings isolated:
+                //
+                //     VStack { Text("…"); ChildCoordinator().view() }
+                //
+                // Walking up to an enclosing controller would give each child the *same*
+                // anchor as its parent, and with it the parent's probe and idea of what
+                // is in front. Here each representable gets a view controller of its own,
+                // through which `navigationController`, `present` and
+                // `navigationStackEntry` resolve via containment.
+                .background(UIKitIntrospectionViewController(selector: { $0 }) {
+                    coordinator.host.bind(base: $0)
+                })
             ))
-            // The introspection view controller *is* the anchor — it is not used to go
-            // looking for someone else's.
-            //
-            // Walking up to the enclosing controller made the anchor whatever view
-            // controller happened to contain this coordinator's root view, which is not
-            // the coordinator's own: dropping a coordinator into an ordinary SwiftUI
-            // hierarchy —
-            //
-            //     VStack { Text("…"); ChildCoordinator().view() }
-            //
-            // — gives the child the *same* anchor as its parent, and with it the
-            // parent's probe and the parent's idea of what is in front. A representable
-            // already gets a view controller of its own, one per coordinator, so there
-            // is nothing to search for.
-            //
-            // It works as an anchor because containment resolves through it:
-            // `navigationController` reads through ancestors, `present` forwards to the
-            // nearest controller defining a presentation context, and
-            // `navigationStackEntry` finds the ancestor the navigation controller
-            // actually holds.
-            .background(UIKitIntrospectionViewController(selector: { $0 }) {
-                coordinator.host.bind(base: $0)
-            })
     }
 
     init(coordinator: T) {
@@ -122,8 +124,11 @@ struct NavigationRootView<T: NavigationCoordinatable>: View {
 ///
 /// `host` gives this a second, UIKit-native way to answer the same question: walk the
 /// coordinator's own anchor (`host.base`) up to its `navigationController` and check
-/// whether that nav's root is `base` and whether the nav itself was presented. When
-/// both hold, dismissing the nav's presenter is the correct action and SwiftUI's
+/// whether that nav's root is the anchor's `navigationStackEntry` and whether the nav
+/// itself was presented. Checking the stack entry rather than `base` directly matters on
+/// the SwiftUI `view()` path, where `base` is the background introspection controller
+/// inside the root `UIHostingController` that `navigationController.viewControllers` holds.
+/// When both hold, dismissing the nav's presenter is the correct action and SwiftUI's
 /// `dismiss()` would not have found it. Every other shape (pushed with something below
 /// it, or presented directly) is already handled correctly by `dismissAction`, so this
 /// is additive rather than a replacement.
@@ -135,12 +140,40 @@ final class DismissProxy: ChildDismissable {
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)?) {
         if let base = host?.base,
            let navigationController = base.navigationController,
-           navigationController.viewControllers.first === base,
-           let presenting = navigationController.presentingViewController {
-            presenting.dismiss(animated: true, completion: action)
-            return
+           let entry = base.navigationStackEntry,
+           navigationController.viewControllers.first === entry {
+            if let (outerNav, previous) = enclosingNavigationPopTarget(for: navigationController) {
+                outerNav.popToViewController(previous, animated: true)
+                action?()
+                return
+            }
+            if let presenting = navigationController.presentingViewController {
+                presenting.dismiss(animated: true, completion: action)
+                return
+            }
         }
         dismissAction?()
         action?()
+    }
+
+    /// Returns the enclosing navigation controller and preceding stack entry when
+    /// `navigationController` sits inside a pushed (non-root) entry of an outer navigation
+    /// controller. Popping there closes only the pushed coordinator instead of letting
+    /// `presentingViewController` dismiss a modal that hosts the outer navigation controller,
+    /// or letting SwiftUI's `dismissAction` stop at the inner navigation boundary.
+    private func enclosingNavigationPopTarget(
+        for navigationController: UINavigationController
+    ) -> (UINavigationController, UIViewController)? {
+        var current = navigationController.parent
+        while let ancestor = current {
+            if let outerNav = ancestor.navigationController,
+               let entry = ancestor.navigationStackEntry,
+               let index = outerNav.viewControllers.firstIndex(of: entry),
+               index > 0 {
+                return (outerNav, outerNav.viewControllers[index - 1])
+            }
+            current = ancestor.parent
+        }
+        return nil
     }
 }

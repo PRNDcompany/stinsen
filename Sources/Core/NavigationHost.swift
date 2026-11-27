@@ -294,8 +294,13 @@ final class NavigationHost {
     /// was fixed by reordering, which protects exactly one caller.
     private func reattachLostProbes() {
         for record in routeRecords where record.state == .live {
+            // A screen on its way out is not a screen that lost its probe. A host that sheds
+            // its descendants as it is dismissed (see `reportDismissalWhenOver`) is
+            // *expected* to have none, and a probe put back there would report the same
+            // departure a second time.
             guard let viewController = record.viewController,
                   viewController.isAttachedToHierarchy,
+                  !viewController.isBeingDismissed,
                   ScreenLifecycleAttachment.attached(to: viewController, receiver: self) == nil else { continue }
 
             #if DEBUG
@@ -317,6 +322,7 @@ final class NavigationHost {
     /// them, but it removed them from a hierarchy this host was not watching, so the
     /// per-screen `onDismiss` closures would simply never run.
     func teardown() {
+        retryDeadline = nil
         guard !routeRecords.isEmpty else { return }
         let removed = routeRecords
         routeRecords = []
@@ -449,7 +455,10 @@ final class NavigationHost {
             // starts a transition and the rest of the queue has to wait for it; reading
             // the flag only on the way in meant a single drain could hand UIKit several
             // transitions in one run loop turn, which is what it discards.
-            guard transitionToken == nil else { return }
+            guard transitionToken == nil else {
+                retryDeadline = nil
+                return
+            }
             if routeRecords[index].state == .pending {
                 let id = routeRecords[index].id
                 // Stop at the first one that cannot go up yet. Skipping ahead would put
@@ -465,6 +474,9 @@ final class NavigationHost {
             }
             index += 1
         }
+        if !routeRecords.contains(where: { $0.state == .pending }) {
+            retryDeadline = nil
+        }
     }
 
     /// Tries again shortly, for as long as the only obstacle is a transition in flight.
@@ -472,25 +484,33 @@ final class NavigationHost {
     /// Not a substitute for the wake-up signals — it exists because those cannot cover
     /// everything. A transition nobody told us about (a back swipe, a sheet being
     /// dragged, the tail of a presentation UIKit still reports as in-flight after the
-    /// screen has appeared) has no completion for us to ride. Retrying is bounded by the
-    /// obstacle itself: it only reschedules while the context exists and is busy, so an
-    /// off-screen coordinator does not spin.
+    /// screen has appeared) has no completion for us to ride. Retrying is bounded by
+    /// `transitionTimeoutForTesting` and only reschedules while the context exists and is
+    /// busy, so an off-screen coordinator does not spin.
+    ///
+    /// When that deadline runs out, polling stops and any still-pending records are failed
+    /// with `.timedOut` — removing them, reporting the failure, and running their
+    /// `onDismiss` once rather than leaving them stranded in `.pending`.
     private func scheduleRetry() {
         let now = Date()
-        let deadline = retryDeadline ?? now.addingTimeInterval(Self.transitionTimeout)
+        let deadline = retryDeadline ?? now.addingTimeInterval(transitionTimeoutForTesting)
         retryDeadline = deadline
         guard now < deadline else {
             // A transition that has not finished in this long is not going to. Stop
-            // polling and wait for a real signal instead; otherwise a presentation that
-            // never completes turns into a permanent 20Hz timer.
-            #if DEBUG
-            print("""
-                Stinsen: gave up waiting for a transition to finish after \
-                \(Self.transitionTimeout)s. The screen recorded behind it will go up on \
-                the next navigation or lifecycle event.
-                """)
-            #endif
+            // polling and fail the pending records as `.timedOut` rather than spinning a
+            // permanent 20Hz timer or leaving routes stranded in `.pending`.
             retryDeadline = nil
+            let pendingIDs = routeRecords.filter { $0.state == .pending }.map(\.id)
+            for id in pendingIDs {
+                // An earlier `fail`'s `onDismiss` can re-enter `presentPendingRecords()` and
+                // promote or remove later records before the loop reaches them.
+                guard routeRecords.first(where: { $0.id == id })?.state == .pending else { continue }
+                fail(
+                    id,
+                    reason: .timedOut,
+                    cause: "the previous transition did not finish within \(transitionTimeoutForTesting)s"
+                )
+            }
             return
         }
         guard !retryScheduled else { return }
@@ -516,6 +536,7 @@ final class NavigationHost {
             // Nothing on screen to present from. The anchor appearing is the wake-up —
             // that is how a route issued during a deep link, or into a tab that is not
             // selected, eventually goes up.
+            retryDeadline = nil
             return false
         }
 
@@ -710,10 +731,13 @@ final class NavigationHost {
     /// nobody can find.
     ///
     /// The report and the coordinator's callback come first, before anything the app can run
-    /// (the cascade into child coordinators, the route's `onDismiss`). In DEBUG the report
-    /// ends the process, so an `onDismiss` that routes again — and fails again — cannot get
-    /// ahead of it and loop before anyone has been told. The queue is released last, after
-    /// the app's closures: what they route goes up through the pass that follows.
+    /// (the cascade into child coordinators, the route's `onDismiss`). For programmer-misuse
+    /// failures (`.noNavigationContainer`, `.notOnScreenAfterPresent`) the report asserts in
+    /// DEBUG and ends the process, so an `onDismiss` that routes again — and fails again —
+    /// cannot get ahead of it and loop before anyone has been told. `.timedOut` logs without
+    /// asserting in DEBUG, so a slow or stuck external transition does not kill the process
+    /// while developing. The queue is released last, after the app's closures: what they
+    /// route goes up through the pass that follows.
     ///
     /// Idempotent: a record that is no longer on the books (a teardown or an unwind took it
     /// first) is not failed, so it is never reported or dismissed twice.
@@ -746,7 +770,7 @@ final class NavigationHost {
         PresentationMisuse.report("""
             Stinsen: route \(record.route) failed to appear: \(what). It was removed and its \
             onDismiss ran; nothing was shown. \(hint)
-            """)
+            """, assertInDebug: reason != .timedOut)
         lifecycleAware?.screenDidFailToAppear(record.route, reason: reason)
 
         cascadeTeardown(record)
@@ -1121,14 +1145,28 @@ final class NavigationHost {
 
     /// A closure that pops `anchor`'s navigation controller back to it, or `nil` when
     /// there is nothing above it to remove.
+    ///
+    /// Checks the navigation controller `anchor` sits in first, then one it holds
+    /// (`containedNavigationController`) — matching `ScreenChain.navigationContainer(for:)`:
+    /// a `CoordinatorNavigationViewController` whose `customize(_:)` wraps its root in a
+    /// navigation container, or a modal holding one, puts its pushes into that inner stack
+    /// and rewinds it to its root here.
     private func navigationPop(downTo anchor: UIViewController) -> ((Bool) -> Void)? {
-        guard let navigation = anchor.navigationController,
-              let entry = anchor.navigationStackEntry,
-              let index = navigation.viewControllers.firstIndex(of: entry),
-              index < navigation.viewControllers.count - 1 else { return nil }
-        return { animated in
-            navigation.popToViewController(entry, animated: animated)
+        if let navigation = anchor.navigationController,
+           let entry = anchor.navigationStackEntry,
+           let index = navigation.viewControllers.firstIndex(of: entry),
+           index < navigation.viewControllers.count - 1 {
+            return { animated in
+                navigation.popToViewController(entry, animated: animated)
+            }
         }
+        if let navigation = anchor.containedNavigationController,
+           navigation.viewControllers.count > 1 {
+            return { animated in
+                navigation.popToRootViewController(animated: animated)
+            }
+        }
+        return nil
     }
 
     /// The outermost container a view controller sits in — the thing that would have
@@ -1175,6 +1213,7 @@ extension NavigationHost: ScreenLifecycleReceiver {
             lifecycleAware?.screenDidAppear(route, viewController: viewController, animated: animated)
         case .willDisappear:
             lifecycleAware?.screenWillDisappear(route, viewController: viewController, animated: animated)
+            reportDismissalWhenOver(observation: observation, of: viewController, route: route)
         case .didDisappear(let reason):
             noteDisappearance(
                 observation: observation,
@@ -1218,6 +1257,70 @@ extension NavigationHost: ScreenLifecycleReceiver {
     private func endTransitionOnDeparture(of viewController: UIViewController) {
         guard viewController === transitionScreen, let token = transitionToken else { return }
         endTransition(token)
+    }
+
+    /// Hears a presented screen being closed from outside, without waiting for the probe's
+    /// `viewDidDisappear`.
+    ///
+    /// UIKit runs a host's own `viewDidDisappear` *before* it forwards the callback to the
+    /// host's children, so a host that sheds its descendants there (the library's
+    /// `PrndHostingController` does, when it is dismissed) takes the probe away before the
+    /// probe can hear it. The probe's `viewWillDisappear` does arrive, and the transition
+    /// coordinator's completion is the one signal UIKit gives that the closing is over —
+    /// neither needs a presentation controller delegate, which is the app's and the
+    /// library's to own.
+    ///
+    /// Only the host's own `isBeingDismissed`: a screen that merely sits under something
+    /// being dismissed is not shedding anything, and still reports through its probe.
+    ///
+    /// Reported once: this goes through `noteDisappearance`, whose `claimDisappearanceReport`
+    /// refuses a second report for the same observation (a probe that did hear it claims
+    /// first), and `onDismiss` is only ever run by `release`, `fail` and `unwind`, each of
+    /// which has taken the record off `routeRecords` before calling it.
+    private func reportDismissalWhenOver(
+        observation: any ScreenLifecycleObservation,
+        of viewController: UIViewController,
+        route: RouteKey
+    ) {
+        guard viewController.isBeingDismissed else { return }
+        guard let coordinator = viewController.transitionCoordinator else {
+            // No hop here instead: on `willDisappear` an animated dismissal still reads as
+            // attached, so a check made now would find nothing to report and only look
+            // like it had covered the case. The screen is reconciled on the next
+            // navigation or lifecycle event, as before.
+            #if DEBUG
+            print("""
+                Stinsen: \(route) is being dismissed with no transition coordinator, so its \
+                closing is noticed on the next navigation rather than when it ends.
+                """)
+            #endif
+            return
+        }
+        // `observation` is held strongly: the probe may already have been shed by the time
+        // this runs, and all it is needed for is the claim.
+        coordinator.animate(alongsideTransition: nil) { [weak self, weak viewController] context in
+            // Cancelled is a drag let go of halfway: the screen is staying. UIKit sends
+            // `viewWillAppear` again, and the probe is still there for the next attempt.
+            guard !context.isCancelled, let viewController else { return }
+            // One turn later, and only if nothing holds the screen any more. The completion
+            // can come while a screen under a chain of dismissed ones still reads as
+            // attached; reporting then would reconcile nothing and put a probe back on a
+            // screen that is leaving. If it still reads as attached the report is simply not
+            // made, and the next navigation settles it as it did before.
+            //
+            // `viewController` is held strongly across the hop. Nothing of ours holds a
+            // SwiftUI screen (see `releasedScreenCheck`), so a weak reference here could be
+            // gone by the time the turn comes and the report would go with it.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, !viewController.isAttachedToHierarchy else { return }
+                self.noteDisappearance(
+                    observation: observation,
+                    of: viewController,
+                    route: route,
+                    reason: .dismissed
+                )
+            }
+        }
     }
 
     private func noteDisappearance(

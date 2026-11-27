@@ -42,10 +42,14 @@ enum PresentationMisuse {
     /// a test, so this is what stands in for it: whatever reaches the logger reaches here.
     static var observer: ((String) -> Void)?
 
-    static func report(_ message: String) {
+    /// Logs a presentation misuse or arrival failure, asserting in DEBUG unless `assertInDebug`
+    /// is `false` (used for `.timedOut` so a slow or stuck transition logs without crashing).
+    static func report(_ message: String, assertInDebug: Bool = true) {
         logger.fault("\(message, privacy: .public)")
         observer?(message)
-        assertHandler(message)
+        if assertInDebug {
+            assertHandler(message)
+        }
     }
 }
 
@@ -149,8 +153,7 @@ extension AnyPresentationType {
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         push: @escaping (_ navigationController: UINavigationController, _ viewController: VC) -> Void,
-        dismiss: @escaping (UIViewController) -> Void,
-        kind: PresentationKind = .push
+        dismiss: @escaping (UIViewController) -> Void
     ) {
         // The inner `present` is a trap, not a fallback. It is only reachable by calling
         // the public `presented(parent:content:onAppeared:onDismissed:)` directly, which
@@ -159,7 +162,7 @@ extension AnyPresentationType {
             make: make,
             present: { _, viewController in
                 PresentationMisuse.report("""
-                    Stinsen: a push-shaped presentation (kind: \(kind)) was asked to \
+                    Stinsen: a push-shaped presentation (kind: \(PresentationKind.push)) was asked to \
                     `present` \(type(of: viewController)) from a parent screen. It pushes \
                     onto a navigation controller the core hands it, and nothing did. \
                     Nothing will happen; there is deliberately no fallback to \
@@ -167,7 +170,7 @@ extension AnyPresentationType {
                     """)
             },
             dismiss: dismiss,
-            kind: kind
+            kind: .push
         ))
         target = .navigationContainer(push: { navigationController, viewController in
             guard let typedViewController = viewController as? VC else {
