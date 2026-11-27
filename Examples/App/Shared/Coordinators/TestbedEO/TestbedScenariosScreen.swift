@@ -145,6 +145,13 @@ struct TestbedScenariosScreen: View {
 
                 DragSheetReportView()
 
+                Button("Parentless drag sheet") {
+                    ParentlessDragReport.shared.showSheet()
+                }
+                .accessibilityIdentifier("ShowParentlessDragSheet")
+
+                ParentlessDragReportView()
+
             Text("Roots").font(.subheadline).bold()
 
                 Button("Switch root") {

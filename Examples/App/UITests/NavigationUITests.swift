@@ -1056,4 +1056,27 @@ final class NavigationUITests: XCTestCase {
         attachDragSheetReport("allTheWay.afterQuiet")
         XCTAssertEqual(dragSheetOnDismiss(), "onDismiss=1", "onDismiss must have run exactly once")
     }
+
+    func testParentlessDragSheet_draggedAllTheWay_releasesCoordinator() {
+        openScenarios()
+        tapButton("ShowParentlessDragSheet")
+        let sheet = app.staticTexts["ParentlessDragSheetScreen"]
+        XCTAssertTrue(sheet.waitForExistence(timeout: 5), "the parentless sheet should appear")
+        Thread.sleep(forTimeInterval: 1.0)
+
+        pullSheet(to: fullPull)
+
+        let gone = expectation(for: NSPredicate(format: "exists == false"), evaluatedWith: sheet)
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed,
+                       "the interactive pull must close the parentless sheet")
+
+        let released = poll(timeout: 5) {
+            tapButton("SampleParentlessDragRelease")
+            return app.staticTexts["ParentlessDragRelease"].label
+                == "screenReleased=true coordinatorReleased=true"
+        }
+        let result = app.staticTexts["ParentlessDragRelease"].label
+        print("UV1_INTERACTIVE|\(result)")
+        XCTAssertTrue(released, "UIKit pull-down must release the parentless coordinator, got: \(result)")
+    }
 }

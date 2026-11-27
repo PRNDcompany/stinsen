@@ -140,3 +140,49 @@ private final class DragSheetObserver: UIViewController {
         }
     }
 }
+
+/// Records only weak references so the UI test can inspect the coordinator after a real pull.
+@MainActor
+final class ParentlessDragReport {
+    static let shared = ParentlessDragReport()
+
+    weak var coordinator: AnyObject?
+    weak var screen: UIViewController?
+
+    func showSheet() {
+        guard let presenter = TestbedEnvironmentObjectScreen.topmostViewController() else { return }
+        let coordinator = ParentlessDragCoordinator()
+        let screen = UIHostingController(rootView: coordinator.view())
+        screen.modalPresentationStyle = .pageSheet
+        self.coordinator = coordinator
+        self.screen = screen
+        presenter.present(screen, animated: true)
+    }
+}
+
+struct ParentlessDragReportView: View {
+    @State private var status = "unsampled"
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Button("Sample parentless release") {
+                let report = ParentlessDragReport.shared
+                status = "screenReleased=\(report.screen == nil) coordinatorReleased=\(report.coordinator == nil)"
+            }
+            .accessibilityIdentifier("SampleParentlessDragRelease")
+
+            Text(status).accessibilityIdentifier("ParentlessDragRelease")
+        }
+    }
+}
+
+@MainActor
+private final class ParentlessDragCoordinator: NavigationCoordinatable {
+    let stack = CoordinatorStack<ParentlessDragCoordinator>(initial: \.main)
+    @Root var main = makeMain
+
+    func makeMain() -> some View {
+        Text("Parentless drag sheet")
+            .accessibilityIdentifier("ParentlessDragSheetScreen")
+    }
+}
