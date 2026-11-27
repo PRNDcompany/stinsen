@@ -488,6 +488,57 @@ final class PushShapedPresentationTests: XCTestCase {
                      "a sole-root coordinator must close its own UIKit modal")
     }
 
+    func testParentless_externalUIKitDismiss_releasesCoordinator() {
+        weak var weakCoordinator: ParentlessExperimentCoordinator?
+        weak var weakScreen: UIViewController?
+        let window = AppHostWindow.make()
+        let presenter = UIViewController()
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        presenter.loadViewIfNeeded()
+        autoreleasepool {
+            let coordinator = ParentlessExperimentCoordinator()
+            let screen = UIHostingController(rootView: coordinator.view())
+            weakCoordinator = coordinator
+            weakScreen = screen
+            presenter.present(screen, animated: false)
+            settle(until: { coordinator.stack.parent is DismissProxy })
+            XCTAssertTrue(coordinator.stack.parent is DismissProxy)
+            presenter.dismiss(animated: false)
+            settle(until: { presenter.presentedViewController == nil })
+            XCTAssertNil(presenter.presentedViewController)
+        }
+        settle(until: { weakScreen == nil && weakCoordinator == nil }, timeout: 0.5)
+
+        print("UV1_WEAK UIKit screenReleased=\(weakScreen == nil) coordinatorReleased=\(weakCoordinator == nil)")
+        XCTAssertNil(weakScreen, "UIKit dismissal must release the hosting controller")
+        XCTAssertNil(weakCoordinator, "UIKit dismissal must release the parentless coordinator")
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
+    func testParentless_externalUIKitDismiss_plainHostingControlReleasesScreen() {
+        weak var weakScreen: UIViewController?
+        let window = AppHostWindow.make()
+        let presenter = UIViewController()
+        window.rootViewController = presenter
+        window.makeKeyAndVisible()
+        presenter.loadViewIfNeeded()
+        autoreleasepool {
+            let screen = UIHostingController(rootView: Text("x"))
+            weakScreen = screen
+            presenter.present(screen, animated: false)
+            settle(until: { presenter.presentedViewController === screen })
+            presenter.dismiss(animated: false)
+            settle(until: { presenter.presentedViewController == nil })
+        }
+        settle(until: { weakScreen == nil }, timeout: 0.5)
+        print("UV1_WEAK plainHosting screenReleased=\(weakScreen == nil)")
+        XCTAssertNil(weakScreen, "the plain hosting controller must release after UIKit dismissal")
+        window.isHidden = true
+        window.rootViewController = nil
+    }
+
     func testParentless_beforeProxy_viewControllerModal_closesOnlyItsPresenter() {
         let presenter = UIViewController()
         showInHostedWindow(presenter)
