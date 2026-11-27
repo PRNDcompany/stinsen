@@ -1126,14 +1126,28 @@ final class NavigationHost {
 
     /// A closure that pops `anchor`'s navigation controller back to it, or `nil` when
     /// there is nothing above it to remove.
+    ///
+    /// Checks the navigation controller `anchor` sits in first, then one it holds
+    /// (`containedNavigationController`) — matching `ScreenChain.navigationContainer(for:)`:
+    /// a `CoordinatorNavigationViewController` whose `customize(_:)` wraps its root in a
+    /// navigation container, or a modal holding one, puts its pushes into that inner stack
+    /// and rewinds it to its root here.
     private func navigationPop(downTo anchor: UIViewController) -> ((Bool) -> Void)? {
-        guard let navigation = anchor.navigationController,
-              let entry = anchor.navigationStackEntry,
-              let index = navigation.viewControllers.firstIndex(of: entry),
-              index < navigation.viewControllers.count - 1 else { return nil }
-        return { animated in
-            navigation.popToViewController(entry, animated: animated)
+        if let navigation = anchor.navigationController,
+           let entry = anchor.navigationStackEntry,
+           let index = navigation.viewControllers.firstIndex(of: entry),
+           index < navigation.viewControllers.count - 1 {
+            return { animated in
+                navigation.popToViewController(entry, animated: animated)
+            }
         }
+        if let navigation = anchor.containedNavigationController,
+           navigation.viewControllers.count > 1 {
+            return { animated in
+                navigation.popToRootViewController(animated: animated)
+            }
+        }
+        return nil
     }
 
     /// The outermost container a view controller sits in — the thing that would have

@@ -13,6 +13,7 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
 
     /**
      Implement this function if you wish to customize the view on all views and child coordinators, for instance, if you wish to change the `tintColor` or inject an `EnvironmentObject`.
+     - Note: Implementations must always render the passed `view` once; on the SwiftUI `view()` path the coordinator's navigation anchor is attached inside it.
      - Parameter view: The input view.
      - Returns: The modified view.
      */
