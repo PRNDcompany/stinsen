@@ -477,25 +477,30 @@ final class NavigationHost {
     /// Not a substitute for the wake-up signals — it exists because those cannot cover
     /// everything. A transition nobody told us about (a back swipe, a sheet being
     /// dragged, the tail of a presentation UIKit still reports as in-flight after the
-    /// screen has appeared) has no completion for us to ride. Retrying is bounded by the
-    /// obstacle itself: it only reschedules while the context exists and is busy, so an
-    /// off-screen coordinator does not spin.
+    /// screen has appeared) has no completion for us to ride. Retrying is bounded by
+    /// `transitionTimeoutForTesting` and only reschedules while the context exists and is
+    /// busy, so an off-screen coordinator does not spin.
+    ///
+    /// When that deadline runs out, polling stops and any still-pending records are failed
+    /// with `.timedOut` — removing them, reporting the failure, and running their
+    /// `onDismiss` once rather than leaving them stranded in `.pending`.
     private func scheduleRetry() {
         let now = Date()
-        let deadline = retryDeadline ?? now.addingTimeInterval(Self.transitionTimeout)
+        let deadline = retryDeadline ?? now.addingTimeInterval(transitionTimeoutForTesting)
         retryDeadline = deadline
         guard now < deadline else {
             // A transition that has not finished in this long is not going to. Stop
-            // polling and wait for a real signal instead; otherwise a presentation that
-            // never completes turns into a permanent 20Hz timer.
-            #if DEBUG
-            print("""
-                Stinsen: gave up waiting for a transition to finish after \
-                \(Self.transitionTimeout)s. The screen recorded behind it will go up on \
-                the next navigation or lifecycle event.
-                """)
-            #endif
+            // polling and fail the pending records as `.timedOut` rather than spinning a
+            // permanent 20Hz timer or leaving routes stranded in `.pending`.
             retryDeadline = nil
+            let pendingIDs = routeRecords.filter { $0.state == .pending }.map(\.id)
+            for id in pendingIDs {
+                fail(
+                    id,
+                    reason: .timedOut,
+                    cause: "the previous transition did not finish within \(transitionTimeoutForTesting)s"
+                )
+            }
             return
         }
         guard !retryScheduled else { return }
@@ -715,10 +720,13 @@ final class NavigationHost {
     /// nobody can find.
     ///
     /// The report and the coordinator's callback come first, before anything the app can run
-    /// (the cascade into child coordinators, the route's `onDismiss`). In DEBUG the report
-    /// ends the process, so an `onDismiss` that routes again — and fails again — cannot get
-    /// ahead of it and loop before anyone has been told. The queue is released last, after
-    /// the app's closures: what they route goes up through the pass that follows.
+    /// (the cascade into child coordinators, the route's `onDismiss`). For programmer-misuse
+    /// failures (`.noNavigationContainer`, `.notOnScreenAfterPresent`) the report asserts in
+    /// DEBUG and ends the process, so an `onDismiss` that routes again — and fails again —
+    /// cannot get ahead of it and loop before anyone has been told. `.timedOut` logs without
+    /// asserting in DEBUG, so a slow or stuck external transition does not kill the process
+    /// while developing. The queue is released last, after the app's closures: what they
+    /// route goes up through the pass that follows.
     ///
     /// Idempotent: a record that is no longer on the books (a teardown or an unwind took it
     /// first) is not failed, so it is never reported or dismissed twice.
@@ -751,7 +759,7 @@ final class NavigationHost {
         PresentationMisuse.report("""
             Stinsen: route \(record.route) failed to appear: \(what). It was removed and its \
             onDismiss ran; nothing was shown. \(hint)
-            """)
+            """, assertInDebug: reason != .timedOut)
         lifecycleAware?.screenDidFailToAppear(record.route, reason: reason)
 
         cascadeTeardown(record)
