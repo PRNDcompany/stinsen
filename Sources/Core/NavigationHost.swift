@@ -322,6 +322,7 @@ final class NavigationHost {
     /// them, but it removed them from a hierarchy this host was not watching, so the
     /// per-screen `onDismiss` closures would simply never run.
     func teardown() {
+        retryDeadline = nil
         guard !routeRecords.isEmpty else { return }
         let removed = routeRecords
         routeRecords = []
@@ -454,7 +455,10 @@ final class NavigationHost {
             // starts a transition and the rest of the queue has to wait for it; reading
             // the flag only on the way in meant a single drain could hand UIKit several
             // transitions in one run loop turn, which is what it discards.
-            guard transitionToken == nil else { return }
+            guard transitionToken == nil else {
+                retryDeadline = nil
+                return
+            }
             if routeRecords[index].state == .pending {
                 let id = routeRecords[index].id
                 // Stop at the first one that cannot go up yet. Skipping ahead would put
@@ -469,6 +473,9 @@ final class NavigationHost {
                 continue
             }
             index += 1
+        }
+        if !routeRecords.contains(where: { $0.state == .pending }) {
+            retryDeadline = nil
         }
     }
 
@@ -495,6 +502,9 @@ final class NavigationHost {
             retryDeadline = nil
             let pendingIDs = routeRecords.filter { $0.state == .pending }.map(\.id)
             for id in pendingIDs {
+                // An earlier `fail`'s `onDismiss` can re-enter `presentPendingRecords()` and
+                // promote or remove later records before the loop reaches them.
+                guard routeRecords.first(where: { $0.id == id })?.state == .pending else { continue }
                 fail(
                     id,
                     reason: .timedOut,
@@ -526,6 +536,7 @@ final class NavigationHost {
             // Nothing on screen to present from. The anchor appearing is the wake-up —
             // that is how a route issued during a deep link, or into a tab that is not
             // selected, eventually goes up.
+            retryDeadline = nil
             return false
         }
 

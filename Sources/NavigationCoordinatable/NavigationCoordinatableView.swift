@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 import Combine
+import UIKit
 
 
 /// A coordinator's root screen, and the anchor its later screens hang off.
@@ -141,11 +142,29 @@ final class DismissProxy: ChildDismissable {
            let navigationController = base.navigationController,
            let entry = base.navigationStackEntry,
            navigationController.viewControllers.first === entry,
+           !isPushedInsideEnclosingNavigation(navigationController),
            let presenting = navigationController.presentingViewController {
             presenting.dismiss(animated: true, completion: action)
             return
         }
         dismissAction?()
         action?()
+    }
+
+    /// Returns whether `navigationController` sits inside a non-root entry of an enclosing
+    /// navigation controller, so dismissing the coordinator pops that entry instead of
+    /// dismissing a modal that presents the enclosing navigation controller.
+    private func isPushedInsideEnclosingNavigation(_ navigationController: UINavigationController) -> Bool {
+        var current = navigationController.parent
+        while let ancestor = current {
+            if let outerNav = ancestor.navigationController,
+               let entry = ancestor.navigationStackEntry,
+               let root = outerNav.viewControllers.first,
+               root !== entry {
+                return true
+            }
+            current = ancestor.parent
+        }
+        return false
     }
 }
