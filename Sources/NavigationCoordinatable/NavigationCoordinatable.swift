@@ -4,7 +4,7 @@ import Combine
 import UIKit
 
 @MainActor
-public protocol NavigationCoordinatable: Coordinatable {
+public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing {
     typealias Route = NavigationRoute
     typealias Root = NavigationRoute
     associatedtype CustomizeViewType: View
@@ -236,6 +236,26 @@ public extension NavigationCoordinatable {
         stack.host.teardown()
     }
 
+    /// The host, without binding it to this coordinator. For asking who watches which
+    /// screen, which must not have the side effect `host` has.
+    internal var unboundHost: NavigationHost {
+        stack.host
+    }
+
+    /// The coordinators this one shows as its root, as objects. Read-only: nothing is set up.
+    internal var rootCoordinators: [AnyObject] {
+        guard let root = stack.root else { return [] }
+        return root.slots.compactMap { slot -> AnyObject? in
+            if let screen = slot.item.child as? Screen {
+                return screen.coordinatorValue.map { coordinatorInstance($0) }
+            }
+            if let coordinator = slot.item.child as? any Coordinatable {
+                return coordinatorInstance(coordinator)
+            }
+            return nil
+        }
+    }
+
     func customize(_ view: AnyView) -> some View {
         return view
     }
@@ -376,8 +396,20 @@ public extension NavigationCoordinatable {
     ///   `UINavigationController` built around it. Configure the navigation controller at
     ///   the call site, or reach it as `navigationController` from the root's own
     ///   `viewWillAppear` — by then it is there.
+    ///
+    /// - Note: The controller's `delegate` is a Stinsen proxy that forwards everything to
+    ///   whatever delegate the app sets, and uses it to notice a push or a pop the moment
+    ///   it happens, whoever made it. A navigation controller you build yourself around
+    ///   `viewController()` gets no proxy; its coordinator catches up on the next
+    ///   navigation call or lifecycle signal instead.
     func navigationController() -> UINavigationController {
-        UINavigationController(rootViewController: viewController())
+        let navigation = UINavigationController(rootViewController: viewController())
+        // The host, not the coordinator: the proxy lives as long as the controller and
+        // must not be what keeps the coordinator alive.
+        NavigationDelegateProxy.install(on: navigation) { [weak host = host] in
+            host?.reconcile()
+        }
+        return navigation
     }
 
     @discardableResult func popToRoot(_ action: (() -> ())? = nil) -> Self {

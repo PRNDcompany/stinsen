@@ -128,6 +128,23 @@ struct TestbedScenariosScreen: View {
                 }
                 .accessibilityIdentifier("ShowCustomOverlay")
 
+            // Closed from outside the coordinator: the user pulls the sheet down. What the
+            // sheet reported and how often `onDismiss` ran are read below it, because the
+            // sheet itself is gone afterwards.
+            Text("Dragging a sheet down").font(.subheadline).bold()
+
+                Button("Drag sheet") {
+                    coordinator.showDragSheet(dismissible: true)
+                }
+                .accessibilityIdentifier("ShowDragSheet")
+
+                Button("Drag sheet (not dismissible)") {
+                    coordinator.showDragSheet(dismissible: false)
+                }
+                .accessibilityIdentifier("ShowStrongDragSheet")
+
+                DragSheetReportView()
+
             Text("Roots").font(.subheadline).bold()
 
                 Button("Switch root") {

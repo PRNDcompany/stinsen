@@ -74,4 +74,63 @@ final class UtilityTests: XCTestCase {
         XCTAssertNil(array[safe: 0])
     }
 
+    // MARK: - WeakMapTable Tests
+
+    @MainActor
+    func testWeakMapTableStoreAndRetrieve() {
+        let key = NSObject()
+        let table = WeakMapTable<NSObject, String>()
+
+        table.setValue("hello", forKey: key)
+        XCTAssertEqual(table.value(forKey: key), "hello")
+    }
+
+    @MainActor
+    func testWeakMapTableRemoveValue() {
+        let key = NSObject()
+        let table = WeakMapTable<NSObject, String>()
+
+        table.setValue("hello", forKey: key)
+        table.setValue(nil, forKey: key)
+        XCTAssertNil(table.value(forKey: key))
+    }
+
+    @MainActor
+    func testWeakMapTableReturnsNilForUnknownKey() {
+        let key = NSObject()
+        let table = WeakMapTable<NSObject, String>()
+
+        XCTAssertNil(table.value(forKey: key))
+    }
+
+    @MainActor
+    func testWeakMapTableOverwritesValue() {
+        let key = NSObject()
+        let table = WeakMapTable<NSObject, String>()
+
+        table.setValue("first", forKey: key)
+        table.setValue("second", forKey: key)
+        XCTAssertEqual(table.value(forKey: key), "second")
+    }
+
+    @MainActor
+    func testWeakMapTableCleansUpOnKeyDeallocation() {
+        let table = WeakMapTable<NSObject, NSObject>()
+        weak var weakKey: NSObject?
+        weak var weakValue: NSObject?
+
+        autoreleasepool {
+            let key = NSObject()
+            let value = NSObject()
+            weakKey = key
+            weakValue = value
+
+            table.setValue(value, forKey: key)
+            XCTAssertTrue(table.value(forKey: key) === value)
+        }
+
+        XCTAssertNil(weakKey)
+        XCTAssertNil(weakValue)
+        withExtendedLifetime(table) {}
+    }
 }

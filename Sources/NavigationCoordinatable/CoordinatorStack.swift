@@ -31,7 +31,9 @@ public class CoordinatorStack<T: NavigationCoordinatable> {
     let initialInput: Any?
     var root: NavigationRoot!
 
-    /// Every screen this coordinator has opened, in the order UIKit holds them.
+    /// This coordinator's flow, in the order UIKit holds it: every screen it has opened, and a
+    /// stand-in with no route for each screen it did not open (an app's own push, another
+    /// coordinator's screen) that sits among them.
     ///
     /// Includes screens that have been recorded but not yet presented — routing before
     /// the first render is legitimate, and pretending those do not exist would make
@@ -50,12 +52,15 @@ public class CoordinatorStack<T: NavigationCoordinatable> {
 public extension CoordinatorStack {
 
     /// The route at the top of the stack, or `nil` when the coordinator is showing only
-    /// its root.
+    /// its root — or when the top screen is one this coordinator did not open, because
+    /// that screen has no route to report.
     ///
     /// Derived from UIKit on every read, so it cannot report a screen the user has
-    /// already closed — including one closed by something other than this coordinator.
+    /// already closed — including one closed by something other than this coordinator —
+    /// and it follows the order UIKit holds the screens in, not the order they were
+    /// routed to.
     var currentRouteKey: RouteKey? {
-        host.liveRecords().last?.route
+        host.currentRecord()?.route
     }
 
     /// Whether a declared route is currently on screen.
@@ -70,7 +75,7 @@ public extension CoordinatorStack {
      */
     @available(*, deprecated, renamed: "currentRouteKey")
     var currentRoute: Int {
-        host.liveRecords().last?.keyPath ?? -1
+        host.currentRecord()?.keyPath ?? -1
     }
 
     /**

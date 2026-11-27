@@ -1,0 +1,489 @@
+//
+//  PushShapedPresentationTests.swift
+//  StinsenHostedTests
+//
+//  U1-D-hosted. The four tests of `Tests/StinsenTests/PushShapedPresentationTests.swift` that put
+//  a modal up and wait for UIKit to finish it: a push goes into the navigation container the
+//  frontmost screen holds, whether that is a modal's own or a child coordinator's shown modally.
+//  A bare XCTest host never finishes a present transition, so they could not stand there; the
+//  example app (TEST_HOST) can.
+//
+//  Moved, not rewritten: the original names and bodies, and the helpers they call. What differs
+//  is the fixture: `HostFixture` here is `AppHostFixture`, a window on the app's scene. The
+//  promise asked is in the original's header; `ScreenChainTests` asks the same rule without a window.
+//
+//  `TestChildCoordinator` is `Tests/StinsenTests/TestCoordinators.swift`, referenced.
+//
+
+import XCTest
+@testable import Stinsen
+import SwiftUI
+import UIKit
+
+/// The one swap: the original's `HostFixture` builds a window with no scene.
+private typealias HostFixture = AppHostFixture
+
+@MainActor
+final class PushShapedPresentationTests: XCTestCase {
+
+    private var asserted: [String] = []
+    private var originalHandler: ((String) -> Void)!
+    private var hostedWindow: UIWindow?
+
+    override func setUp() {
+        super.setUp()
+        asserted = []
+        originalHandler = PresentationMisuse.assertHandler
+        // `assertionFailure` ends the process, so DEBUG's half of a report goes to a recorder.
+        PresentationMisuse.assertHandler = { [unowned self] message in self.asserted.append(message) }
+    }
+
+    override func tearDown() {
+        hostedWindow?.isHidden = true
+        hostedWindow = nil
+        PresentationMisuse.assertHandler = originalHandler
+        originalHandler = nil
+        super.tearDown()
+    }
+
+    // MARK: - Helpers
+
+    /// A plain screen that *holds* `navigation` — the shape a SwiftUI `NavigationView`
+    /// takes from UIKit, and what a coordinator wrapped in one is when it is presented.
+    ///
+    /// Not the navigation controller presented as itself: a container turns appearance
+    /// forwarding off, so the lifecycle probe on it is silent and the queue would wait for
+    /// the watchdog instead of the screen's arrival.
+    private func holder(of navigation: UINavigationController) -> UIViewController {
+        let holder = UIViewController()
+        holder.loadViewIfNeeded()
+        holder.addChild(navigation)
+        navigation.view.frame = holder.view.bounds
+        navigation.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.view.addSubview(navigation.view)
+        navigation.didMove(toParent: holder)
+        return holder
+    }
+
+    /// Puts a screen inside a navigation controller of its own over the anchor, and waits
+    /// until it is up and still.
+    private func presentModalInsideNavigation(
+        _ coordinator: PushCoordinator,
+        _ fixture: HostFixture
+    ) -> UINavigationController {
+        let modalNavigation = UINavigationController(rootViewController: UIViewController())
+        let modal = holder(of: modalNavigation)
+        coordinator.route(.modal, to: modal)
+        waitUntilStill(modal, fixture)
+        return modalNavigation
+    }
+
+    private func waitUntilStill(_ modal: UIViewController, _ fixture: HostFixture) {
+        fixture.settle(until: {
+            fixture.base.presentedViewController === modal
+                && !modal.isBeingPresented
+                && modal.transitionCoordinator == nil
+        })
+        XCTAssertTrue(fixture.base.presentedViewController === modal, "precondition: the modal is up")
+    }
+
+    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    @discardableResult
+    private func showInHostedWindow(_ viewController: UIViewController) -> UIWindow {
+        let window = AppHostWindow.make()
+        window.rootViewController = viewController
+        window.makeKeyAndVisible()
+        viewController.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        hostedWindow = window
+        return window
+    }
+
+    // MARK: - Moved tests
+
+    /// A modal wrapped in a navigation controller of its own: the push goes there. This is
+    /// the behaviour of the core before the target existed (the walk descends into the
+    /// navigation controller a presented screen holds), pinned so the move to "the core
+    /// decides" does not quietly change it.
+    func testCustomPush_insideAModalWithItsOwnNavigation_goesToThatNavigation() {
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
+        var received: UINavigationController?
+
+        coordinator.route(
+            AnyPresentationType(
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+                push: { navigation, viewController in
+                    received = navigation
+                    navigation.pushViewController(viewController, animated: false)
+                },
+                dismiss: { _ in }
+            ),
+            to: Text("inside the modal")
+        )
+        fixture.settle(until: { modalNavigation.viewControllers.count == 2 })
+
+        XCTAssertTrue(received === modalNavigation, "the modal's own navigation controller")
+        XCTAssertEqual(modalNavigation.viewControllers.count, 2)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
+                       "and not the one underneath it, which the modal covers")
+    }
+
+    func testBuiltInPush_insideAModalWithItsOwnNavigation_goesToThatNavigation() {
+        let coordinator = PushCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
+
+        coordinator.route(.push, to: Text("inside the modal"))
+        fixture.settle(until: { modalNavigation.viewControllers.count == 2 })
+
+        XCTAssertEqual(modalNavigation.viewControllers.count, 2)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
+    }
+
+    /// Pins what happens today, not a promise. A child coordinator in a navigation
+    /// controller of its own is shown modally, and then the *parent* pushes. The frontmost
+    /// screen is the child's, so its navigation controller is the one the core picks: the
+    /// parent's screen lands inside the child's flow, not on the parent's stack.
+    ///
+    /// Whether that is right is a policy question for later ("one anchor per coordinator"
+    /// pulls the other way). What it is today is written down here so a change to the rule
+    /// has to say so.
+    func testParentPush_whileAChildCoordinatorIsShownModally_CurrentBehavior_goesIntoTheChildsNavigation() {
+        let parent = PushCoordinator()
+        let fixture = HostFixture(coordinator: parent)
+        let child = TestChildCoordinator()
+        let childNavigation = child.navigationController()
+        let modal = holder(of: childNavigation)
+        parent.route(.modal, to: modal)
+        waitUntilStill(modal, fixture)
+        var received: UINavigationController?
+        let pushed = UIViewController()
+
+        parent.route(
+            AnyPresentationType(
+                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+                push: { navigation, viewController in
+                    received = navigation
+                    navigation.pushViewController(viewController, animated: false)
+                },
+                dismiss: { _ in }
+            ),
+            to: pushed
+        )
+        fixture.settle(until: { childNavigation.viewControllers.count == 2 })
+
+        XCTAssertTrue(received === childNavigation, "the child's navigation controller")
+        XCTAssertTrue(childNavigation.viewControllers.last === pushed)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
+                       "the parent's own navigation controller got nothing")
+    }
+
+    /// Same pin as the custom one, for the push people actually write.
+    func testParentBuiltInPush_whileAChildCoordinatorIsShownModally_CurrentBehavior_goesIntoTheChildsNavigation() {
+        let parent = PushCoordinator()
+        let fixture = HostFixture(coordinator: parent)
+        let child = TestChildCoordinator()
+        let childNavigation = child.navigationController()
+        let modal = holder(of: childNavigation)
+        parent.route(.modal, to: modal)
+        waitUntilStill(modal, fixture)
+        let pushed = UIViewController()
+
+        parent.route(.push, to: pushed)
+        fixture.settle(until: { childNavigation.viewControllers.count == 2 })
+
+        XCTAssertTrue(childNavigation.viewControllers.last === pushed)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
+                       "the parent's own navigation controller got nothing")
+    }
+
+    // MARK: - Customize navigation container
+
+    func testCustomizeNavContainer_nonNavModalOnTop_pushFailsWithoutPushingUnderneath() {
+        let coordinator = HostedCustomNavCoordinator()
+        let hosting = UIHostingController(rootView: coordinator.view())
+        showInHostedWindow(hosting)
+        settle(until: {
+            coordinator.capturedNavigation != nil
+                && coordinator.host.base != nil
+                && coordinator.host.presentationContext() != nil
+        })
+        guard let customNav = coordinator.capturedNavigation else {
+            return XCTFail("customize navigation controller was never created")
+        }
+        XCTAssertEqual(customNav.viewControllers.count, 1)
+
+        coordinator.route(.modal, to: Text("plain modal"), id: "modal")
+        settle(until: {
+            guard let modal = coordinator.stack.value.last?.viewController else { return false }
+            return modal.presentingViewController != nil
+                && modal.viewIfLoaded?.window != nil
+                && !modal.isBeingPresented
+                && modal.transitionCoordinator == nil
+                && coordinator.host.presentationContext() === modal
+        }, timeout: 5)
+        guard let modal = coordinator.stack.value.last?.viewController else {
+            return XCTFail("precondition: the modal never came up")
+        }
+        XCTAssertNotNil(modal.presentingViewController)
+        XCTAssertNil(modal.navigationController)
+        XCTAssertNil(modal.containedNavigationController)
+
+        var builtInDismissed = 0
+        coordinator.route(.push, to: Text("built-in nowhere"), id: "built-in-nowhere", onDismiss: {
+            builtInDismissed += 1
+        })
+        settle(until: { builtInDismissed == 1 && coordinator.failures.count == 1 })
+
+        XCTAssertEqual(builtInDismissed, 1)
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
+        XCTAssertEqual(asserted.count, 1)
+        XCTAssertEqual(customNav.viewControllers.count, 1,
+                       "the covered customize navigation controller must remain untouched")
+        XCTAssertEqual(coordinator.stack.value.map(\.route.name), ["modal"])
+
+        var pushCalls = 0
+        var customDismissed = 0
+        let customPush = AnyPresentationType(
+            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+            push: { navigation, viewController in
+                pushCalls += 1
+                navigation.pushViewController(viewController, animated: false)
+            },
+            dismiss: { _ in }
+        )
+        coordinator.route(customPush, to: Text("custom nowhere"), id: "custom-nowhere", onDismiss: {
+            customDismissed += 1
+        })
+        settle(until: { customDismissed == 1 && coordinator.failures.count == 2 })
+
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        coordinator.host.reconcile()
+
+        XCTAssertEqual(pushCalls, 0, "the push closure must not be called")
+        XCTAssertEqual(customDismissed, 1, "onDismiss ran once")
+        XCTAssertEqual(builtInDismissed, 1)
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer, .noNavigationContainer])
+        XCTAssertEqual(asserted.count, 2)
+        XCTAssertEqual(customNav.viewControllers.count, 1)
+        XCTAssertEqual(coordinator.stack.value.map(\.route.name), ["modal"])
+    }
+
+    func testCustomizeNavContainer_navModalOnTop_pushGoesToModalNavigation() {
+        let coordinator = HostedCustomNavCoordinator()
+        let hosting = UIHostingController(rootView: coordinator.view())
+        showInHostedWindow(hosting)
+        settle(until: {
+            coordinator.capturedNavigation != nil
+                && coordinator.host.base != nil
+                && coordinator.host.presentationContext() != nil
+        })
+        guard let customNav = coordinator.capturedNavigation else {
+            return XCTFail("customize navigation controller was never created")
+        }
+        XCTAssertEqual(customNav.viewControllers.count, 1)
+
+        let modalNavigation = UINavigationController(rootViewController: UIViewController())
+        let modal = holder(of: modalNavigation)
+        coordinator.route(.modal, to: modal, id: "nav-modal")
+        settle(until: {
+            modal.presentingViewController != nil
+                && modalNavigation.viewControllers.first?.viewIfLoaded?.window != nil
+                && !modal.isBeingPresented
+                && modal.transitionCoordinator == nil
+                && coordinator.host.presentationContext() === modalNavigation.viewControllers.first
+        }, timeout: 5)
+        XCTAssertNotNil(modal.presentingViewController, "precondition: the modal is up")
+
+        coordinator.route(.push, to: Text("inside modal nav"), id: "modal-pushed")
+        settle(until: {
+            modalNavigation.viewControllers.count == 2
+                && modalNavigation.transitionCoordinator == nil
+        }, timeout: 5)
+
+        XCTAssertEqual(modalNavigation.viewControllers.count, 2)
+        XCTAssertEqual(customNav.viewControllers.count, 1,
+                       "the covered customize navigation controller must remain at count 1")
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertTrue(asserted.isEmpty, "nothing was misused: \(asserted)")
+    }
+
+    func testCustomizeNavContainer_presentedAsModalRoot_dismissCoordinatorDismissesModal() {
+        let presenter = UIViewController()
+        presenter.view.backgroundColor = .systemBackground
+        showInHostedWindow(presenter)
+        settle(until: { presenter.viewIfLoaded?.window != nil })
+
+        let child = HostedCustomNavCoordinator()
+        XCTAssertNil(child.stack.parent)
+        let modalHosting = UIHostingController(rootView: child.view())
+
+        presenter.present(modalHosting, animated: true)
+        settle(until: {
+            presenter.presentedViewController === modalHosting
+                && !modalHosting.isBeingPresented
+                && modalHosting.transitionCoordinator == nil
+                && modalHosting.viewIfLoaded?.window != nil
+                && child.capturedNavigation != nil
+                && child.host.base != nil
+                && child.stack.parent != nil
+        }, timeout: 5)
+
+        guard let childNav = child.capturedNavigation,
+              let childBase = child.host.base else {
+            return XCTFail("child modal did not finish setting up its customize navigation container")
+        }
+        XCTAssertTrue(presenter.presentedViewController === modalHosting, "precondition: modal is presented")
+        XCTAssertTrue(child.stack.parent is DismissProxy)
+        XCTAssertTrue(childNav.viewControllers.first === childBase.navigationStackEntry)
+
+        var completionCalled = false
+        child.dismissCoordinator {
+            completionCalled = true
+        }
+        settle(until: {
+            presenter.presentedViewController == nil
+                && modalHosting.presentingViewController == nil
+                && !modalHosting.isBeingDismissed
+                && completionCalled
+        }, timeout: 5)
+
+        XCTAssertNil(presenter.presentedViewController)
+        XCTAssertNil(modalHosting.presentingViewController)
+        XCTAssertTrue(completionCalled)
+        XCTAssertTrue(asserted.isEmpty, "nothing was misused: \(asserted)")
+    }
+
+    func testCustomizeNavContainer_pushedInsideModalOuterNav_dismissCoordinatorDoesNotDismissOuterModal() {
+        let presenter = UIViewController()
+        presenter.view.backgroundColor = .systemBackground
+        showInHostedWindow(presenter)
+        settle(until: { presenter.viewIfLoaded?.window != nil })
+
+        let outerRoot = UIViewController()
+        outerRoot.view.backgroundColor = .systemBackground
+        let outerNav = UINavigationController(rootViewController: outerRoot)
+        presenter.present(outerNav, animated: true)
+        settle(until: {
+            presenter.presentedViewController === outerNav
+                && !outerNav.isBeingPresented
+                && outerNav.transitionCoordinator == nil
+                && outerRoot.viewIfLoaded?.window != nil
+        }, timeout: 5)
+        XCTAssertTrue(presenter.presentedViewController === outerNav, "precondition: outerNav is modally presented")
+
+        let nested = HostedCustomNavCoordinator()
+        XCTAssertNil(nested.stack.parent)
+        let pushedHosting = UIHostingController(rootView: nested.view())
+
+        outerNav.pushViewController(pushedHosting, animated: true)
+        settle(until: {
+            outerNav.viewControllers.count == 2
+                && outerNav.transitionCoordinator == nil
+                && pushedHosting.viewIfLoaded?.window != nil
+                && nested.capturedNavigation != nil
+                && nested.host.base != nil
+                && nested.stack.parent != nil
+        }, timeout: 5)
+
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+        XCTAssertTrue(outerNav.topViewController === pushedHosting)
+        XCTAssertTrue(nested.stack.parent is DismissProxy)
+
+        var completionCalled = false
+        nested.dismissCoordinator {
+            completionCalled = true
+        }
+        settle(until: {
+            completionCalled
+                && (presenter.presentedViewController == nil
+                    || (outerNav.viewControllers.count == 1 && outerNav.transitionCoordinator == nil))
+                && !outerNav.isBeingDismissed
+        }, timeout: 5)
+        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+
+        XCTAssertTrue(completionCalled)
+        XCTAssertTrue(
+            presenter.presentedViewController === outerNav,
+            "dismissing a pushed customize-nav coordinator inside a modal outer navigation controller must not dismiss the outer modal"
+        )
+        XCTAssertEqual(outerNav.viewControllers.count, 1)
+        XCTAssertTrue(outerNav.topViewController === outerRoot)
+        XCTAssertTrue(asserted.isEmpty, "nothing was misused: \(asserted)")
+    }
+}
+
+// MARK: - Test Helpers
+
+private struct HostedCustomNavContainerView<RootView: View>: UIViewControllerRepresentable {
+    let rootView: RootView
+    let onCreate: (UINavigationController) -> Void
+
+    init(
+        rootView: RootView,
+        onCreate: @escaping (UINavigationController) -> Void = { _ in }
+    ) {
+        self.rootView = rootView
+        self.onCreate = onCreate
+    }
+
+    func makeUIViewController(context: Context) -> UINavigationController {
+        let rootController = UIHostingController(rootView: rootView)
+        let navigation = UINavigationController(rootViewController: rootController)
+        onCreate(navigation)
+        return navigation
+    }
+
+    func updateUIViewController(_ uiViewController: UINavigationController, context: Context) {
+        (uiViewController.viewControllers.first as? UIHostingController<RootView>)?.rootView = rootView
+    }
+}
+
+@MainActor
+private final class HostedCustomNavCoordinator: NavigationCoordinatable, CoordinatorLifecycleAware {
+    let stack = CoordinatorStack<HostedCustomNavCoordinator>(initial: \.main)
+
+    @Root var main = makeMain
+
+    weak var capturedNavigation: UINavigationController?
+    private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
+
+    func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure) {
+        failures.append((route, reason))
+    }
+
+    @ViewBuilder func makeMain() -> some View {
+        Text("Main")
+    }
+
+    @ViewBuilder func customize(_ view: AnyView) -> some View {
+        HostedCustomNavContainerView(rootView: view) { [weak self] nav in
+            self?.capturedNavigation = nav
+        }
+    }
+}
+
+@MainActor
+private final class PushCoordinator: NavigationCoordinatable, CoordinatorLifecycleAware {
+    let stack = CoordinatorStack<PushCoordinator>(initial: \.main)
+
+    @Root var main = makeMain
+
+    private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
+
+    func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure) {
+        failures.append((route, reason))
+    }
+
+    func makeMain() -> some View {
+        Text("Main")
+    }
+}

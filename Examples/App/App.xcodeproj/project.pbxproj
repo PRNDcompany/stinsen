@@ -8,8 +8,27 @@
 
 /* Begin PBXBuildFile section */
 		1049CC7F5C51B202A0B05225 /* TestbedScenariosScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C50488393BB63353B6DE8E5 /* TestbedScenariosScreen.swift */; };
+		1B050E18E01B8A9E641AEDD1 /* HostedPresentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */; };
+		32F445E565376AA86717CE0D /* AppHostWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B116FBD6AE12E277597B2128 /* AppHostWindow.swift */; };
+		36D533538E15AF4601849766 /* AnyPresentationType+HeroPush.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B3414FD4C5694B18E9E9AF /* AnyPresentationType+HeroPush.swift */; };
+		3D373B67A6A1F4CF66FF0A96 /* TestbedDragSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAD65BC83DCC81F0D5D4D9CE /* TestbedDragSheet.swift */; };
+		3E497B5C740F9019FF176178 /* AppHostFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 074867F2031BAEBB45C5CD20 /* AppHostFixture.swift */; };
+		480C5CAE9072375082587C34 /* AnyPresentationType+PopupModal.swift in Sources */ = {isa = PBXBuildFile; fileRef = C004492C588BB17104DF6049 /* AnyPresentationType+PopupModal.swift */; };
 		4D9B5F313DE083EFF0534120 /* NavigationUITests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C8754C67C2A41A60778F37CE /* NavigationUITests.swift */; };
+		5381C593AF7941A19087CF06 /* PushShapedPresentationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6884AEE2AFC79BC858C6843B /* PushShapedPresentationTests.swift */; };
+		55ED8BD5CEA7E25A08DDF73A /* Doubles.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B1A8AD16D656EFF9D5132F0 /* Doubles.swift */; };
+		6DF90019FFD0809876F6BA0F /* AnyPresentationType+Push.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9B1771D1DA9C63AF46DF68ED /* AnyPresentationType+Push.swift */; };
+		6FBCB967746CC5813030A31D /* TransitionArrivalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 44A6BC725780F784F3DB50DC /* TransitionArrivalTests.swift */; };
+		7A38CD4C1294B876B7FFD991 /* AnyPresentationType+BottomSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = D85B7B4B10F0E16CC2B9C05E /* AnyPresentationType+BottomSheet.swift */; };
+		7F96F99F8ADCEEA869B26150 /* TestCoordinators.swift in Sources */ = {isa = PBXBuildFile; fileRef = C4133BE00F15481F9FF461A2 /* TestCoordinators.swift */; };
+		8726405972A1E218986DD334 /* MixedNavigationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7CDD8810952699BB100E23BC /* MixedNavigationTests.swift */; };
+		9104BF2B0E499FBDF61931A6 /* AnyPresentationType+Sheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B0318F184BC5AA645D39AC5 /* AnyPresentationType+Sheet.swift */; };
+		981CBA37202DCD1B65D0B127 /* AnyPresentationType+Push+NewContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = 230EF297A25791F78DD66F65 /* AnyPresentationType+Push+NewContract.swift */; };
+		AC295BB11A4CAE3FBF47B061 /* AnyPresentationType+FullScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 805A05F7CAFDD832113AF59E /* AnyPresentationType+FullScreen.swift */; };
+		B640699C4260ADDF34D41185 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E10B6CC143980ABA32182438 /* Foundation.framework */; };
+		B64A0267BFE23D2E908901A7 /* ChainDismissHopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84347F504E48A81975A64742 /* ChainDismissHopTests.swift */; };
 		D7162C74D961B4D0EC7B9706 /* EmbeddingDemos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */; };
+		DF7DEFE289EA12122F126469 /* RevoltUISystemBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F9B2CE5B980E3490ED986CD /* RevoltUISystemBoundaryTests.swift */; };
 		EB24976426C9192200A4C2D4 /* Stinsen in Frameworks */ = {isa = PBXBuildFile; productRef = EB24976326C9192200A4C2D4 /* Stinsen */; };
 		EB24976626C9192800A4C2D4 /* Stinsen in Frameworks */ = {isa = PBXBuildFile; productRef = EB24976526C9192800A4C2D4 /* Stinsen */; };
 		EB24976A26C9193500A4C2D4 /* Stinsen in Frameworks */ = {isa = PBXBuildFile; productRef = EB24976926C9193500A4C2D4 /* Stinsen */; };
@@ -187,11 +206,19 @@
 		EB428555272AA22900911C54 /* Main.swift in Sources */ = {isa = PBXBuildFile; fileRef = EB42843D272AA20100911C54 /* Main.swift */; };
 		EB9E366B25E4DC1200C4E25C /* StinsenApp.app in Embed Watch Content */ = {isa = PBXBuildFile; fileRef = EB9E366A25E4DC1200C4E25C /* StinsenApp.app */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		EB9E367725E4DC1300C4E25C /* StinsenApp.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = EB9E367625E4DC1300C4E25C /* StinsenApp.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
+		EF03795222C1E7880C8A7DF3 /* AnyPresentationType+Animator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 98119509A87612CF4D3DFD97 /* AnyPresentationType+Animator.swift */; };
 		F38FC8AEA473948189BB0E18 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E10B6CC143980ABA32182438 /* Foundation.framework */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
 		0A08CD48AE12F3D4918F8D97 /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = EBC24EE425AC62FF00F455F3 /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = EBC24EEF25AC630300F455F3;
+			remoteInfo = "StinsenApp (iOS)";
+		};
+		5A2CE5E00E35022A7D6CFF23 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = EBC24EE425AC62FF00F455F3 /* Project object */;
 			proxyType = 1;
@@ -240,10 +267,30 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		074867F2031BAEBB45C5CD20 /* AppHostFixture.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppHostFixture.swift; sourceTree = "<group>"; };
 		1C50488393BB63353B6DE8E5 /* TestbedScenariosScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TestbedScenariosScreen.swift; sourceTree = "<group>"; };
+		230EF297A25791F78DD66F65 /* AnyPresentationType+Push+NewContract.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Push+NewContract.swift"; sourceTree = "<group>"; };
+		44A6BC725780F784F3DB50DC /* TransitionArrivalTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TransitionArrivalTests.swift; sourceTree = "<group>"; };
+		4B0318F184BC5AA645D39AC5 /* AnyPresentationType+Sheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Sheet.swift"; sourceTree = "<group>"; };
+		5F9B2CE5B980E3490ED986CD /* RevoltUISystemBoundaryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RevoltUISystemBoundaryTests.swift; sourceTree = "<group>"; };
 		60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = EmbeddingDemos.swift; sourceTree = "<group>"; };
+		6884AEE2AFC79BC858C6843B /* PushShapedPresentationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PushShapedPresentationTests.swift; sourceTree = "<group>"; };
+		711A617273FB47D15C5E5A92 /* StinsenHostedTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StinsenHostedTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		7CDD8810952699BB100E23BC /* MixedNavigationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = MixedNavigationTests.swift; sourceTree = "<group>"; };
+		805A05F7CAFDD832113AF59E /* AnyPresentationType+FullScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+FullScreen.swift"; sourceTree = "<group>"; };
+		84347F504E48A81975A64742 /* ChainDismissHopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChainDismissHopTests.swift; sourceTree = "<group>"; };
+		98119509A87612CF4D3DFD97 /* AnyPresentationType+Animator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Animator.swift"; sourceTree = "<group>"; };
+		9B1771D1DA9C63AF46DF68ED /* AnyPresentationType+Push.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Push.swift"; sourceTree = "<group>"; };
+		9B1A8AD16D656EFF9D5132F0 /* Doubles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Doubles.swift; sourceTree = "<group>"; };
 		AE6FE772C641B9ACEE38F536 /* StinsenAppUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = StinsenAppUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		B116FBD6AE12E277597B2128 /* AppHostWindow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppHostWindow.swift; sourceTree = "<group>"; };
+		B4B3414FD4C5694B18E9E9AF /* AnyPresentationType+HeroPush.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+HeroPush.swift"; sourceTree = "<group>"; };
+		BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostedPresentTests.swift; sourceTree = "<group>"; };
+		C004492C588BB17104DF6049 /* AnyPresentationType+PopupModal.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+PopupModal.swift"; sourceTree = "<group>"; };
+		C4133BE00F15481F9FF461A2 /* TestCoordinators.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TestCoordinators.swift; sourceTree = "<group>"; };
 		C8754C67C2A41A60778F37CE /* NavigationUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NavigationUITests.swift; sourceTree = "<group>"; };
+		D85B7B4B10F0E16CC2B9C05E /* AnyPresentationType+BottomSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+BottomSheet.swift"; sourceTree = "<group>"; };
+		DAD65BC83DCC81F0D5D4D9CE /* TestbedDragSheet.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TestbedDragSheet.swift; sourceTree = "<group>"; };
 		E10B6CC143980ABA32182438 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS26.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
 		EB235D2225E8D502008BEE0A /* Stinsen.framework */ = {isa = PBXFileReference; explicitFileType = wrapper.framework; path = Stinsen.framework; sourceTree = BUILT_PRODUCTS_DIR; };
 		EB42842E272AA20100911C54 /* Main.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = Main.swift; sourceTree = "<group>"; };
@@ -316,6 +363,14 @@
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
+		4C39A57135A6AC63AC58134B /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				B640699C4260ADDF34D41185 /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		8C0BF29DA9F8B6A99B3771D2 /* Frameworks */ = {
 			isa = PBXFrameworksBuildPhase;
 			buildActionMask = 2147483647;
@@ -366,12 +421,54 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		1DA6AA7F8E3DC0F2D7373A44 /* SharedTests */ = {
+			isa = PBXGroup;
+			children = (
+				C4133BE00F15481F9FF461A2 /* TestCoordinators.swift */,
+			);
+			name = SharedTests;
+			path = ../../Tests/StinsenTests;
+			sourceTree = "<group>";
+		};
+		482B8A4576EBC66910DC842F /* RevoltUISystemCopy */ = {
+			isa = PBXGroup;
+			children = (
+				98119509A87612CF4D3DFD97 /* AnyPresentationType+Animator.swift */,
+				D85B7B4B10F0E16CC2B9C05E /* AnyPresentationType+BottomSheet.swift */,
+				805A05F7CAFDD832113AF59E /* AnyPresentationType+FullScreen.swift */,
+				B4B3414FD4C5694B18E9E9AF /* AnyPresentationType+HeroPush.swift */,
+				C004492C588BB17104DF6049 /* AnyPresentationType+PopupModal.swift */,
+				9B1771D1DA9C63AF46DF68ED /* AnyPresentationType+Push.swift */,
+				230EF297A25791F78DD66F65 /* AnyPresentationType+Push+NewContract.swift */,
+				4B0318F184BC5AA645D39AC5 /* AnyPresentationType+Sheet.swift */,
+				9B1A8AD16D656EFF9D5132F0 /* Doubles.swift */,
+			);
+			name = RevoltUISystemCopy;
+			path = ../../Tests/StinsenTests/RevoltUISystemCopy;
+			sourceTree = "<group>";
+		};
 		B70AEC15F4018D3F9B1391FC /* iOS */ = {
 			isa = PBXGroup;
 			children = (
 				E10B6CC143980ABA32182438 /* Foundation.framework */,
 			);
 			name = iOS;
+			sourceTree = "<group>";
+		};
+		BAF565C0F4EE925D4BCBD6F8 /* HostedTests */ = {
+			isa = PBXGroup;
+			children = (
+				BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */,
+				B116FBD6AE12E277597B2128 /* AppHostWindow.swift */,
+				074867F2031BAEBB45C5CD20 /* AppHostFixture.swift */,
+				44A6BC725780F784F3DB50DC /* TransitionArrivalTests.swift */,
+				6884AEE2AFC79BC858C6843B /* PushShapedPresentationTests.swift */,
+				7CDD8810952699BB100E23BC /* MixedNavigationTests.swift */,
+				5F9B2CE5B980E3490ED986CD /* RevoltUISystemBoundaryTests.swift */,
+				84347F504E48A81975A64742 /* ChainDismissHopTests.swift */,
+			);
+			name = HostedTests;
+			path = HostedTests;
 			sourceTree = "<group>";
 		};
 		EB42842D272AA20100911C54 /* tvOS */ = {
@@ -488,6 +585,7 @@
 				EB42844D272AA20100911C54 /* TestbedEnvironmentObjectCoordinator.swift */,
 				60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */,
 				1C50488393BB63353B6DE8E5 /* TestbedScenariosScreen.swift */,
+				DAD65BC83DCC81F0D5D4D9CE /* TestbedDragSheet.swift */,
 			);
 			path = TestbedEO;
 			sourceTree = "<group>";
@@ -660,6 +758,9 @@
 				EBC24EF125AC630300F455F3 /* Products */,
 				EBE38ED925DFD13F00962D95 /* Frameworks */,
 				F426A8FF063C7BB73F9A9783 /* UITests */,
+				BAF565C0F4EE925D4BCBD6F8 /* HostedTests */,
+				1DA6AA7F8E3DC0F2D7373A44 /* SharedTests */,
+				482B8A4576EBC66910DC842F /* RevoltUISystemCopy */,
 			);
 			sourceTree = "<group>";
 		};
@@ -673,6 +774,7 @@
 				EB9E366A25E4DC1200C4E25C /* StinsenApp.app */,
 				EB9E367625E4DC1300C4E25C /* StinsenApp.appex */,
 				AE6FE772C641B9ACEE38F536 /* StinsenAppUITests.xctest */,
+				711A617273FB47D15C5E5A92 /* StinsenHostedTests.xctest */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -722,6 +824,24 @@
 			productName = StinsenAppUITests;
 			productReference = AE6FE772C641B9ACEE38F536 /* StinsenAppUITests.xctest */;
 			productType = "com.apple.product-type.bundle.ui-testing";
+		};
+		B7BB170AFDCB5B29CACE722B /* StinsenHostedTests */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 82D14034D67E8A28A8008C22 /* Build configuration list for PBXNativeTarget "StinsenHostedTests" */;
+			buildPhases = (
+				869A8A17DB0EDCC6EA3020EE /* Sources */,
+				4C39A57135A6AC63AC58134B /* Frameworks */,
+				05D46A62C61B3C1C9C1622B2 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+				242F22E94ABAB2DF0124853A /* PBXTargetDependency */,
+			);
+			name = StinsenHostedTests;
+			productName = StinsenHostedTests;
+			productReference = 711A617273FB47D15C5E5A92 /* StinsenHostedTests.xctest */;
+			productType = "com.apple.product-type.bundle.unit-test";
 		};
 		EB6B0F5D25DB03F60011E826 /* StinsenApp (tvOS) */ = {
 			isa = PBXNativeTarget;
@@ -889,11 +1009,19 @@
 				EB9E366925E4DC1200C4E25C /* StinsenApp (watchOS App) */,
 				EB9E367525E4DC1300C4E25C /* StinsenApp (watchOS Extension) */,
 				0FF70BC3696EE49ADEC6927F /* StinsenAppUITests */,
+				B7BB170AFDCB5B29CACE722B /* StinsenHostedTests */,
 			);
 		};
 /* End PBXProject section */
 
 /* Begin PBXResourcesBuildPhase section */
+		05D46A62C61B3C1C9C1622B2 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		D80475FB3EC30E8DB1C15EAF /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -952,6 +1080,31 @@
 /* End PBXResourcesBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
+		869A8A17DB0EDCC6EA3020EE /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				1B050E18E01B8A9E641AEDD1 /* HostedPresentTests.swift in Sources */,
+				32F445E565376AA86717CE0D /* AppHostWindow.swift in Sources */,
+				7F96F99F8ADCEEA869B26150 /* TestCoordinators.swift in Sources */,
+				EF03795222C1E7880C8A7DF3 /* AnyPresentationType+Animator.swift in Sources */,
+				7A38CD4C1294B876B7FFD991 /* AnyPresentationType+BottomSheet.swift in Sources */,
+				AC295BB11A4CAE3FBF47B061 /* AnyPresentationType+FullScreen.swift in Sources */,
+				36D533538E15AF4601849766 /* AnyPresentationType+HeroPush.swift in Sources */,
+				480C5CAE9072375082587C34 /* AnyPresentationType+PopupModal.swift in Sources */,
+				6DF90019FFD0809876F6BA0F /* AnyPresentationType+Push.swift in Sources */,
+				981CBA37202DCD1B65D0B127 /* AnyPresentationType+Push+NewContract.swift in Sources */,
+				9104BF2B0E499FBDF61931A6 /* AnyPresentationType+Sheet.swift in Sources */,
+				55ED8BD5CEA7E25A08DDF73A /* Doubles.swift in Sources */,
+				3E497B5C740F9019FF176178 /* AppHostFixture.swift in Sources */,
+				6FBCB967746CC5813030A31D /* TransitionArrivalTests.swift in Sources */,
+				5381C593AF7941A19087CF06 /* PushShapedPresentationTests.swift in Sources */,
+				8726405972A1E218986DD334 /* MixedNavigationTests.swift in Sources */,
+				DF7DEFE289EA12122F126469 /* RevoltUISystemBoundaryTests.swift in Sources */,
+				B64A0267BFE23D2E908901A7 /* ChainDismissHopTests.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		B63C145484401C4F22E6B7A2 /* Sources */ = {
 			isa = PBXSourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -1104,6 +1257,7 @@
 				EB428521272AA20100911C54 /* User.swift in Sources */,
 				D7162C74D961B4D0EC7B9706 /* EmbeddingDemos.swift in Sources */,
 				1049CC7F5C51B202A0B05225 /* TestbedScenariosScreen.swift in Sources */,
+				3D373B67A6A1F4CF66FF0A96 /* TestbedDragSheet.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1158,6 +1312,12 @@
 /* End PBXSourcesBuildPhase section */
 
 /* Begin PBXTargetDependency section */
+		242F22E94ABAB2DF0124853A /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = "StinsenApp (iOS)";
+			target = EBC24EEF25AC630300F455F3 /* StinsenApp (iOS) */;
+			targetProxy = 5A2CE5E00E35022A7D6CFF23 /* PBXContainerItemProxy */;
+		};
 		ACE5FA7D85C874E7936EA34F /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
 			name = "StinsenApp (iOS)";
@@ -1177,6 +1337,24 @@
 /* End PBXTargetDependency section */
 
 /* Begin XCBuildConfiguration section */
+		1004AE3F46A1AAD88E3D125E /* Debug */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stinsen.StinsenHostedTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/StinsenApp.app/StinsenApp";
+			};
+			name = Debug;
+		};
 		3BACB2307ECB90337C0DDD6E /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -1193,6 +1371,25 @@
 				TEST_TARGET_NAME = "StinsenApp (iOS)";
 			};
 			name = Debug;
+		};
+		55F7E0775029F2702BADACEC /* Release */ = {
+			isa = XCBuildConfiguration;
+			buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_STYLE = Automatic;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
+				PRODUCT_BUNDLE_IDENTIFIER = com.stinsen.StinsenHostedTests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SUPPORTED_PLATFORMS = "iphoneos iphonesimulator";
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/StinsenApp.app/StinsenApp";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
 		};
 		8EED091F4EFBAB71D64A39B9 /* Release */ = {
 			isa = XCBuildConfiguration;
@@ -1609,6 +1806,15 @@
 			buildConfigurations = (
 				8EED091F4EFBAB71D64A39B9 /* Release */,
 				3BACB2307ECB90337C0DDD6E /* Debug */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
+		82D14034D67E8A28A8008C22 /* Build configuration list for PBXNativeTarget "StinsenHostedTests" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				55F7E0775029F2702BADACEC /* Release */,
+				1004AE3F46A1AAD88E3D125E /* Debug */,
 			);
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
