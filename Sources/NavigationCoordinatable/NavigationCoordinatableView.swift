@@ -122,38 +122,65 @@ struct NavigationRootView<T: NavigationCoordinatable>: View {
 /// pushed (nothing to pop to) and was never presented (the nav was), so `dismiss()`
 /// finds nothing to act on and silently does nothing.
 ///
-/// `host` gives this a second, UIKit-native way to answer the same question: walk the
-/// coordinator's own anchor (`host.base`) up to its `navigationController` and check
-/// whether that nav's root is the anchor's `navigationStackEntry` and whether the nav
-/// itself was presented. Checking the stack entry rather than `base` directly matters on
-/// the SwiftUI `view()` path, where `base` is the background introspection controller
-/// inside the root `UIHostingController` that `navigationController.viewControllers` holds.
-/// When both hold, dismissing the nav's presenter is the correct action and SwiftUI's
-/// `dismiss()` would not have found it. Every other shape (pushed with something below
-/// it, or presented directly) is already handled correctly by `dismissAction`, so this
-/// is additive rather than a replacement.
+/// `host` gives this a UIKit-native path for the coordinator's bound navigation entry
+/// or presentation. It works before SwiftUI installs this proxy and for UIKit's
+/// `viewController()` entry, which never installs one. When there is no bound UIKit
+/// target, the proxy still uses `dismissAction` for SwiftUI presentations.
 @MainActor
 final class DismissProxy: ChildDismissable {
     var dismissAction: DismissAction?
     weak var host: NavigationHost?
 
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)?) {
-        if let base = host?.base,
-           let navigationController = base.navigationController,
-           let entry = base.navigationStackEntry,
-           navigationController.viewControllers.first === entry {
-            if let (outerNav, previous) = enclosingNavigationPopTarget(for: navigationController) {
-                outerNav.popToViewController(previous, animated: true)
-                action?()
-                return
-            }
-            if let presenting = navigationController.presentingViewController {
-                presenting.dismiss(animated: true, completion: action)
-                return
-            }
+        if let host, Self.dismissFromBoundHost(host, action: action) {
+            return
         }
         dismissAction?()
         action?()
+    }
+
+    /// Uses the bound anchor before SwiftUI's `onAppear` installs a proxy, including
+    /// `viewController()`, which has no SwiftUI lifecycle callback. A coordinator embedded
+    /// inside an app-owned presented hosting controller shares that controller's boundary;
+    /// the caller cannot yet distinguish it from owning the whole presentation.
+    static func dismissFromBoundHost(_ host: NavigationHost, action: (() -> Void)?) -> Bool {
+        guard let base = host.base else { return false }
+
+        if let navigationController = base.navigationController {
+            guard let entry = base.navigationStackEntry,
+                  let index = navigationController.viewControllers.firstIndex(of: entry) else {
+                return false
+            }
+            if index > 0 {
+                navigationController.popToViewController(
+                    navigationController.viewControllers[index - 1], animated: true
+                )
+                action?()
+                return true
+            }
+            if let (outerNav, previous) = enclosingNavigationPopTarget(for: navigationController) {
+                outerNav.popToViewController(previous, animated: true)
+                action?()
+                return true
+            }
+            if let presenting = navigationController.presentingViewController {
+                presenting.dismiss(animated: true, completion: action)
+                return true
+            }
+            return false
+        }
+
+        // The SwiftUI `view()` path can put the anchor inside a hosting controller that
+        // was presented directly. Follow only containment ancestors of that anchor.
+        var current: UIViewController? = base
+        while let controller = current {
+            if let presenting = controller.presentingViewController {
+                presenting.dismiss(animated: true, completion: action)
+                return true
+            }
+            current = controller.parent
+        }
+        return false
     }
 
     /// Returns the enclosing navigation controller and preceding stack entry when
@@ -161,7 +188,7 @@ final class DismissProxy: ChildDismissable {
     /// controller. Popping there closes only the pushed coordinator instead of letting
     /// `presentingViewController` dismiss a modal that hosts the outer navigation controller,
     /// or letting SwiftUI's `dismissAction` stop at the inner navigation boundary.
-    private func enclosingNavigationPopTarget(
+    private static func enclosingNavigationPopTarget(
         for navigationController: UINavigationController
     ) -> (UINavigationController, UIViewController)? {
         var current = navigationController.parent

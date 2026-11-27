@@ -313,9 +313,12 @@ public extension NavigationCoordinatable {
                 action?()
                 return
             }
-            assertionFailure("""
-                Stinsen: \(type(of: self)) was asked to dismiss itself, but it was never \
-                presented by another coordinator, so there is nobody to ask.
+            if DismissProxy.dismissFromBoundHost(host, action: action) {
+                return
+            }
+            PresentationMisuse.report("""
+                Stinsen: \(type(of: self)) was asked to dismiss itself, but its own screen \
+                has no presenting view controller or navigation entry to close.
                 """)
             return
         }

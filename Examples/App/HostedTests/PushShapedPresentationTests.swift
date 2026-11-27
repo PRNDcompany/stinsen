@@ -419,6 +419,158 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertTrue(outerNav.topViewController === outerRoot)
         XCTAssertTrue(asserted.isEmpty, "nothing was misused: \(asserted)")
     }
+
+    @available(iOS 16.0, *)
+    func testParentless_sheetInsideNavigationStack_dismisses() {
+        let state = ParentlessSheetState()
+        let coordinator = ParentlessExperimentCoordinator()
+        showInHostedWindow(UIHostingController(rootView: ParentlessNavigationSheetHarness(
+            state: state, coordinator: coordinator
+        )))
+        state.outer = true
+        settle(until: { coordinator.stack.parent is DismissProxy })
+
+        XCTAssertTrue(coordinator.stack.parent is DismissProxy)
+        coordinator.dismissCoordinator()
+        settle(until: { !state.outer }, timeout: 5)
+        XCTAssertFalse(state.outer, "the sheet inside NavigationStack must close")
+    }
+
+    func testParentless_sheetInsideSheet_dismissesInnerOnly() {
+        let state = ParentlessSheetState()
+        let coordinator = ParentlessExperimentCoordinator()
+        showInHostedWindow(UIHostingController(rootView: ParentlessNestedSheetHarness(
+            state: state, coordinator: coordinator
+        )))
+        state.outer = true
+        settle(until: { coordinator.stack.parent is DismissProxy })
+
+        XCTAssertTrue(coordinator.stack.parent is DismissProxy)
+        coordinator.dismissCoordinator()
+        settle(until: { !state.inner }, timeout: 5)
+        XCTAssertFalse(state.inner, "the inner sheet must close")
+        XCTAssertTrue(state.outer, "outer sheet must remain")
+    }
+
+    func testParentless_embeddedInUIKitModal_doesNotCloseOuterModal() {
+        let presenter = UIViewController()
+        showInHostedWindow(presenter)
+        let coordinator = ParentlessExperimentCoordinator()
+        let outer = UIHostingController(rootView: VStack {
+            Text("unrelated")
+            coordinator.view()
+        })
+        presenter.present(outer, animated: false)
+        settle(until: { coordinator.stack.parent is DismissProxy })
+
+        XCTExpectFailure("U1 원본부터 · 2.1.1은 같은 호출이 parent! 크래시 · 소유 경계 표지가 생기면 걷어냄(U3 lib 정리 또는 공개 API 결정)")
+        var completionCount = 0
+        coordinator.dismissCoordinator { completionCount += 1 }
+        settle(until: { presenter.presentedViewController == nil }, timeout: 5)
+        XCTAssertEqual(completionCount, 1)
+        XCTAssertTrue(presenter.presentedViewController === outer,
+                      "an embedded coordinator must not close its containing modal")
+    }
+
+    func testParentless_soleRootInUIKitModal_closesOwnModal() {
+        let presenter = UIViewController()
+        showInHostedWindow(presenter)
+        let coordinator = ParentlessExperimentCoordinator()
+        let own = UIHostingController(rootView: coordinator.view())
+        presenter.present(own, animated: false)
+        settle(until: { coordinator.stack.parent is DismissProxy })
+
+        var completionCount = 0
+        coordinator.dismissCoordinator { completionCount += 1 }
+        settle(until: { presenter.presentedViewController == nil }, timeout: 5)
+        XCTAssertEqual(completionCount, 1)
+        XCTAssertNil(presenter.presentedViewController,
+                     "a sole-root coordinator must close its own UIKit modal")
+    }
+
+    func testParentless_beforeProxy_viewControllerModal_closesOnlyItsPresenter() {
+        let presenter = UIViewController()
+        showInHostedWindow(presenter)
+        let coordinator = ParentlessNativeHostedCoordinator()
+        let screen = coordinator.viewController()
+        presenter.present(screen, animated: false)
+        settle(until: { screen.presentingViewController === presenter })
+        XCTAssertNil(coordinator.stack.parent)
+        var completed = false
+        coordinator.dismissCoordinator { completed = true }
+        settle(until: { presenter.presentedViewController == nil && completed }, timeout: 5)
+        XCTAssertNil(presenter.presentedViewController)
+        XCTAssertTrue(completed)
+        XCTAssertTrue(asserted.isEmpty, "\(asserted)")
+    }
+
+    func testParentless_beforeOnAppear_swiftUIRootDismissesItsOwnModal() {
+        let presenter = UIViewController()
+        showInHostedWindow(presenter)
+        let coordinator = ParentlessExperimentCoordinator()
+        let screen = UIHostingController(rootView: coordinator.view())
+        // Model the interval after the owning UIKit host is known but before SwiftUI
+        // attaches its DismissProxy. UIKit presentation may otherwise run onAppear
+        // synchronously before the test gets a chance to call dismissCoordinator.
+        coordinator.host.bind(base: screen)
+        presenter.present(screen, animated: true)
+        let parentWasNilAtRequest = coordinator.stack.parent == nil
+        coordinator.dismissCoordinator()
+        settle(until: { presenter.presentedViewController == nil }, timeout: 5)
+        XCTAssertTrue(parentWasNilAtRequest)
+        XCTAssertNil(presenter.presentedViewController)
+        XCTAssertTrue(asserted.isEmpty, "\(asserted)")
+    }
+
+    func testParentless_beforeProxy_pushedViewController_popsOwnEntryButKeepsOuterModal() {
+        let presenter = UIViewController()
+        showInHostedWindow(presenter)
+        let outerRoot = UIViewController()
+        let outerNav = UINavigationController(rootViewController: outerRoot)
+        presenter.present(outerNav, animated: false)
+        settle(until: { outerNav.presentingViewController === presenter })
+        let coordinator = ParentlessNativeHostedCoordinator()
+        let screen = coordinator.viewController()
+        outerNav.pushViewController(screen, animated: false)
+        XCTAssertNil(coordinator.stack.parent)
+        XCTAssertTrue(outerNav.topViewController === screen)
+        coordinator.dismissCoordinator()
+        settle(until: { outerNav.viewControllers.count == 1 })
+        XCTAssertTrue(presenter.presentedViewController === outerNav)
+        XCTAssertTrue(outerNav.topViewController === outerRoot)
+        XCTAssertTrue(asserted.isEmpty, "\(asserted)")
+    }
+
+    func testParentless_proxyAttached_usesItsOwnModalBoundary() {
+        let presenter = UIViewController()
+        showInHostedWindow(presenter)
+        let coordinator = ParentlessNativeHostedCoordinator()
+        let screen = coordinator.viewController()
+        presenter.present(screen, animated: false)
+        settle(until: { screen.presentingViewController === presenter })
+        let proxy = DismissProxy()
+        proxy.host = coordinator.host
+        coordinator.stack.parent = proxy
+        var completed = false
+        coordinator.dismissCoordinator { completed = true }
+        settle(until: { presenter.presentedViewController == nil && completed }, timeout: 5)
+        XCTAssertNil(presenter.presentedViewController)
+        XCTAssertTrue(completed)
+        XCTAssertTrue(asserted.isEmpty, "\(asserted)")
+    }
+
+    func testParentless_noPresentedScreen_reportsFailureInReleaseObserverToo() {
+        let previousObserver = PresentationMisuse.observer
+        var observed: [String] = []
+        PresentationMisuse.observer = { observed.append($0) }
+        defer { PresentationMisuse.observer = previousObserver }
+        let coordinator = ParentlessNativeHostedCoordinator()
+        coordinator.dismissCoordinator()
+        XCTAssertEqual(asserted.count, 1)
+        XCTAssertEqual(observed.count, 1)
+        XCTAssertTrue(observed[0].contains("no presenting view controller"))
+    }
+
 }
 
 // MARK: - Test Helpers
@@ -486,4 +638,49 @@ private final class PushCoordinator: NavigationCoordinatable, CoordinatorLifecyc
     func makeMain() -> some View {
         Text("Main")
     }
+}
+
+@MainActor
+private final class ParentlessSheetState: ObservableObject {
+    @Published var outer = false
+    @Published var inner = false
+    var outerBinding: Binding<Bool> { Binding(get: { self.outer }, set: { self.outer = $0 }) }
+    var innerBinding: Binding<Bool> { Binding(get: { self.inner }, set: { self.inner = $0 }) }
+}
+
+@available(iOS 16.0, *)
+private struct ParentlessNavigationSheetHarness: View {
+    @ObservedObject var state: ParentlessSheetState
+    let coordinator: ParentlessExperimentCoordinator
+    var body: some View {
+        NavigationStack {
+            Text("root").sheet(isPresented: state.outerBinding) { coordinator.view() }
+        }
+    }
+}
+
+private struct ParentlessNestedSheetHarness: View {
+    @ObservedObject var state: ParentlessSheetState
+    let coordinator: ParentlessExperimentCoordinator
+    var body: some View {
+        Text("root").sheet(isPresented: state.outerBinding) {
+            Text("outer").onAppear { state.inner = true }
+                .sheet(isPresented: state.innerBinding) { coordinator.view() }
+        }
+    }
+}
+
+@MainActor
+private final class ParentlessExperimentCoordinator: NavigationCoordinatable {
+    let stack = CoordinatorStack<ParentlessExperimentCoordinator>(initial: \.main)
+    @Root var main = makeMain
+    func makeMain() -> some View { Text("coordinator") }
+}
+
+@MainActor
+private final class ParentlessNativeHostedCoordinator: NavigationCoordinatable {
+    let stack = CoordinatorStack<ParentlessNativeHostedCoordinator>(initial: \.main)
+    let rootController = UIViewController()
+    @Root var main = makeMain
+    func makeMain() -> UIViewController { rootController }
 }
