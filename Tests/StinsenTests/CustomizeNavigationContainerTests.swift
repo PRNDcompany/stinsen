@@ -189,7 +189,7 @@ private final class EmbeddedChildCustomNavCoordinator: NavigationCoordinatable, 
     weak var capturedNavigation: UINavigationController?
     private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
 
-    init(embeddedChild: PlainNavlessCoordinator = PlainNavlessCoordinator()) {
+    init(embeddedChild: PlainNavlessCoordinator) {
         self.embeddedChild = embeddedChild
     }
 
