@@ -988,6 +988,13 @@ final class NavigationUITests: XCTestCase {
         attachDragSheetReport("dragStart")
         XCTAssertTrue(begun,
             "dragging the sheet must report willDisappear with isBeingDismissed and a transition coordinator, got: \(dragSheetTrail())")
+
+        // The press returns only once the finger is up, so "at the start of the drag" is
+        // shown by the drag having been cancelled: a drag that ended in a dismissal would
+        // leave this unable to tell the start from the finish.
+        Thread.sleep(forTimeInterval: 1.5)
+        XCTAssertTrue(app.staticTexts["DragSheetScreen"].exists && dragSheetTrail().contains("tc(cancelled=1)"),
+            "the short drag must have been cancelled (sheet up, tc(cancelled=1)); otherwise this does not show a drag start and `shortPull` needs adjusting, got: \(dragSheetTrail())")
     }
 
     /// Letting go early cancels the dismissal: the sheet is still there, the transition ended
