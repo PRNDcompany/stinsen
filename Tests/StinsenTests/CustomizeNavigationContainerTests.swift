@@ -179,6 +179,109 @@ private final class ConditionalCustomNavCoordinator: NavigationCoordinatable, Co
     }
 }
 
+@MainActor
+private final class EmbeddedChildCustomNavCoordinator: NavigationCoordinatable, CoordinatorLifecycleAware {
+    let stack = CoordinatorStack<EmbeddedChildCustomNavCoordinator>(initial: \.main)
+    let embeddedChild: PlainNavlessCoordinator
+
+    @Root var main = makeMain
+
+    weak var capturedNavigation: UINavigationController?
+    private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
+
+    init(embeddedChild: PlainNavlessCoordinator = PlainNavlessCoordinator()) {
+        self.embeddedChild = embeddedChild
+    }
+
+    func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure) {
+        failures.append((route, reason))
+    }
+
+    @ViewBuilder func makeMain() -> some View {
+        VStack {
+            Text("main")
+            embeddedChild.view()
+        }
+    }
+
+    @ViewBuilder func customize(_ view: AnyView) -> some View {
+        TestCustomNavContainerView(rootView: view) { [weak self] nav in
+            self?.capturedNavigation = nav
+        }
+    }
+}
+
+/// Mirrors dealer `FloatingPanelRoot.swift`: a `UIViewController` subclass that attaches
+/// `UIHostingController(rootView:)` in `viewDidLoad()` via child containment and leaves
+/// `updateUIViewController` empty.
+private final class TestFloatingPanelController<Content: View>: UIViewController {
+    private let content: Content
+
+    init(content: Content) {
+        self.content = content
+        super.init(nibName: nil, bundle: nil)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        let hostingController = UIHostingController(rootView: content)
+        addChild(hostingController)
+        hostingController.view.frame = view.bounds
+        hostingController.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        view.addSubview(hostingController.view)
+        hostingController.didMove(toParent: self)
+    }
+}
+
+private struct TestFloatingPanelContainerView<Content: View>: UIViewControllerRepresentable {
+    let content: Content
+
+    init(@ViewBuilder content: () -> Content) {
+        self.content = content()
+    }
+
+    func makeUIViewController(context: Context) -> TestFloatingPanelController<Content> {
+        TestFloatingPanelController(content: content)
+    }
+
+    func updateUIViewController(_ uiViewController: TestFloatingPanelController<Content>, context: Context) {}
+}
+
+@MainActor
+private final class RootSwitchingFloatingPanelCoordinator: NavigationCoordinatable, CoordinatorLifecycleAware {
+    let stack = CoordinatorStack<RootSwitchingFloatingPanelCoordinator>(initial: \.first)
+
+    @Root var first = makeFirst
+    @Root var second = makeSecond
+
+    var firstRootAppeared = false
+    var secondRootAppeared = false
+    private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
+
+    func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure) {
+        failures.append((route, reason))
+    }
+
+    @ViewBuilder func makeFirst() -> some View {
+        Text("First Panel Root")
+            .onAppear { [weak self] in self?.firstRootAppeared = true }
+    }
+
+    @ViewBuilder func makeSecond() -> some View {
+        Text("Second Panel Root")
+            .onAppear { [weak self] in self?.secondRootAppeared = true }
+    }
+
+    @ViewBuilder func customize(_ view: AnyView) -> some View {
+        TestFloatingPanelContainerView { view }
+    }
+}
+
 // MARK: - Tests
 
 @MainActor
@@ -233,6 +336,29 @@ final class CustomizeNavigationContainerTests: XCTestCase {
     /// as a condition.
     private func settle(for duration: TimeInterval) {
         RunLoop.current.run(until: Date().addingTimeInterval(duration))
+    }
+
+    private func makeCustomPush(
+        onPush: @escaping (UINavigationController) -> Void
+    ) -> AnyPresentationType {
+        AnyPresentationType(
+            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+            push: { navigationController, viewController in
+                onPush(navigationController)
+                navigationController.pushViewController(viewController, animated: true)
+            },
+            dismiss: { viewController in
+                guard let navigationController = viewController.navigationController,
+                      let index = navigationController.viewControllers.firstIndex(of: viewController),
+                      index > 0 else {
+                    return
+                }
+                navigationController.popToViewController(
+                    navigationController.viewControllers[index - 1],
+                    animated: true
+                )
+            }
+        )
     }
 
     // MARK: - (1) Built-in push after popToRoot
@@ -700,6 +826,316 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         }, timeout: 5)
         XCTAssertEqual(nav.viewControllers.count, 1)
         XCTAssertEqual(container.containedNavigationController?.viewControllers.count, 1)
+        XCTAssertTrue(coordinator.host.records.isEmpty)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+        XCTAssertTrue(asserted.isEmpty, "\(asserted)")
+    }
+
+    // MARK: - (8) DH2: Anchor inside customize does not inflate navigationController.children.count
+
+    func testCustomizeNavContainer_anchorInsideCustomize_doesNotInflateNavigationChildrenCount() {
+        let coordinator = CustomNavCoordinator()
+        let hosting = UIHostingController(rootView: coordinator.view())
+        showInWindow(hosting)
+
+        settle(until: {
+            coordinator.capturedNavigation != nil
+                && coordinator.host.base != nil
+                && coordinator.host.presentationContext() != nil
+        })
+        guard let nav = coordinator.capturedNavigation,
+              let base = coordinator.host.base else {
+            return XCTFail("customize navigation controller or anchor was never created")
+        }
+
+        XCTAssertEqual(nav.viewControllers.count, 1)
+        XCTAssertEqual(nav.children.count, 1)
+        XCTAssertTrue(base.navigationController === nav)
+        XCTAssertTrue(base.navigationStackEntry === nav.viewControllers.first)
+        XCTAssertTrue(base.parent === nav.viewControllers.first)
+        XCTAssertFalse(nav.children.contains { $0 === base })
+
+        coordinator.route(.push, to: Text("pushed"), id: "pushed")
+        settle(until: {
+            nav.viewControllers.count == 2
+                && nav.transitionCoordinator == nil
+                && coordinator.stack.value.first?.state == .live
+        }, timeout: 5)
+        XCTAssertEqual(nav.viewControllers.count, 2)
+        XCTAssertEqual(nav.children.count, 2)
+
+        coordinator.popToRoot()
+        settle(until: {
+            nav.viewControllers.count == 1
+                && nav.transitionCoordinator == nil
+                && coordinator.stack.value.isEmpty
+        }, timeout: 5)
+        XCTAssertEqual(nav.viewControllers.count, 1)
+        XCTAssertEqual(nav.children.count, 1)
+        XCTAssertTrue(coordinator.failures.isEmpty)
+
+        // Nav-in-nav pushed onto an outer navigation controller:
+        // DeliveryMainScene.CheckNavigationViewModifier checks `parentNavigationController.children.count > 1`,
+        // and neither outerNav.children nor innerNav.children may be inflated by the anchor.
+        let outerRoot = UIViewController()
+        let outerNav = UINavigationController(rootViewController: outerRoot)
+        window?.isHidden = true
+        showInWindow(outerNav)
+
+        let nestedCoordinator = CustomNavCoordinator()
+        let nestedHosting = UIHostingController(rootView: nestedCoordinator.view())
+        outerNav.pushViewController(nestedHosting, animated: false)
+
+        settle(until: {
+            nestedCoordinator.capturedNavigation != nil
+                && nestedCoordinator.host.base != nil
+                && nestedCoordinator.host.presentationContext() != nil
+                && outerNav.transitionCoordinator == nil
+        })
+        guard let innerNav = nestedCoordinator.capturedNavigation,
+              let innerBase = nestedCoordinator.host.base else {
+            return XCTFail("nested customize navigation controller or anchor was never created")
+        }
+
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+        XCTAssertEqual(outerNav.children.count, 2)
+        XCTAssertGreaterThan(outerNav.children.count, 1)
+        XCTAssertEqual(innerNav.viewControllers.count, 1)
+        XCTAssertEqual(innerNav.children.count, 1)
+        XCTAssertTrue(innerBase.navigationController === innerNav)
+        XCTAssertFalse(outerNav.children.contains { $0 === innerBase })
+        XCTAssertFalse(innerNav.children.contains { $0 === innerBase })
+
+        nestedCoordinator.route(.push, to: Text("inner-pushed"), id: "inner-pushed")
+        settle(until: {
+            innerNav.viewControllers.count == 2
+                && innerNav.transitionCoordinator == nil
+                && nestedCoordinator.stack.value.first?.state == .live
+        }, timeout: 5)
+        XCTAssertEqual(innerNav.viewControllers.count, 2)
+        XCTAssertEqual(innerNav.children.count, 2)
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+        XCTAssertEqual(outerNav.children.count, 2)
+
+        nestedCoordinator.popToRoot()
+        settle(until: {
+            innerNav.viewControllers.count == 1
+                && innerNav.transitionCoordinator == nil
+                && nestedCoordinator.stack.value.isEmpty
+        }, timeout: 5)
+        XCTAssertEqual(innerNav.viewControllers.count, 1)
+        XCTAssertEqual(innerNav.children.count, 1)
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+        XCTAssertEqual(outerNav.children.count, 2)
+        XCTAssertTrue(nestedCoordinator.failures.isEmpty)
+        XCTAssertTrue(asserted.isEmpty, "\(asserted)")
+    }
+
+    // MARK: - (9) DM1: Embedded child coordinator in root pushes onto parent customize nav
+
+    func testCustomizeNavContainer_embeddedChildInRoot_pushesOntoParentCustomizeNav() {
+        let embeddedChild = PlainNavlessCoordinator()
+        let parent = EmbeddedChildCustomNavCoordinator(embeddedChild: embeddedChild)
+        let hosting = UIHostingController(rootView: parent.view())
+        showInWindow(hosting)
+
+        settle(until: {
+            parent.capturedNavigation != nil
+                && parent.host.base != nil
+                && embeddedChild.host.base != nil
+                && embeddedChild.host.presentationContext() != nil
+        })
+        guard let parentNav = parent.capturedNavigation,
+              let childBase = embeddedChild.host.base else {
+            return XCTFail("parent customize nav or embedded child anchor was never created")
+        }
+
+        XCTAssertFalse(parent.host.base === childBase)
+        XCTAssertTrue(childBase.navigationController === parentNav)
+        XCTAssertTrue(childBase.navigationStackEntry === parentNav.viewControllers.first)
+        XCTAssertEqual(parentNav.viewControllers.count, 1)
+        NearestNavigationSearchCount.calls = 0
+
+        var builtInDismissed = 0
+        embeddedChild.route(.push, to: Text("child-built-in"), id: "child-built-in", onDismiss: {
+            builtInDismissed += 1
+        })
+        settle(until: {
+            parentNav.viewControllers.count == 2
+                && parentNav.transitionCoordinator == nil
+                && embeddedChild.stack.value.first?.state == .live
+        }, timeout: 5)
+        XCTAssertEqual(parentNav.viewControllers.count, 2)
+        XCTAssertEqual(embeddedChild.host.records.map(\.route.name), ["child-built-in"])
+        XCTAssertTrue(parentNav.topViewController === embeddedChild.host.records.first?.viewController)
+        XCTAssertEqual(NearestNavigationSearchCount.calls, 0)
+
+        embeddedChild.popToRoot()
+        settle(until: {
+            parentNav.viewControllers.count == 1
+                && parentNav.transitionCoordinator == nil
+                && embeddedChild.stack.value.isEmpty
+                && embeddedChild.host.presentationContext() != nil
+                && builtInDismissed == 1
+        }, timeout: 5)
+        XCTAssertEqual(parentNav.viewControllers.count, 1)
+        XCTAssertEqual(builtInDismissed, 1)
+        XCTAssertTrue(embeddedChild.host.records.isEmpty)
+
+        var receivedNavs: [UINavigationController] = []
+        var customDismissed = 0
+        let customPush = makeCustomPush { receivedNavs.append($0) }
+
+        embeddedChild.route(
+            customPush,
+            to: Text("child-new-contract"),
+            id: "child-new-contract",
+            onDismiss: { customDismissed += 1 }
+        )
+        settle(until: {
+            parentNav.viewControllers.count == 2
+                && parentNav.transitionCoordinator == nil
+                && embeddedChild.stack.value.first?.state == .live
+        }, timeout: 5)
+        XCTAssertEqual(receivedNavs.count, 1)
+        XCTAssertTrue(receivedNavs.first === parentNav)
+        XCTAssertEqual(parentNav.viewControllers.count, 2)
+        XCTAssertEqual(embeddedChild.host.records.map(\.route.name), ["child-new-contract"])
+        XCTAssertTrue(parentNav.topViewController === embeddedChild.host.records.first?.viewController)
+        XCTAssertEqual(NearestNavigationSearchCount.calls, 0)
+
+        embeddedChild.popToRoot()
+        settle(until: {
+            parentNav.viewControllers.count == 1
+                && parentNav.transitionCoordinator == nil
+                && embeddedChild.stack.value.isEmpty
+                && customDismissed == 1
+        }, timeout: 5)
+        XCTAssertEqual(parentNav.viewControllers.count, 1)
+        XCTAssertEqual(customDismissed, 1)
+        XCTAssertTrue(embeddedChild.host.records.isEmpty)
+        XCTAssertTrue(parent.failures.isEmpty)
+        XCTAssertTrue(embeddedChild.failures.isEmpty)
+        XCTAssertTrue(asserted.isEmpty, "\(asserted)")
+    }
+
+    // MARK: - (10) DH7: FloatingPanelRoot-style customize container inside outer navigation
+
+    func testFloatingPanelStyleCustomize_insideOuterNavigation_pushesPopsAndSwitchesRoot() {
+        let outerRoot = UIViewController()
+        let outerNav = UINavigationController(rootViewController: outerRoot)
+        showInWindow(outerNav)
+
+        let coordinator = RootSwitchingFloatingPanelCoordinator()
+        let coordinatorHosting = UIHostingController(rootView: coordinator.view())
+        outerNav.pushViewController(coordinatorHosting, animated: false)
+
+        settle(until: {
+            coordinator.host.base != nil
+                && coordinator.host.base?.navigationController === outerNav
+                && coordinator.firstRootAppeared
+                && coordinator.host.presentationContext() != nil
+                && outerNav.transitionCoordinator == nil
+        })
+        guard let initialBase = coordinator.host.base else {
+            return XCTFail("floating panel coordinator anchor was never created")
+        }
+        guard let initialProbe = ScreenProbe.attached(to: initialBase, receiver: coordinator.host) else {
+            return XCTFail("initial ScreenProbe was never attached to host.base")
+        }
+
+        XCTAssertTrue(initialBase.navigationController === outerNav)
+        XCTAssertTrue(initialBase.navigationStackEntry === coordinatorHosting)
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+        XCTAssertEqual(outerNav.children.count, 2)
+        NearestNavigationSearchCount.calls = 0
+
+        coordinator.route(.push, to: Text("panel-built-in"), id: "panel-built-in")
+        settle(until: {
+            outerNav.viewControllers.count == 3
+                && outerNav.transitionCoordinator == nil
+                && coordinator.stack.value.first?.state == .live
+        }, timeout: 5)
+        XCTAssertEqual(outerNav.viewControllers.count, 3)
+        XCTAssertEqual(coordinator.host.records.map(\.route.name), ["panel-built-in"])
+        XCTAssertTrue(outerNav.topViewController === coordinator.host.records.first?.viewController)
+
+        var receivedNavs: [UINavigationController] = []
+        var customDismissed = 0
+        let customPush = makeCustomPush { receivedNavs.append($0) }
+
+        coordinator.route(
+            customPush,
+            to: Text("panel-new-contract"),
+            id: "panel-new-contract",
+            onDismiss: { customDismissed += 1 }
+        )
+        settle(until: {
+            outerNav.viewControllers.count == 4
+                && outerNav.transitionCoordinator == nil
+                && coordinator.host.records.count == 2
+                && coordinator.host.records.allSatisfy { $0.state == .live }
+        }, timeout: 5)
+        XCTAssertEqual(receivedNavs.count, 1)
+        XCTAssertTrue(receivedNavs.first === outerNav)
+        XCTAssertEqual(outerNav.viewControllers.count, 4)
+        XCTAssertEqual(coordinator.host.records.map(\.route.name), ["panel-built-in", "panel-new-contract"])
+        XCTAssertEqual(NearestNavigationSearchCount.calls, 0)
+
+        coordinator.popLast()
+        settle(until: {
+            outerNav.viewControllers.count == 3
+                && outerNav.transitionCoordinator == nil
+                && coordinator.host.records.count == 1
+                && coordinator.host.presentationContext() != nil
+                && customDismissed == 1
+        }, timeout: 5)
+        XCTAssertEqual(outerNav.viewControllers.count, 3)
+        XCTAssertEqual(customDismissed, 1)
+        XCTAssertEqual(coordinator.host.records.map(\.route.name), ["panel-built-in"])
+        XCTAssertTrue(outerNav.topViewController === coordinator.host.records.first?.viewController)
+
+        coordinator.popToRoot()
+        settle(until: {
+            outerNav.viewControllers.count == 2
+                && outerNav.transitionCoordinator == nil
+                && coordinator.stack.value.isEmpty
+                && coordinator.host.presentationContext() != nil
+        }, timeout: 5)
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+        XCTAssertTrue(outerNav.topViewController === coordinatorHosting)
+        XCTAssertTrue(coordinator.host.records.isEmpty)
+        XCTAssertTrue(coordinator.host.base === initialBase)
+        XCTAssertTrue(coordinator.host.base?.navigationController === outerNav)
+
+        coordinator.root(\.second)
+        settle(until: {
+            coordinator.secondRootAppeared
+                && coordinator.hasRoot(\.second)
+                && coordinator.host.presentationContext() != nil
+        })
+        XCTAssertTrue(coordinator.secondRootAppeared)
+        XCTAssertTrue(coordinator.host.base === initialBase)
+        XCTAssertTrue(ScreenProbe.attached(to: initialBase, receiver: coordinator.host) === initialProbe)
+        XCTAssertTrue(coordinator.host.base?.navigationController === outerNav)
+
+        coordinator.route(.push, to: Text("after-panel-root-switch"), id: "after-panel-root-switch")
+        settle(until: {
+            outerNav.viewControllers.count == 3
+                && outerNav.transitionCoordinator == nil
+                && coordinator.stack.value.first?.state == .live
+        }, timeout: 5)
+        XCTAssertEqual(outerNav.viewControllers.count, 3)
+        XCTAssertEqual(coordinator.host.records.map(\.route.name), ["after-panel-root-switch"])
+
+        coordinator.popToRoot()
+        settle(until: {
+            outerNav.viewControllers.count == 2
+                && outerNav.transitionCoordinator == nil
+                && coordinator.stack.value.isEmpty
+        }, timeout: 5)
+        XCTAssertEqual(outerNav.viewControllers.count, 2)
+        XCTAssertTrue(outerNav.topViewController === coordinatorHosting)
         XCTAssertTrue(coordinator.host.records.isEmpty)
         XCTAssertTrue(coordinator.failures.isEmpty)
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
