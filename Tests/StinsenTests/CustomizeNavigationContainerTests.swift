@@ -90,6 +90,24 @@ private final class PlainNavlessCoordinator: NavigationCoordinatable, Coordinato
     }
 }
 
+private struct FirstRootView: View {
+    let title: String
+    let onAppearAction: () -> Void
+
+    var body: some View {
+        Text(title).onAppear(perform: onAppearAction)
+    }
+}
+
+private struct SecondRootView: View {
+    let title: String
+    let onAppearAction: () -> Void
+
+    var body: some View {
+        Text(title).onAppear(perform: onAppearAction)
+    }
+}
+
 @MainActor
 private final class RootSwitchingCustomNavCoordinator: NavigationCoordinatable, CoordinatorLifecycleAware {
     let stack = CoordinatorStack<RootSwitchingCustomNavCoordinator>(initial: \.first)
@@ -107,13 +125,11 @@ private final class RootSwitchingCustomNavCoordinator: NavigationCoordinatable, 
     }
 
     @ViewBuilder func makeFirst() -> some View {
-        Text("First Root")
-            .onAppear { [weak self] in self?.firstRootAppeared = true }
+        FirstRootView(title: "First Root") { [weak self] in self?.firstRootAppeared = true }
     }
 
     @ViewBuilder func makeSecond() -> some View {
-        Text("Second Root")
-            .onAppear { [weak self] in self?.secondRootAppeared = true }
+        SecondRootView(title: "Second Root") { [weak self] in self?.secondRootAppeared = true }
     }
 
     @ViewBuilder func customize(_ view: AnyView) -> some View {
@@ -268,13 +284,11 @@ private final class RootSwitchingFloatingPanelCoordinator: NavigationCoordinatab
     }
 
     @ViewBuilder func makeFirst() -> some View {
-        Text("First Panel Root")
-            .onAppear { [weak self] in self?.firstRootAppeared = true }
+        FirstRootView(title: "First Panel Root") { [weak self] in self?.firstRootAppeared = true }
     }
 
     @ViewBuilder func makeSecond() -> some View {
-        Text("Second Panel Root")
-            .onAppear { [weak self] in self?.secondRootAppeared = true }
+        SecondRootView(title: "Second Panel Root") { [weak self] in self?.secondRootAppeared = true }
     }
 
     @ViewBuilder func customize(_ view: AnyView) -> some View {
