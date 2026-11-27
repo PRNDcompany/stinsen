@@ -293,6 +293,38 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         assertNothingReported(file: file, line: line)
     }
 
+    /// A child coordinator closed from inside, twice, and `popLast` on what is left.
+    private func assertClosingTheCoordinator(
+        _ presentation: AnyPresentationType,
+        as shape: Shape,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        makePlain()
+        var fired = 0
+        let child = coordinator.route(presentation, to: TestChildCoordinator(), id: "child", onDismiss: { fired += 1 })
+        settle(until: { self.record("child")?.viewController != nil })
+        guard let screen = record("child")?.viewController else {
+            return XCTFail("the coordinator was never shown. Reported: \(observed)", file: file, line: line)
+        }
+        waitUntilUp(screen, as: shape)
+
+        child.dismissCoordinator()
+        waitUntilGone(screen, as: shape)
+        settle(until: { fired > 0 })
+        XCTAssertEqual(fired, 1, "closed from the coordinator: onDismiss once", file: file, line: line)
+        XCTAssertEqual(coordinator.stack.value.count, 0, file: file, line: line)
+
+        // A second tap on the same "Done" button, and a `popLast` with nothing of its own left.
+        child.dismissCoordinator()
+        coordinator.popLast()
+        coordinator.host.reconcile()
+        coordinator.host.reconcile()
+        settle(for: 0.3)   // asserting that nothing further happens
+        XCTAssertEqual(fired, 1, "closing twice did not run onDismiss again", file: file, line: line)
+        XCTAssertTrue(asserted.isEmpty, "closing twice asserted: \(asserted)", file: file, line: line)
+    }
+
     /// Closed through UIKit by something that is not the coordinator — an outside pop, or a
     /// `dismiss` on the presenter — with no coordinator call to catch it up afterwards.
     ///
@@ -416,6 +448,22 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
 
         XCTAssertEqual(fired, 1, "Stinsen's onDismiss")
         XCTAssertEqual(didDismiss, 1, "the sheet's own onDidDismiss")
+    }
+
+    func testClosingTheCoordinator_sheet_firesOnDismissOnce_revoltCopy() {
+        assertClosingTheCoordinator(.sheet(), as: .presented)
+    }
+
+    func testClosingTheCoordinator_popupModal_firesOnDismissOnce_revoltCopy() {
+        assertClosingTheCoordinator(.popupModal(), as: .presented)
+    }
+
+    func testClosingTheCoordinator_fullScreen_firesOnDismissOnce_revoltCopy() {
+        assertClosingTheCoordinator(.fullScreen(), as: .presented)
+    }
+
+    func testClosingTheCoordinator_bottomSheet_firesOnDismissOnce_revoltCopy() {
+        assertClosingTheCoordinator(.bottomSheet(configure: .strong()), as: .presented)
     }
 
     func testClosingFromOutside_sheet_firesOnDismissOnce_revoltCopy() {

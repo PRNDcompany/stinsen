@@ -493,22 +493,6 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         assertClosingTheCoordinator(.push(), as: .pushed)
     }
 
-    func testClosingTheCoordinator_sheet_firesOnDismissOnce_revoltCopy() {
-        assertClosingTheCoordinator(.sheet(), as: .presented)
-    }
-
-    func testClosingTheCoordinator_popupModal_firesOnDismissOnce_revoltCopy() {
-        assertClosingTheCoordinator(.popupModal(), as: .presented)
-    }
-
-    func testClosingTheCoordinator_fullScreen_firesOnDismissOnce_revoltCopy() {
-        assertClosingTheCoordinator(.fullScreen(), as: .presented)
-    }
-
-    func testClosingTheCoordinator_bottomSheet_firesOnDismissOnce_revoltCopy() {
-        assertClosingTheCoordinator(.bottomSheet(configure: .strong()), as: .presented)
-    }
-
     /// Closed through UIKit by something that is not the coordinator — an outside pop, or a
     /// `dismiss` on the presenter — with no coordinator call to catch it up afterwards.
     ///

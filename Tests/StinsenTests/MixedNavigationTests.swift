@@ -487,45 +487,4 @@ final class MixedNavigationTests: XCTestCase {
         XCTAssertTrue(navigation.viewControllers.elementsEqual([rig.base], by: ===), "[\(titles)]")
         XCTAssertTrue(coordinator.stack.value.isEmpty)
     }
-
-    // MARK: - Dismissing a modal screen from inside
-
-    private func routeModalAndWaitForIt(onDismiss: @escaping () -> Void, content: some View) -> UIViewController? {
-        coordinator.route(.modal, to: content, id: "modal", onDismiss: onDismiss)
-        settle(until: {
-            guard let modal = self.coordinator.stack.value.last?.viewController else { return false }
-            return modal.presentingViewController != nil && modal.viewIfLoaded?.window != nil && !modal.isBeingPresented
-        })
-        let modal = coordinator.stack.value.last?.viewController
-        XCTAssertNotNil(modal?.presentingViewController, "the modal never came up")
-        return modal
-    }
-
-    /// A modal screen closed from the inside is a sheet-style closure: it is reported at
-    /// the latest on the next navigation call (`values.md` §4, promise 7c), and sooner when
-    /// the screen's own lifecycle signal lands after UIKit has let go of it. Which of the
-    /// two happened is printed; what is asserted is that by the next call it was reported,
-    /// and only once.
-    private func assertClosedExactlyOnce(fired: () -> Int, after what: String, file: StaticString = #filePath, line: UInt = #line) {
-        settle(until: { fired() > 0 }, timeout: 1.5)
-        let immediately = fired()
-        print("DISMISS_OBSERVATION \(what): onDismiss runs before any further call = \(immediately == 1)")
-
-        coordinator.popToRoot()
-        coordinator.host.reconcile()
-
-        XCTAssertEqual(fired(), 1, "reported once, by the next call at the latest", file: file, line: line)
-        XCTAssertTrue(coordinator.stack.value.isEmpty, file: file, line: line)
-    }
-
-    /// The same path as `@Environment(\.dismiss)` — the screen closes itself and nothing
-    /// asks the coordinator — driven through UIKit.
-    func testModalScreen_dismissedThroughUIKit_firesOnDismissOnce() {
-        makeRig(.stinsen)
-        var fired = 0
-        guard let modal = routeModalAndWaitForIt(onDismiss: { fired += 1 }, content: Text("modal")) else { return }
-
-        modal.presentingViewController?.dismiss(animated: false)
-        assertClosedExactlyOnce(fired: { fired }, after: "UIKit dismiss")
-    }
 }

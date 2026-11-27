@@ -204,6 +204,17 @@ final class MixedNavigationTests: XCTestCase {
         XCTAssertTrue(coordinator.stack.value.isEmpty)
     }
 
+    /// The same path as `@Environment(\.dismiss)` — the screen closes itself and nothing
+    /// asks the coordinator — driven through UIKit.
+    func testModalScreen_dismissedThroughUIKit_firesOnDismissOnce() {
+        makeRig(.stinsen)
+        var fired = 0
+        guard let modal = routeModalAndWaitForIt(onDismiss: { fired += 1 }, content: Text("modal")) else { return }
+
+        modal.presentingViewController?.dismiss(animated: false)
+        assertClosedExactlyOnce(fired: { fired }, after: "UIKit dismiss")
+    }
+
     /// The real thing. It differs from the UIKit test only in who calls `dismiss`: SwiftUI
     /// asks the hosting controller's presenter on the screen's behalf.
     func testModalScreen_dismissedThroughEnvironmentDismiss_firesOnDismissOnce() {
