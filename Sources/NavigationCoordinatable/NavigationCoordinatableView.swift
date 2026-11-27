@@ -141,30 +141,39 @@ final class DismissProxy: ChildDismissable {
         if let base = host?.base,
            let navigationController = base.navigationController,
            let entry = base.navigationStackEntry,
-           navigationController.viewControllers.first === entry,
-           !isPushedInsideEnclosingNavigation(navigationController),
-           let presenting = navigationController.presentingViewController {
-            presenting.dismiss(animated: true, completion: action)
-            return
+           navigationController.viewControllers.first === entry {
+            if let (outerNav, previous) = enclosingNavigationPopTarget(for: navigationController) {
+                outerNav.popToViewController(previous, animated: true)
+                action?()
+                return
+            }
+            if let presenting = navigationController.presentingViewController {
+                presenting.dismiss(animated: true, completion: action)
+                return
+            }
         }
         dismissAction?()
         action?()
     }
 
-    /// Returns whether `navigationController` sits inside a non-root entry of an enclosing
-    /// navigation controller, so dismissing the coordinator pops that entry instead of
-    /// dismissing a modal that presents the enclosing navigation controller.
-    private func isPushedInsideEnclosingNavigation(_ navigationController: UINavigationController) -> Bool {
+    /// Returns the enclosing navigation controller and preceding stack entry when
+    /// `navigationController` sits inside a pushed (non-root) entry of an outer navigation
+    /// controller. Popping there closes only the pushed coordinator instead of letting
+    /// `presentingViewController` dismiss a modal that hosts the outer navigation controller,
+    /// or letting SwiftUI's `dismissAction` stop at the inner navigation boundary.
+    private func enclosingNavigationPopTarget(
+        for navigationController: UINavigationController
+    ) -> (UINavigationController, UIViewController)? {
         var current = navigationController.parent
         while let ancestor = current {
             if let outerNav = ancestor.navigationController,
                let entry = ancestor.navigationStackEntry,
-               let root = outerNav.viewControllers.first,
-               root !== entry {
-                return true
+               let index = outerNav.viewControllers.firstIndex(of: entry),
+               index > 0 {
+                return (outerNav, outerNav.viewControllers[index - 1])
             }
             current = ancestor.parent
         }
-        return false
+        return nil
     }
 }
