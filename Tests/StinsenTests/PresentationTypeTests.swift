@@ -122,9 +122,21 @@ final class PresentationTypeTests: XCTestCase {
         )
         let pushed = presentation.makeViewController(content: Text("DepthOne"))
         presentation.presented(parent: root, content: pushed, onAppeared: {}, onDismissed: {})
+
+        let pushDeadline = Date().addingTimeInterval(3)
+        while (nav.viewControllers.count != 2 || pushed.viewIfLoaded?.window == nil || nav.transitionCoordinator != nil),
+              Date() < pushDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
         XCTAssertEqual(nav.viewControllers.count, 2)
 
         presentation.dismissed(viewController: pushed)
+
+        let popDeadline = Date().addingTimeInterval(3)
+        while (nav.viewControllers.count != 1 || nav.transitionCoordinator != nil),
+              Date() < popDeadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
         XCTAssertEqual(nav.viewControllers.count, 1)
         XCTAssertTrue(nav.topViewController === root)
     }
