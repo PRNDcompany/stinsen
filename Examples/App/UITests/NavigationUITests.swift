@@ -925,4 +925,125 @@ final class NavigationUITests: XCTestCase {
         tapButton("ShowModal")
         assertAppears(3, "presenting again after a dismiss must work")
     }
+
+    // MARK: - Pulling a sheet down by hand (U1-D-dismissB)
+
+    // A custom-presented pageSheet that behaves like the revolt lib's PrndHostingController (it
+    // takes its children out in `viewDidDisappear`), so the probe Stinsen hangs on it cannot hear
+    // the sheet being closed. What these four read is `TestbedDragSheet.swift`'s report: the
+    // route's `onDismiss` count and what the sheet's own observer saw. Both are labels on the
+    // scenarios screen underneath the sheet, because the sheet is gone after a dismissal.
+
+    /// Opens the scenarios screen and presents the drag sheet from it.
+    private func openDragSheet(_ buttonIdentifier: String) {
+        openScenarios()
+        tapButton(buttonIdentifier)
+        XCTAssertTrue(app.staticTexts["DragSheetScreen"].waitForExistence(timeout: 5),
+                      "the drag sheet should have appeared")
+        // The present animation has to be over, or the first part of the drag is spent on it.
+        Thread.sleep(forTimeInterval: 1.0)
+    }
+
+    /// Presses inside the sheet, drags, and **holds** before letting go. The press does not
+    /// return until the finger is up, so what the screen says is read after the release; the
+    /// hold only makes the release happen at a standstill, so a short drag cannot be flung
+    /// into a dismissal by velocity.
+    private func pullSheet(to endY: CGFloat, hold: TimeInterval = 0.5) {
+        let start = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.2))
+        let end = app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: endY))
+        start.press(forDuration: 0.15, thenDragTo: end, withVelocity: .slow, thenHoldForDuration: hold)
+    }
+
+    /// A short drag: far enough to start the dismissal, not far enough to finish it.
+    private let shortPull: CGFloat = 0.4
+    /// All the way down.
+    private let fullPull: CGFloat = 0.95
+
+    private func dragSheetOnDismiss() -> String {
+        app.staticTexts.matching(identifier: "DragSheetOnDismissCount").firstMatch.label
+    }
+
+    private func dragSheetTrail() -> String {
+        app.staticTexts.matching(identifier: "DragSheetTrail").firstMatch.label
+    }
+
+    private func attachDragSheetReport(_ name: String) {
+        let attachment = XCTAttachment(string: "\(dragSheetOnDismiss())\n\(dragSheetTrail())")
+        attachment.name = name
+        attachment.lifetime = .keepAlways
+        add(attachment)
+        print("DRAG_SHEET|\(name)|\(dragSheetOnDismiss())|\(dragSheetTrail())")
+    }
+
+    /// Starting to drag is when the screen starts to disappear: `willDisappear` arrives, the
+    /// host is already `isBeingDismissed`, and a transition coordinator exists. An outside-dismiss
+    /// detector hangs its completion on exactly that coordinator, so if any of these three is
+    /// missing there is nothing to hang it on.
+    func testDragSheet_dragStart_reportsWillDisappearWhileBeingDismissedWithACoordinator() {
+        openDragSheet("ShowDragSheet")
+
+        pullSheet(to: shortPull)
+
+        let begun = poll(timeout: 5) { dragSheetTrail().contains("willDisappear(dis=1 tc=1") }
+        attachDragSheetReport("dragStart")
+        XCTAssertTrue(begun,
+            "dragging the sheet must report willDisappear with isBeingDismissed and a transition coordinator, got: \(dragSheetTrail())")
+    }
+
+    /// Letting go early cancels the dismissal: the sheet is still there, the transition ended
+    /// as cancelled, and `onDismiss` never ran.
+    func testDragSheet_releasedEarly_cancels_sheetStaysAndOnDismissNeverRuns() {
+        openDragSheet("ShowDragSheet")
+
+        pullSheet(to: shortPull)
+
+        // Long enough for the cancel animation to finish and for a late, wrong report to land.
+        Thread.sleep(forTimeInterval: 1.5)
+        attachDragSheetReport("releasedEarly")
+        XCTAssertTrue(app.staticTexts["DragSheetScreen"].exists, "a cancelled drag must leave the sheet up")
+        XCTAssertEqual(dragSheetOnDismiss(), "onDismiss=0", "a cancelled drag must not run onDismiss")
+        XCTAssertTrue(dragSheetTrail().contains("tc(cancelled=1)"),
+            "the cancelled transition must complete as cancelled, got: \(dragSheetTrail())")
+        XCTAssertFalse(dragSheetTrail().contains("tc(cancelled=0)"),
+            "no transition may complete as finished, got: \(dragSheetTrail())")
+    }
+
+    /// A sheet that cannot be dragged away (`isModalInPresentation`, the lib's `.strong` bottom
+    /// sheet) can still be dragged *at*. Nothing may be reported as a dismissal: no `onDismiss`,
+    /// no transition that completes as finished.
+    func testDragSheet_notDismissible_dragIsNotReportedAsDismissal() {
+        openDragSheet("ShowStrongDragSheet")
+
+        pullSheet(to: fullPull)
+
+        Thread.sleep(forTimeInterval: 1.5)
+        attachDragSheetReport("notDismissible")
+        XCTAssertTrue(app.staticTexts["DragSheetScreen"].exists, "a sheet that cannot be dismissed must stay")
+        XCTAssertEqual(dragSheetOnDismiss(), "onDismiss=0", "dragging a non-dismissible sheet must not run onDismiss")
+        XCTAssertFalse(dragSheetTrail().contains("tc(cancelled=0)"),
+            "no transition may complete as finished, got: \(dragSheetTrail())")
+    }
+
+    /// Pulled all the way down and let go: the sheet closes and `onDismiss` runs exactly once.
+    /// This is the continuation a customer flow has after the user drags a sheet away, and it is
+    /// read twice: once as soon as it arrives, once after a quiet period, so a late second run
+    /// cannot slip past.
+    func testDragSheet_draggedAllTheWay_runsOnDismissExactlyOnce() {
+        openDragSheet("ShowDragSheet")
+
+        pullSheet(to: fullPull)
+
+        let gone = expectation(for: NSPredicate(format: "exists == false"),
+                               evaluatedWith: app.staticTexts["DragSheetScreen"])
+        XCTAssertEqual(XCTWaiter().wait(for: [gone], timeout: 5), .completed,
+                       "pulling the sheet all the way down must close it")
+
+        let ran = poll(timeout: 5) { dragSheetOnDismiss() == "onDismiss=1" }
+        attachDragSheetReport("allTheWay.arrived")
+        XCTAssertTrue(ran, "onDismiss must run once the sheet is dragged away, got: \(dragSheetOnDismiss())")
+
+        Thread.sleep(forTimeInterval: 1.5)
+        attachDragSheetReport("allTheWay.afterQuiet")
+        XCTAssertEqual(dragSheetOnDismiss(), "onDismiss=1", "onDismiss must have run exactly once")
+    }
 }
