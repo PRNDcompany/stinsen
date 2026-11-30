@@ -165,8 +165,13 @@ final class ArrivalMeasurementTests: XCTestCase {
         // The host reports a screen that never arrives; `assertionFailure` would end the
         // process, so the report goes to a recorder for the length of this test.
         let originalHandler = PresentationMisuse.assertHandler
-        PresentationMisuse.assertHandler = { _ in }
-        defer { PresentationMisuse.assertHandler = originalHandler }
+        DeferredMisuseReportLifetime.begin()
+        var reportDelivered = false
+        PresentationMisuse.assertHandler = { _ in reportDelivered = true }
+        defer {
+            DeferredMisuseReportLifetime.end()
+            PresentationMisuse.assertHandler = originalHandler
+        }
 
         let coordinator = TestReentryCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
@@ -185,12 +190,13 @@ final class ArrivalMeasurementTests: XCTestCase {
         DispatchQueue.main.async {
             afterOneTurn = coordinator.stack.value.first?.viewController != nil
         }
-        fixture.settle(until: { afterOneTurn != nil }, timeout: 1)
+        fixture.settle(until: { afterOneTurn != nil && reportDelivered }, timeout: 1)
 
         record("nothing-shown-viewController-alive", [
             ("rightAfterReturn", "\(rightAfter)"),
             ("afterOneRunLoopTurn", "\(afterOneTurn.map(String.init) ?? "not-measured")"),
         ])
         XCTAssertNotNil(afterOneTurn, "the measurement ran")
+        XCTAssertTrue(reportDelivered, "the report arrived before the handler was restored")
     }
 }

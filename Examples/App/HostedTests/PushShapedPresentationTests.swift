@@ -32,6 +32,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        DeferredMisuseReportLifetime.begin()
         asserted = []
         originalHandler = PresentationMisuse.assertHandler
         // `assertionFailure` ends the process, so DEBUG's half of a report goes to a recorder.
@@ -41,12 +42,18 @@ final class PushShapedPresentationTests: XCTestCase {
     override func tearDown() {
         hostedWindow?.isHidden = true
         hostedWindow = nil
+        DeferredMisuseReportLifetime.end()
         PresentationMisuse.assertHandler = originalHandler
         originalHandler = nil
         super.tearDown()
     }
 
     // MARK: - Helpers
+
+    private func tracked<T: NavigationCoordinatable>(_ coordinator: T) -> T {
+        DeferredMisuseReportLifetime.register(coordinator.host)
+        return coordinator
+    }
 
     /// A plain screen that *holds* `navigation` — the shape a SwiftUI `NavigationView`
     /// takes from UIKit, and what a coordinator wrapped in one is when it is presented.
@@ -112,7 +119,7 @@ final class PushShapedPresentationTests: XCTestCase {
     /// navigation controller a presented screen holds), pinned so the move to "the core
     /// decides" does not quietly change it.
     func testCustomPush_insideAModalWithItsOwnNavigation_goesToThatNavigation() {
-        let coordinator = PushCoordinator()
+        let coordinator = tracked(PushCoordinator())
         let fixture = HostFixture(coordinator: coordinator)
         let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
         var received: UINavigationController?
@@ -137,7 +144,7 @@ final class PushShapedPresentationTests: XCTestCase {
     }
 
     func testBuiltInPush_insideAModalWithItsOwnNavigation_goesToThatNavigation() {
-        let coordinator = PushCoordinator()
+        let coordinator = tracked(PushCoordinator())
         let fixture = HostFixture(coordinator: coordinator)
         let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
 
@@ -208,7 +215,7 @@ final class PushShapedPresentationTests: XCTestCase {
     // MARK: - Customize navigation container
 
     func testCustomizeNavContainer_nonNavModalOnTop_pushFailsWithoutPushingUnderneath() {
-        let coordinator = HostedCustomNavCoordinator()
+        let coordinator = tracked(HostedCustomNavCoordinator())
         let hosting = UIHostingController(rootView: coordinator.view())
         showInHostedWindow(hosting)
         settle(until: {
@@ -278,7 +285,7 @@ final class PushShapedPresentationTests: XCTestCase {
     }
 
     func testCustomizeNavContainer_navModalOnTop_pushGoesToModalNavigation() {
-        let coordinator = HostedCustomNavCoordinator()
+        let coordinator = tracked(HostedCustomNavCoordinator())
         let hosting = UIHostingController(rootView: coordinator.view())
         showInHostedWindow(hosting)
         settle(until: {

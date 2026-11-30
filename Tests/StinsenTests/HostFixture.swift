@@ -40,6 +40,7 @@ final class HostFixture {
         window.layoutIfNeeded()
 
         coordinator.host.bind(base: base)
+        DeferredMisuseReportLifetime.register(coordinator.host)
         // Asks about the fixture, not about the queue. `presentationContext()` used to
         // stand in for this and conflated two things: a coordinator that already had a
         // screen recorded puts it up during `bind`, and from inside that transition the

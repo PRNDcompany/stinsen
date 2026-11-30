@@ -11,6 +11,27 @@
 import UIKit
 @testable import Stinsen
 
+/// Hosted tests restore global misuse hooks after clearing routes with deferred reports.
+@MainActor
+enum DeferredMisuseReportLifetime {
+    private static var hosts: [NavigationHost]?
+
+    static func begin() {
+        precondition(hosts == nil, "a report lifetime is already active")
+        hosts = []
+    }
+
+    static func register(_ host: NavigationHost) {
+        hosts?.append(host)
+    }
+
+    static func end() {
+        guard let owned = hosts else { return }
+        for host in owned.reversed() { host.teardown() }
+        hosts = nil
+    }
+}
+
 @MainActor
 final class AppHostFixture {
 
@@ -31,6 +52,7 @@ final class AppHostFixture {
         window.layoutIfNeeded()
 
         coordinator.host.bind(base: base)
+        DeferredMisuseReportLifetime.register(coordinator.host)
         precondition(base.viewIfLoaded?.window != nil,
                      "fixture is not on screen; the coordinator would have nowhere to present")
     }

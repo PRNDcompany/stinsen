@@ -47,6 +47,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        DeferredMisuseReportLifetime.begin()
         asserted = []
         originalHandler = PresentationMisuse.assertHandler
         // `assertionFailure` ends the process, so DEBUG's half of a report goes to a recorder.
@@ -54,6 +55,7 @@ final class PushShapedPresentationTests: XCTestCase {
     }
 
     override func tearDown() {
+        DeferredMisuseReportLifetime.end()
         PresentationMisuse.assertHandler = originalHandler
         originalHandler = nil
         super.tearDown()

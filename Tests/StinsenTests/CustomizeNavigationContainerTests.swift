@@ -309,6 +309,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        DeferredMisuseReportLifetime.begin()
         asserted = []
         observed = []
         originalHandler = PresentationMisuse.assertHandler
@@ -319,6 +320,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
     }
 
     override func tearDown() {
+        DeferredMisuseReportLifetime.end()
         PresentationMisuse.assertHandler = originalHandler
         PresentationMisuse.observer = originalObserver
         originalHandler = nil
@@ -604,6 +606,8 @@ final class CustomizeNavigationContainerTests: XCTestCase {
     func testCustomizeNavContainer_siblingInHStack_isolatesNavigationContainers() {
         let first = CustomNavCoordinator()
         let second = PlainNavlessCoordinator()
+        DeferredMisuseReportLifetime.register(first.host)
+        DeferredMisuseReportLifetime.register(second.host)
         let hosting = UIHostingController(rootView: HStack {
             first.view()
             second.view()

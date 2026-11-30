@@ -114,6 +114,7 @@ final class RevoltUISystemContractTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        DeferredMisuseReportLifetime.begin()
         asserted = []
         observed = []
         originalHandler = PresentationMisuse.assertHandler
@@ -129,6 +130,7 @@ final class RevoltUISystemContractTests: XCTestCase {
     }
 
     override func tearDown() {
+        DeferredMisuseReportLifetime.end()
         PresentationMisuse.assertHandler = originalHandler
         PresentationMisuse.observer = originalObserver
         originalHandler = nil

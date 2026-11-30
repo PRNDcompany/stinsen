@@ -39,6 +39,7 @@ final class NavlessHostFixture {
         window.layoutIfNeeded()
 
         coordinator.host.bind(base: base)
+        DeferredMisuseReportLifetime.register(coordinator.host)
         precondition(base.viewIfLoaded?.window != nil,
                      "fixture is not on screen; the coordinator would have nowhere to present")
     }

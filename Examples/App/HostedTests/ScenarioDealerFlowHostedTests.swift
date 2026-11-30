@@ -109,12 +109,14 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        DeferredMisuseReportLifetime.begin()
         oldAssertionHandler = PresentationMisuse.assertHandler
         PresentationMisuse.assertHandler = { [unowned self] in self.assertionMessages.append($0) }
     }
     override func tearDown() {
         heldWindow?.isHidden = true
         heldWindow = nil
+        DeferredMisuseReportLifetime.end()
         PresentationMisuse.assertHandler = oldAssertionHandler
         oldAssertionHandler = nil
         super.tearDown()
@@ -128,6 +130,12 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         window.layoutIfNeeded()
         heldWindow = window
         return window
+    }
+
+    private func makeCoordinator(container: DealerScenarioCoordinator.Container) -> DealerScenarioCoordinator {
+        let coordinator = DealerScenarioCoordinator(container: container)
+        DeferredMisuseReportLifetime.register(coordinator.host)
+        return coordinator
     }
     private func settle(_ condition: () -> Bool, timeout: TimeInterval = 5) {
         let deadline = Date().addingTimeInterval(timeout)
@@ -154,7 +162,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDH1_hiddenNavigation_settingsPushAndHistoryFullScreen() {
-        let coordinator = DealerScenarioCoordinator(container: .hiddenNavigation)
+        let coordinator = makeCoordinator(container: .hiddenNavigation)
         let host = UIHostingController(rootView: coordinator.view())
         host.title = "home>deliveryMain"
         show(host)
@@ -176,7 +184,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             settle { dismissed == 1 }
         }
         screens.append(path(inner))
-        let history = DealerScenarioCoordinator(container: .hiddenNavigation)
+        let history = makeCoordinator(container: .hiddenNavigation)
         settle { inner.viewControllers.count == 1 && still(inner.topViewController)
             && coordinator.host.records.isEmpty }
         let rootStableForHistory = inner.viewControllers.count == 1
@@ -233,7 +241,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let root = UIViewController(); root.title = "home"
         let outer = UINavigationController(rootViewController: root)
         show(outer)
-        let progress = DealerScenarioCoordinator(container: .floatingPanel)
+        let progress = makeCoordinator(container: .floatingPanel)
         let progressHost = UIHostingController(rootView: progress.view())
         progressHost.title = "progressRecord"
         settle { still(root) }
@@ -241,7 +249,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         settle { still(progressHost) && progress.host.base != nil }
         var screens = [path(outer)]
         var dismissed = 0, completed = 0
-        let delivery = DealerScenarioCoordinator(container: .hiddenNavigation)
+        let delivery = makeCoordinator(container: .hiddenNavigation)
         if still(progressHost) {
             progress.route(DealerPresentation.push("deliveryMain"), to: delivery,
                            id: "deliveryMain", onDismiss: { dismissed += 1 })
@@ -300,13 +308,13 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDH4_myPageModalPhoneAuthHiddenNavigationVerificationPush() {
-        let parent = DealerScenarioCoordinator(container: .plain)
+        let parent = makeCoordinator(container: .plain)
         let host = UIHostingController(rootView: parent.view()); host.title = "home"
         show(host)
         settle { still(host) && parent.host.base != nil }
         var screens = ["home"]
         var dismissed = 0, completed = 0, successCalls = 0
-        let myPage = DealerScenarioCoordinator(container: .hiddenNavigation)
+        let myPage = makeCoordinator(container: .hiddenNavigation)
         if still(host) {
             parent.route(DealerPresentation.modal("myPage"), to: myPage,
                          id: "myPage", onDismiss: { dismissed += 1 })
@@ -316,7 +324,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             && parent.host.records.last?.state == .live }
         let myPageArrived = still(myPage.innerNavigation?.topViewController)
         if myPageArrived { screens.append("home>myPage") }
-        let phone = DealerScenarioCoordinator(container: .hiddenNavigation)
+        let phone = makeCoordinator(container: .hiddenNavigation)
         if myPageArrived {
             myPage.route(DealerPresentation.modal("phoneAuth"), to: phone,
                          id: "phoneAuth", onDismiss: { dismissed += 1 })
@@ -373,7 +381,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDH7_floatingPanelRoot_pushIntoOuterNavigation() {
-        let coordinator = DealerScenarioCoordinator(container: .floatingPanel)
+        let coordinator = makeCoordinator(container: .floatingPanel)
         let root = UIViewController(); root.title = "home"
         let outer = UINavigationController(rootViewController: root)
         show(outer)
@@ -413,7 +421,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let navigation = UINavigationController(rootViewController: root)
         show(navigation)
         settle { still(root) }
-        let progress = DealerScenarioCoordinator(container: .floatingPanel)
+        let progress = makeCoordinator(container: .floatingPanel)
         let progressHost = UIHostingController(rootView: progress.view())
         progressHost.title = "progressRecord"
         let appTop = topMost(navigation)
@@ -480,7 +488,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let navigation = UINavigationController(rootViewController: root)
         show(navigation)
         settle { still(root) }
-        let car = DealerScenarioCoordinator(container: .floatingPanel)
+        let car = makeCoordinator(container: .floatingPanel)
         let carHost = UIHostingController(rootView: car.view()); carHost.title = "carDetail"
         var screens = [path(navigation)]
         var dismissed = 0, completed = 0
@@ -534,7 +542,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDC1_fivePopupWarnings_chainFromViewDisappearance() {
-        let coordinator = DealerScenarioCoordinator(container: .floatingPanel)
+        let coordinator = makeCoordinator(container: .floatingPanel)
         let auction = UIViewController(); auction.title = "auction"
         let navigation = UINavigationController(rootViewController: auction)
         show(navigation)
@@ -575,7 +583,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDM2_reservationSheetThenApplicationModalThenCardManagement() {
-        let coordinator = DealerScenarioCoordinator(container: .plain)
+        let coordinator = makeCoordinator(container: .plain)
         let root = UIHostingController(rootView: coordinator.view()); root.title = "driverOptions"
         show(root)
         settle { still(root) && coordinator.host.base != nil }
@@ -616,7 +624,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         settle { root.presentedViewController == nil && completed == 3 }
         settle { dismissed == 3 }
         var historyArrived = false
-        let history = DealerScenarioCoordinator(container: .hiddenNavigation)
+        let history = makeCoordinator(container: .hiddenNavigation)
         if root.presentedViewController == nil && still(root) {
             coordinator.route(DealerPresentation.modal("history"), to: history,
                               id: "history", onDismiss: { dismissed += 1 })
@@ -646,7 +654,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDX1_concurrentWebModalAndAutoSheet_arriveOrFailVisibly() {
-        let coordinator = DealerScenarioCoordinator(container: .plain)
+        let coordinator = makeCoordinator(container: .plain)
         let root = UIHostingController(rootView: coordinator.view()); root.title = "home"
         show(root)
         settle { still(root) && coordinator.host.base != nil }
@@ -673,7 +681,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDP5_reviewCancelPopupClosesTwoLayersInOrder() {
-        let coordinator = DealerScenarioCoordinator(container: .plain)
+        let coordinator = makeCoordinator(container: .plain)
         let root = UIHostingController(rootView: coordinator.view()); root.title = "progressRecord"
         show(root)
         settle { still(root) && coordinator.host.base != nil }
@@ -715,7 +723,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDP2_popToRootAwaitThenPopupAndPush() {
-        let coordinator = DealerScenarioCoordinator(container: .plain)
+        let coordinator = makeCoordinator(container: .plain)
         let root = UIHostingController(rootView: coordinator.view()); root.title = "progressRecord"
         let navigation = UINavigationController(rootViewController: root)
         show(navigation)
@@ -781,14 +789,14 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
     }
 
     func testDP1_threeNestedCoordinatorPushesDismissOneLevelEach() {
-        let progress = DealerScenarioCoordinator(container: .plain)
+        let progress = makeCoordinator(container: .plain)
         let root = UIHostingController(rootView: progress.view()); root.title = "progressRecord"
         let navigation = UINavigationController(rootViewController: root)
         show(navigation)
         settle { still(root) && progress.host.base != nil }
-        let bid = DealerScenarioCoordinator(container: .plain)
-        let information = DealerScenarioCoordinator(container: .plain)
-        let delivery = DealerScenarioCoordinator(container: .plain)
+        let bid = makeCoordinator(container: .plain)
+        let information = makeCoordinator(container: .plain)
+        let delivery = makeCoordinator(container: .plain)
         var screens = ["progressRecord"]
         var dismissed = 0, completed = 0
         progress.route(DealerPresentation.push("bidConfirm"), to: bid, id: "bidConfirm",

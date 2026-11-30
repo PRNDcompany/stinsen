@@ -37,6 +37,7 @@ final class TransitionArrivalTests: XCTestCase {
 
     override func setUp() {
         super.setUp()
+        DeferredMisuseReportLifetime.begin()
         asserted = []
         observed = []
         originalHandler = PresentationMisuse.assertHandler
@@ -48,6 +49,7 @@ final class TransitionArrivalTests: XCTestCase {
     }
 
     override func tearDown() {
+        DeferredMisuseReportLifetime.end()
         PresentationMisuse.assertHandler = originalHandler
         PresentationMisuse.observer = originalObserver
         originalHandler = nil
@@ -58,7 +60,11 @@ final class TransitionArrivalTests: XCTestCase {
     // MARK: - Helpers
 
     /// A coordinator that is told when a screen fails to appear.
-    private func makeCoordinator() -> FailureAwareCoordinator { FailureAwareCoordinator() }
+    private func makeCoordinator() -> FailureAwareCoordinator {
+        let coordinator = FailureAwareCoordinator()
+        DeferredMisuseReportLifetime.register(coordinator.host)
+        return coordinator
+    }
 
     /// A presentation that returns having shown nothing.
     private var doesNothing: AnyPresentationType {
@@ -143,6 +149,7 @@ final class TransitionArrivalTests: XCTestCase {
     /// never ran.
     func testFailedPush_takesARouteChainedOntoTheReturnedChildWithIt() throws {
         let coordinator = TestNavigationCoordinator()
+        DeferredMisuseReportLifetime.register(coordinator.host)
         let fixture = NavlessFixture(coordinator: coordinator)
         var flowDismissed = 0
         var stepDismissed = 0
@@ -477,6 +484,7 @@ final class TransitionArrivalTests: XCTestCase {
     /// The new requirement has a default, so a coordinator that does not care is untouched.
     func testACoordinatorThatIgnoresTheCallback_isUnaffected() {
         let coordinator = TestReentryCoordinator()
+        DeferredMisuseReportLifetime.register(coordinator.host)
         let fixture = NavlessFixture(coordinator: coordinator)
         defer { withExtendedLifetime(fixture) {} }
 
@@ -528,6 +536,7 @@ final class TransitionArrivalTests: XCTestCase {
         base.loadViewIfNeeded()
         window.layoutIfNeeded()
         coordinator.host.bind(base: base)
+        DeferredMisuseReportLifetime.register(coordinator.host)
         return (window, navigation, base)
     }
 
