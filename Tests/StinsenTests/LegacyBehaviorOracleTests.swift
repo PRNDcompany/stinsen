@@ -152,8 +152,8 @@ final class LegacyBehaviorOracleTests: XCTestCase {
     /// been opened in between.
     ///
     /// Written as a double tap rather than by handing `dismissChild` a stranger, because
-    /// that is how it actually happens. Passing a coordinator you are not showing is
-    /// programmer error and asserts.
+    /// that is how it actually happens. A second tap is not programmer error: the screen
+    /// stays closed and the caller's action does not run again.
     func testFixed_L4_dismissingTwice_doesNotCloseWhatWasOpenedSince() {
         let child = coordinator.route(to: \.childCoordinator)
         let concrete = child.unwrap(TestChildCoordinator.self)
@@ -174,6 +174,6 @@ final class LegacyBehaviorOracleTests: XCTestCase {
             "a stale dismissal must not close the screen opened since")
         XCTAssertEqual(coordinator.stack.value.last?.route,
                        .declared(\TestNavigationCoordinator.detailView))
-        XCTAssertTrue(actionRan, "the completion still runs — what it wanted closed is closed")
+        XCTAssertFalse(actionRan, "the closed coordinator must not repeat the caller's action")
     }
 }
