@@ -37,6 +37,7 @@ private final class OutsideChainRig {
     let window: UIWindow
     let depth: Int
     let animated: Bool
+    let navigationContainer: Bool
     private var coordinator: OutsideChainCoordinator?
     private weak var oldCoordinator: OutsideChainCoordinator?
     private weak var oldHost: UIViewController?
@@ -47,9 +48,10 @@ private final class OutsideChainRig {
     var attached = false
     var detached = false
 
-    init(depth: Int, animated: Bool) throws {
+    init(depth: Int, animated: Bool, navigationContainer: Bool = false) throws {
         self.depth = depth
         self.animated = animated
+        self.navigationContainer = navigationContainer
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
         root.title = "home"
         window = UIWindow(windowScene: scene)
@@ -85,7 +87,9 @@ private final class OutsideChainRig {
         self.coordinator = coordinator
         oldCoordinator = coordinator
         oldHost = host
-        root.present(host, animated: false)
+        let presented: UIViewController = navigationContainer
+            ? UINavigationController(rootViewController: host) : host
+        root.present(presented, animated: false)
         settle { self.stable(host) }
         guard stable(host) else { return }
 
@@ -106,7 +110,9 @@ private final class OutsideChainRig {
     }
 
     func dismissFromOutside() {
-        guard let host = oldHost, let presenter = host.presentingViewController else { return }
+        guard let host = oldHost else { return }
+        let presenter = navigationContainer ? root : host.presentingViewController
+        guard let presenter else { return }
         coordinator = nil
         presenter.dismiss(animated: animated) { [weak self] in self?.dismissCompleted = true }
         settle { self.dismissCompleted && presenter.presentedViewController == nil }
@@ -157,8 +163,10 @@ final class OutsidePresentationChainTests: XCTestCase {
         rig.finish()
     }
 
-    private func run(depth: Int, animated: Bool, eventPool: Bool) throws {
-        let rig = try OutsideChainRig(depth: depth, animated: animated)
+    private func run(depth: Int, animated: Bool, eventPool: Bool,
+                     navigationContainer: Bool = false) throws {
+        let rig = try OutsideChainRig(depth: depth, animated: animated,
+                                      navigationContainer: navigationContainer)
         if eventPool {
             // Hypothesis: XCTest may keep autoreleased objects until a test ends;
             // app UI events usually drain their own autorelease pool.
@@ -221,5 +229,9 @@ final class OutsidePresentationChainTests: XCTestCase {
     func testTwoFalseAfterAnimated() throws {
         try run(depth: 2, animated: true, eventPool: true)
         try run(depth: 2, animated: false, eventPool: true)
+    }
+
+    func testPresentedNavigationControllerRootOutsideDismiss() throws {
+        try run(depth: 2, animated: false, eventPool: true, navigationContainer: true)
     }
 }

@@ -298,26 +298,14 @@ public extension NavigationCoordinatable {
     }
 
     func dismissCoordinator(_ action: (() -> ())? = nil) {
-        guard !stack.dismissalRequested else {
+        // A removed parent or a forwarded close both make another tap a no-op.
+        guard !stack.dismissalRequested, !(stack.parent == nil && stack.hasHadParent) else {
             PresentationMisuse.report("Stinsen: \(type(of: self)) was asked to dismiss itself after it was already closed. Nothing was closed.", assertInDebug: false)
             return
         }
 
+        // Set before handing off: the action can synchronously re-enter dismissal.
         guard let parent = stack.parent else {
-            // No parent has two very different meanings, and treating them the same
-            // turned a double tap into a crash.
-            //
-            // A coordinator that has *had* a parent and no longer does has already been
-            // dismissed — its record was dropped and its parent link cleared. Asking
-            // again is what a second tap on a "Done" button looks like, so it is a no-op,
-            // and the completion still runs because what the caller wanted closed is
-            // closed. The guard that used to swallow this was removed along with the
-            // index-based stack, on the grounds that unwinding is idempotent — which it
-            // is; the trap was on the way to it.
-            if stack.hasHadParent {
-                PresentationMisuse.report("Stinsen: \(type(of: self)) was asked to dismiss itself after it was already closed. Nothing was closed.", assertInDebug: false)
-                return
-            }
             stack.dismissalRequested = true
             if DismissProxy.dismissFromBoundHost(host, action: action) {
                 return
@@ -330,13 +318,7 @@ public extension NavigationCoordinatable {
             return
         }
         stack.dismissalRequested = true
-        if let proxy = parent as? DismissProxy {
-            if !proxy.dismissIfPossible(coordinator: self, action: action) {
-                stack.dismissalRequested = false
-            }
-        } else {
-            parent.dismissChild(coordinator: self, action: action)
-        }
+        parent.dismissChild(coordinator: self, action: action)
     }
     
     internal func setupRoot() {

@@ -1215,13 +1215,18 @@ extension NavigationHost: ScreenLifecycleReceiver {
             lifecycleAware?.screenWillDisappear(route, viewController: viewController, animated: animated)
             reportDismissalWhenOver(observation: observation, of: viewController, route: route)
         case .didDisappear(let reason):
-            if reason == .dismissed, !animated, viewController.isBeingDismissed,
-               let coordinator = viewController.transitionCoordinator {
-                // UIKit may remove the screens above this one without sending their
-                // didDisappear callbacks. Keep this host alive through the transition
-                // so the finished hierarchy can release their route records as well.
-                coordinator.animate(alongsideTransition: nil) { [self] context in
-                    guard !context.isCancelled else { return }
+            if reason == .dismissed, !animated, viewController.isBeingDismissed {
+                if let coordinator = viewController.transitionCoordinator {
+                    // UIKit may remove the screens above this one without sending their
+                    // didDisappear callbacks. Keep this host alive through the transition
+                    // so the finished hierarchy can release their route records as well.
+                    coordinator.animate(alongsideTransition: nil) { [self] context in
+                        guard !context.isCancelled else { return }
+                        DispatchQueue.main.async { [self] in reconcile() }
+                    }
+                } else {
+                    // Fallback assumes a nonanimated dismissal detaches on the next turn;
+                    // a nil-coordinator fixture is needed to verify that timing.
                     DispatchQueue.main.async { [self] in reconcile() }
                 }
             }

@@ -12,7 +12,12 @@ import UIKit
 public class CoordinatorStack<T: NavigationCoordinatable> {
 
     weak var parent: ChildDismissable? {
-        didSet { if parent != nil { hasHadParent = true } }
+        didSet {
+            if let parent, parent !== oldValue {
+                hasHadParent = true
+                dismissalRequested = false
+            }
+        }
     }
 
     /// Whether this coordinator was ever presented by another one.
