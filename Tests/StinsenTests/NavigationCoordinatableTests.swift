@@ -613,12 +613,8 @@ final class NavigationCoordinatableTests: XCTestCase {
 
     /// Asking a coordinator to dismiss itself twice.
     ///
-    /// This is what a double tap on a "Done" button looks like, and it is not a
-    /// programmer error. The refactor deleted `DismissingCoordinators`, the guard that
-    /// used to swallow the second call, on the grounds that unwinding is idempotent —
-    /// which it is. The question this test exists to answer is whether anything *else*
-    /// on that path minds being asked twice.
-    func testDismissCoordinator_twice_isNotAnError() {
+    /// 두 번 탭은 오류가 아니다. 닫힘은 그대로 두고 호출한 쪽 작업은 다시 하지 않는다.
+    func testDismissCoordinator_twice_reportsWithoutAssertionOrAction() {
         let child = coordinator.route(to: \.childCoordinator)
         let concrete = child.unwrap(TestChildCoordinator.self)
         XCTAssertNotNil(concrete)
@@ -627,13 +623,25 @@ final class NavigationCoordinatableTests: XCTestCase {
         concrete?.dismissCoordinator()
         XCTAssertEqual(coordinator.stack.value.count, 0)
 
+        let originalHandler = PresentationMisuse.assertHandler
+        let originalObserver = PresentationMisuse.observer
+        var asserted: [String] = []
+        var observed: [String] = []
+        PresentationMisuse.assertHandler = { asserted.append($0) }
+        PresentationMisuse.observer = { observed.append($0) }
+        defer {
+            PresentationMisuse.assertHandler = originalHandler
+            PresentationMisuse.observer = originalObserver
+        }
+
         var secondActionRan = false
         concrete?.dismissCoordinator { secondActionRan = true }
 
         XCTAssertEqual(coordinator.stack.value.count, 0,
             "dismissing an already-dismissed coordinator must stay a no-op")
-        XCTAssertTrue(secondActionRan,
-            "the completion still runs — what the caller wanted closed is closed")
+        XCTAssertFalse(secondActionRan, "a closed coordinator must not repeat the caller's work")
+        XCTAssertEqual(observed.count, 1, "a repeated close is logged and observed once")
+        XCTAssertTrue(asserted.isEmpty, "a double tap must not cause a DEBUG assertion")
     }
 
     // MARK: - Memory Management Tests

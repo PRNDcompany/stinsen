@@ -298,6 +298,11 @@ public extension NavigationCoordinatable {
     }
 
     func dismissCoordinator(_ action: (() -> ())? = nil) {
+        guard !stack.dismissalRequested else {
+            PresentationMisuse.report("Stinsen: \(type(of: self)) was asked to dismiss itself after it was already closed. Nothing was closed.", assertInDebug: false)
+            return
+        }
+
         guard let parent = stack.parent else {
             // No parent has two very different meanings, and treating them the same
             // turned a double tap into a crash.
@@ -310,19 +315,28 @@ public extension NavigationCoordinatable {
             // index-based stack, on the grounds that unwinding is idempotent — which it
             // is; the trap was on the way to it.
             if stack.hasHadParent {
-                action?()
+                PresentationMisuse.report("Stinsen: \(type(of: self)) was asked to dismiss itself after it was already closed. Nothing was closed.", assertInDebug: false)
                 return
             }
+            stack.dismissalRequested = true
             if DismissProxy.dismissFromBoundHost(host, action: action) {
                 return
             }
+            stack.dismissalRequested = false
             PresentationMisuse.report("""
                 Stinsen: \(type(of: self)) was asked to dismiss itself, but its own screen \
                 has no presenting view controller or navigation entry to close.
                 """)
             return
         }
-        parent.dismissChild(coordinator: self, action: action)
+        stack.dismissalRequested = true
+        if let proxy = parent as? DismissProxy {
+            if !proxy.dismissIfPossible(coordinator: self, action: action) {
+                stack.dismissalRequested = false
+            }
+        } else {
+            parent.dismissChild(coordinator: self, action: action)
+        }
     }
     
     internal func setupRoot() {

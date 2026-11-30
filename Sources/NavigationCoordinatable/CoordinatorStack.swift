@@ -22,6 +22,10 @@ public class CoordinatorStack<T: NavigationCoordinatable> {
     /// coordinator's history, not its current state.
     private(set) var hasHadParent = false
 
+    /// A successful request to close this coordinator has already been forwarded.
+    /// Kept on the coordinator's stack so it survives a disappearing parent or view.
+    var dismissalRequested = false
+
     /// Owned here rather than by a view controller: the coordinator outlives any
     /// particular rendering of itself, and screens routed to before the first render
     /// have to survive until there is somewhere to put them.

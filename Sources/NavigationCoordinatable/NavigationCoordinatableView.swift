@@ -132,11 +132,18 @@ final class DismissProxy: ChildDismissable {
     weak var host: NavigationHost?
 
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)?) {
+        _ = dismissIfPossible(coordinator: coordinator, action: action)
+    }
+
+    @discardableResult
+    func dismissIfPossible<T: Coordinatable>(coordinator: T, action: (() -> Void)?) -> Bool {
         if let host, Self.dismissFromBoundHost(host, action: action) {
-            return
+            return true
         }
+        let canDismiss = dismissAction != nil
         dismissAction?()
         action?()
+        return canDismiss
     }
 
     /// Uses the bound anchor before SwiftUI's `onAppear` installs a proxy, including

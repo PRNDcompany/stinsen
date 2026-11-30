@@ -26,6 +26,7 @@
 		A3F898E1C4014483B1FA2678 /* ScenarioPromotionHostedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 365D4E0A5BF24259B84C2A36 /* ScenarioPromotionHostedTests.swift */; };
 		C3D3A100A100A100A100A100 /* ScenarioDealerFlowHostedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D3A100A100A100A100A101 /* ScenarioDealerFlowHostedTests.swift */; };
 		C3D3A100A100A100A100A102 /* ScenarioLibExtensionHostedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C3D3A100A100A100A100A103 /* ScenarioLibExtensionHostedTests.swift */; };
+		D4C100000000000000000001 /* ClosedCoordinatorReplayTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C100000000000000000002 /* ClosedCoordinatorReplayTests.swift */; };
 		9104BF2B0E499FBDF61931A6 /* AnyPresentationType+Sheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4B0318F184BC5AA645D39AC5 /* AnyPresentationType+Sheet.swift */; };
 		981CBA37202DCD1B65D0B127 /* AnyPresentationType+Push+NewContract.swift in Sources */ = {isa = PBXBuildFile; fileRef = 230EF297A25791F78DD66F65 /* AnyPresentationType+Push+NewContract.swift */; };
 		AC295BB11A4CAE3FBF47B061 /* AnyPresentationType+FullScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 805A05F7CAFDD832113AF59E /* AnyPresentationType+FullScreen.swift */; };
@@ -285,6 +286,7 @@
 		365D4E0A5BF24259B84C2A36 /* ScenarioPromotionHostedTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScenarioPromotionHostedTests.swift; sourceTree = "<group>"; };
 		C3D3A100A100A100A100A101 /* ScenarioDealerFlowHostedTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScenarioDealerFlowHostedTests.swift; sourceTree = "<group>"; };
 		C3D3A100A100A100A100A103 /* ScenarioLibExtensionHostedTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ScenarioLibExtensionHostedTests.swift; sourceTree = "<group>"; };
+		D4C100000000000000000002 /* ClosedCoordinatorReplayTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ClosedCoordinatorReplayTests.swift; sourceTree = "<group>"; };
 		805A05F7CAFDD832113AF59E /* AnyPresentationType+FullScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+FullScreen.swift"; sourceTree = "<group>"; };
 		84347F504E48A81975A64742 /* ChainDismissHopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChainDismissHopTests.swift; sourceTree = "<group>"; };
 		98119509A87612CF4D3DFD97 /* AnyPresentationType+Animator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Animator.swift"; sourceTree = "<group>"; };
@@ -476,6 +478,7 @@
 				365D4E0A5BF24259B84C2A36 /* ScenarioPromotionHostedTests.swift */,
 				C3D3A100A100A100A100A101 /* ScenarioDealerFlowHostedTests.swift */,
 				C3D3A100A100A100A100A103 /* ScenarioLibExtensionHostedTests.swift */,
+				D4C100000000000000000002 /* ClosedCoordinatorReplayTests.swift */,
 				5F9B2CE5B980E3490ED986CD /* RevoltUISystemBoundaryTests.swift */,
 				84347F504E48A81975A64742 /* ChainDismissHopTests.swift */,
 			);
@@ -1116,6 +1119,7 @@
 				A3F898E1C4014483B1FA2678 /* ScenarioPromotionHostedTests.swift in Sources */,
 				C3D3A100A100A100A100A100 /* ScenarioDealerFlowHostedTests.swift in Sources */,
 				C3D3A100A100A100A100A102 /* ScenarioLibExtensionHostedTests.swift in Sources */,
+				D4C100000000000000000001 /* ClosedCoordinatorReplayTests.swift in Sources */,
 				DF7DEFE289EA12122F126469 /* RevoltUISystemBoundaryTests.swift in Sources */,
 				B64A0267BFE23D2E908901A7 /* ChainDismissHopTests.swift in Sources */,
 			);
