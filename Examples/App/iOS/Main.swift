@@ -120,6 +120,9 @@ class DefaultSceneDelegate: UIResponder, UIWindowSceneDelegate {
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
         guard let recordDemoCoordinator,
               let data = try? JSONEncoder().encode(recordDemoCoordinator.recordSnapshot()) else { return nil }
+        if CommandLine.arguments.contains("--c2-activity-signal") {
+            NSLog("C2_RECORD_ACTIVITY_SAVED bytes=%ld", data.count)
+        }
         let activity = NSUserActivity(activityType: Self.restorationActivityType)
         activity.userInfo = [Self.restorationPayloadKey: data]
         activity.isEligibleForSearch = false
