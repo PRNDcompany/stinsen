@@ -573,7 +573,12 @@ final class NavigationHost {
                 // Handled: the verdict is in, and the queue waits for it to be carried out.
                 return true
             }
-            push = { pushOntoContainer(navigationContainer, $0) }
+            push = { viewController in
+                if let contextualPush = record.presentation.contextualPush {
+                    return contextualPush(navigationContainer, viewController, record.presentationContext)
+                }
+                return pushOntoContainer(navigationContainer, viewController)
+            }
         }
 
         // A view controller the app supplied is presented as it is; only SwiftUI content
@@ -629,6 +634,7 @@ final class NavigationHost {
             record.presentation.presented(
                 parent: context,
                 content: viewController,
+                context: record.presentationContext,
                 onAppeared: { [weak self] in self?.markLive(id) },
                 // The built-in presentations no longer call this, and a custom one is not
                 // required to. Disappearance is observed by the probe and re-derived by
