@@ -1,4 +1,5 @@
 import Foundation
+import UIKit
 
 /// One tab and the currently visible route line beneath it.
 public struct RecordTabbedSnapshot: Codable {
@@ -71,6 +72,10 @@ public extension TabCoordinatable {
             guard let index = child.startingItems.firstIndex(where: { $0 == route }),
                   let target = recordTab(at: index) else { return 0 }
             child.activeTab = index
+            // A tab bar can switch its model before UIKit attaches the selected
+            // coordinator's view. Its parent already has a window, so the navigation
+            // host's general anchor check can pass while this tab is still offscreen.
+            guard await waitForSelectedTab(target.provider) else { return 0 }
             selected = target
             line = saved.line
         }
@@ -107,6 +112,15 @@ extension TabRoute: RecordTabWrapperIdentity {
 
 @MainActor
 private extension TabCoordinatable {
+    func waitForSelectedTab(_ provider: any RecordRouteProviding) async -> Bool {
+        let deadline = Date().addingTimeInterval(NavigationHost.transitionTimeout * 2)
+        while !Task.isCancelled && Date() < deadline {
+            if provider.host.base?.viewIfLoaded?.window != nil { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return false
+    }
+
     func recordTab(at index: Int) -> (identifier: String, provider: any RecordRouteProviding)? {
         guard let items = child.allItems, items.indices.contains(index),
               child.startingItems.indices.contains(index),
