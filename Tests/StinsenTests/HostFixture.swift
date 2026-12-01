@@ -76,6 +76,11 @@ final class HostFixture {
         while !condition(), Date() < deadline {
             RunLoop.current.run(until: Date().addingTimeInterval(0.02))
         }
+        if !condition() {
+            // A long turn can pass the deadline with work already queued; drain it once.
+            RunLoop.current.run(mode: .default, before: Date())
+            _ = condition()
+        }
     }
 
     deinit {
