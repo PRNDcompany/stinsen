@@ -153,12 +153,13 @@ private final class RecordDemoCoordinator: RecordRouteProviding {
         route(to: \.carList, "market")
     }
 
-    func makeStart() -> some View {
-        VStack {
+    func makeStart() -> UIViewController {
+        let content = VStack {
             Text("Record demo start").accessibilityIdentifier("record-demo-start")
             Button("Car list") { self.route(to: \.carList, "market") }
                 .accessibilityIdentifier("record-demo-open-list")
         }
+        return UINavigationController(rootViewController: UIHostingController(rootView: content))
     }
 
     func makeCarList(_ market: String) -> some View {
