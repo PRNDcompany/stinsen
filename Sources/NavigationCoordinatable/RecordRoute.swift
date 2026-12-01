@@ -9,7 +9,7 @@ public struct RecordRoute {
     let transitionIdentity: (AnyObject) -> UUID?
     let encodeInput: (Any) -> Data?
     let decodeInput: (Data) -> Any?
-    let reopen: (AnyObject, Data) -> Void
+    let reopen: (AnyObject, Data) -> RecordReopenResult
 
     public init<Coordinator: NavigationCoordinatable, Input: Codable, Output: View>(
         _ route: KeyPath<Coordinator, Transition<Coordinator, Presentation, Input, Output>>
@@ -19,9 +19,10 @@ public struct RecordRoute {
         encodeInput = { ($0 as? Input).flatMap { try? JSONEncoder().encode($0) } }
         decodeInput = { try? JSONDecoder().decode(Input.self, from: $0) }
         reopen = { coordinator, data in
-            guard let coordinator = coordinator as? Coordinator else { return }
-            guard let input = try? JSONDecoder().decode(Input.self, from: data) else { return }
+            guard let coordinator = coordinator as? Coordinator else { return .failed }
+            guard let input = try? JSONDecoder().decode(Input.self, from: data) else { return .failed }
             coordinator.route(to: route, input)
+            return .view
         }
     }
 
@@ -33,11 +34,18 @@ public struct RecordRoute {
         encodeInput = { ($0 as? Input).flatMap { try? JSONEncoder().encode($0) } }
         decodeInput = { try? JSONDecoder().decode(Input.self, from: $0) }
         reopen = { coordinator, data in
-            guard let coordinator = coordinator as? Coordinator else { return }
-            guard let input = try? JSONDecoder().decode(Input.self, from: data) else { return }
-            _ = coordinator.route(to: route, input)
+            guard let coordinator = coordinator as? Coordinator else { return .failed }
+            guard let input = try? JSONDecoder().decode(Input.self, from: data) else { return .failed }
+            return .child(coordinatorInstance(coordinator.route(to: route, input)))
         }
     }
+}
+
+@MainActor
+enum RecordReopenResult {
+    case view
+    case child(AnyObject)
+    case failed
 }
 
 /// Keep the recordable routes beside their coordinator instead of in a process-wide table.
