@@ -16,7 +16,8 @@ struct MainApp {
     /// routes and the assertions are identical either way — which is precisely the claim
     /// being made, and it is not one that can be checked by reading the code.
     static func main() {
-        let usesUIKitEntry = CommandLine.arguments.contains("--uikit-entry")
+        let usesRecordDemoEntry = UserDefaults.standard.string(forKey: "StinsenExampleEntry") == "uikit-record"
+        let usesUIKitEntry = CommandLine.arguments.contains("--uikit-entry") || usesRecordDemoEntry
 
         if #available(iOS 14.0, *), !usesUIKitEntry {
             StinsenApp.main()
@@ -67,7 +68,8 @@ class DefaultSceneDelegate: UIResponder, UIWindowSceneDelegate {
         // No `UIHostingController` in sight. This used to read
         // `UIHostingController(rootView: MainCoordinator().view())` — a UIKit app had to
         // host the coordinator itself, because SwiftUI was the only way in.
-        if CommandLine.arguments.contains("--record-demo") {
+        if CommandLine.arguments.contains("--record-demo") ||
+            UserDefaults.standard.string(forKey: "StinsenExampleEntry") == "uikit-record" {
             let coordinator = RecordDemoCoordinator()
             recordDemoCoordinator = coordinator
             window.rootViewController = coordinator.viewController()
