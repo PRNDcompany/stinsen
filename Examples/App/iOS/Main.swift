@@ -83,6 +83,7 @@ class DefaultSceneDelegate: UIResponder, UIWindowSceneDelegate {
         if let url = connectionOptions.urlContexts.first?.url ??
             connectionOptions.userActivities.compactMap(\.webpageURL).first {
             coordinator?.handle(url)
+            recordDemoCoordinator?.handle(url)
             return
         }
         guard connectionOptions.userActivities.isEmpty,
@@ -101,13 +102,17 @@ class DefaultSceneDelegate: UIResponder, UIWindowSceneDelegate {
         restorationTask?.cancel()
         restorationTask = nil
         coordinator?.handle(url)
+        recordDemoCoordinator?.handle(url)
     }
 
     func scene(_ scene: UIScene, continue userActivity: NSUserActivity) {
         guard userActivity.activityType != Self.restorationActivityType else { return }
         restorationTask?.cancel()
         restorationTask = nil
-        if let url = userActivity.webpageURL { coordinator?.handle(url) }
+        if let url = userActivity.webpageURL {
+            coordinator?.handle(url)
+            recordDemoCoordinator?.handle(url)
+        }
     }
 
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
@@ -138,6 +143,12 @@ private final class RecordDemoCoordinator: RecordRouteProviding {
     var recordRoutes: [RecordRoute] {
         [RecordRoute(\RecordDemoCoordinator.carList),
          RecordRoute(\RecordDemoCoordinator.carDetail)]
+    }
+
+    func handle(_ url: URL) {
+        guard url.scheme == "stinsenapp", url.host == "record-demo",
+              url.path == "/cars" else { return }
+        route(to: \.carList, "market")
     }
 
     func makeStart() -> some View {
