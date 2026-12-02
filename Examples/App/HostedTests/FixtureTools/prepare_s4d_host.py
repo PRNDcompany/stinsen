@@ -74,7 +74,8 @@ def main():
         '    var body: some Scene {\n        WindowGroup { Text("UV3 S4d host") }\n    }\n}\n'
     )
     name = "UV3S4dHost"
-    settings = {"GENERATE_INFOPLIST_FILE": "YES", "CODE_SIGNING_ALLOWED": "NO", "SWIFT_VERSION": "5.0"}
+    settings = {"GENERATE_INFOPLIST_FILE": "YES", "CODE_SIGNING_ALLOWED": "NO", "SWIFT_VERSION": "5.0",
+                "INFOPLIST_KEY_UILaunchScreen_Generation": "YES"}
 
     def target(kind, sources, dependencies, extra_settings):
         return {"type": kind, "platform": "iOS", "deploymentTarget": "17.0", "sources": [sources],

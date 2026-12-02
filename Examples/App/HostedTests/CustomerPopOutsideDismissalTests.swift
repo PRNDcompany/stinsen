@@ -23,6 +23,14 @@ import XCTest
 //              same simulator. If no pop happens within 8 s the swipe is recorded as `synthesis_failed`
 //              and `popViewController` is called instead (`via=substitute...`); that run is NOT a swipe
 //              observation.
+//
+// S4F-A2 paths (separate methods below, own judgment; the six above are unchanged):
+//   popToRootTwoDeep   two coordinator pushes (onDismiss `first`, then `second`), then
+//                      navigation.popToRootViewController(animated: true). Each must fire exactly once.
+//   swipeBackCancelled a short, slow edge drag through the same HID helper (request `S4D-swipe-cancel`)
+//                      that UIKit cancels. onDismiss must not fire and the screen must stay (navCount 2).
+//                      The cancel is proven through the transition coordinator (isInteractive, then
+//                      isCancelled); without that proof the run is recorded `via=synthesis_failed` and fails.
 
 #if C4A_NEW_CORE
 private let column = "new"
@@ -117,6 +125,7 @@ private func pump(until condition: () -> Bool, timeout: TimeInterval) -> Bool {
 private enum PopPath: String { case popToRoot, backButton, swipeBack }
 
 private let swipeRequestName = "S4D-swipe"
+private let swipeCancelRequestName = "S4D-swipe-cancel"
 
 @MainActor
 final class CustomerPopOutsideDismissalTests: XCTestCase {
@@ -144,6 +153,22 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
 
     func testSwipeBackFromOutside_prndHostingController() throws {
         try observe(.prndHosting, path: .swipeBack)
+    }
+
+    func testPopToRootTwoDeepFromOutside_plainUIHostingController() throws {
+        try observeTwoDeep(.plainHosting)
+    }
+
+    func testPopToRootTwoDeepFromOutside_prndHostingController() throws {
+        try observeTwoDeep(.prndHosting)
+    }
+
+    func testSwipeBackCancelledFromOutside_plainUIHostingController() throws {
+        try observeCancelledSwipe(.plainHosting)
+    }
+
+    func testSwipeBackCancelledFromOutside_prndHostingController() throws {
+        try observeCancelledSwipe(.prndHosting)
     }
 
     /// Edge swipe through idb HID (run by s4d_hid.py), request via a file in the app's tmp.
@@ -252,5 +277,140 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
         print("S4D_SUMMARY col=\(column) variant=\(kind.rawValue) path=\(path.rawValue) via=\(via) timing=\(timing) firstCallsBeforeNextCall=\(verdictCalls) firstCallsAfterNextCall=\(trace.firedCount("first"))")
 
         XCTAssertEqual(verdictCalls, 1, "2.1.1 expectation: onDismiss once within the settle window after an outside popToRoot (\(column) \(kind.rawValue): \(timing))")
+    }
+
+    // MARK: S4F-A2
+
+    private final class CancelProbe {
+        var ended = false
+        var cancelled = false
+    }
+
+    /// Same window, app-made navigation controller and root as `observe`; runs `body` once rooted.
+    private func withFixture(_ kind: Kind, path: String, body: (Trace, Sell, UINavigationController) throws -> Void) throws {
+        let trace = Trace(kind.rawValue, path: path)
+        clearSwipeRequest()
+        let sell = Sell(trace)
+        let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first)
+        let previous = scene.windows.first(where: { $0.isKeyWindow })
+        let window = UIWindow(windowScene: scene)
+        let root = UIHostingController(rootView: sell.view())
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        defer {
+            clearSwipeRequest()
+            root.dismiss(animated: false)
+            window.isHidden = true
+            previous?.makeKey()
+        }
+
+        let rooted = pump(until: { autoreleasepool { trace.navigation?.topViewController?.viewIfLoaded?.window === window } }, timeout: 3)
+        trace.log("rooted", "ok=\(rooted)")
+        guard rooted, let navigation = trace.navigation else { return XCTFail("navigation controller did not appear") }
+        try body(trace, sell, navigation)
+    }
+
+    /// Push through the coordinator and wait until the stack has `count` controllers and is settled.
+    private func push(_ kind: Kind, _ sell: Sell, second: Bool, name: String, trace: Trace, navigation: UINavigationController, count: Int) -> Bool {
+        _ = autoreleasepool {
+            switch (kind, second) {
+            case (.plainHosting, false): sell.route(to: \.plain, onDismiss: trace.onDismiss(name))
+            case (.plainHosting, true): sell.route(to: \.plainOther, onDismiss: trace.onDismiss(name))
+            case (.prndHosting, false): sell.route(to: \.prnd, onDismiss: trace.onDismiss(name))
+            case (.prndHosting, true): sell.route(to: \.prndOther, onDismiss: trace.onDismiss(name))
+            }
+        }
+        let up = pump(until: { navCount(navigation) == count && isSettled(navigation) }, timeout: 3)
+        _ = pump(until: { false }, timeout: 0.3)   // let appearance callbacks finish
+        trace.log("pushed", "name=\(name) ok=\(up) navCount=\(navCount(navigation)) fired=\(trace.fired.count)")
+        return up
+    }
+
+    private func observeTwoDeep(_ kind: Kind) throws {
+        try withFixture(kind, path: "popToRootTwoDeep") { trace, sell, navigation in
+            guard push(kind, sell, second: false, name: "first", trace: trace, navigation: navigation, count: 2) else {
+                return XCTFail("first route did not push onto the navigation controller")
+            }
+            guard push(kind, sell, second: true, name: "second", trace: trace, navigation: navigation, count: 3) else {
+                return XCTFail("second route did not push onto the navigation controller")
+            }
+
+            let popStart = trace.now
+            autoreleasepool { _ = navigation.popToRootViewController(animated: true) }
+            let via = "popToRootViewController"
+            trace.log("popStarted", "via=\(via)")
+            let poppedDone = pump(until: { navCount(navigation) == 1 && isSettled(navigation) }, timeout: 3)
+            let popDone = trace.now
+            trace.log("popDone", "ok=\(poppedDone) navCount=\(navCount(navigation)) fired=\(trace.fired.count)")
+
+            // Settle window as in `observe`: wait for both, then 0.5 s more to catch a second call.
+            _ = pump(until: { trace.firedCount("first") > 0 && trace.firedCount("second") > 0 }, timeout: 2)
+            _ = pump(until: { false }, timeout: 0.5)
+            let firstCalls = trace.firedCount("first")
+            let secondCalls = trace.firedCount("second")
+            func timing(_ name: String) -> String {
+                guard let at = trace.fired.first(where: { $0.name == name })?.at else { return "never_within_2s" }
+                return at <= popDone + 50 ? "immediate" : "late+\(at - popDone)ms"
+            }
+            trace.log("observed", "firstCalls=\(firstCalls) secondCalls=\(secondCalls) popStart=\(popStart) popDone=\(popDone) fired=\(trace.fired.map { "\($0.name)@\($0.at)" })")
+            print("S4D_SUMMARY col=\(column) variant=\(kind.rawValue) path=popToRootTwoDeep via=\(via) timingFirst=\(timing("first")) timingSecond=\(timing("second")) firstCalls=\(firstCalls) secondCalls=\(secondCalls)")
+
+            XCTAssertEqual(firstCalls, 1, "onDismiss `first` once within the settle window after an outside popToRoot, two deep (\(column) \(kind.rawValue): \(timing("first")))")
+            XCTAssertEqual(secondCalls, 1, "onDismiss `second` once within the settle window after an outside popToRoot, two deep (\(column) \(kind.rawValue): \(timing("second")))")
+        }
+    }
+
+    private func observeCancelledSwipe(_ kind: Kind) throws {
+        try withFixture(kind, path: "swipeBackCancelled") { trace, sell, navigation in
+            guard push(kind, sell, second: false, name: "first", trace: trace, navigation: navigation, count: 2) else {
+                return XCTFail("route did not push onto the navigation controller")
+            }
+
+            // Short (60 pt) and slow (the helper uses 1.5 s) drag from the left edge, then release.
+            let rect = autoreleasepool { navigation.view.convert(navigation.view.bounds, to: nil) }
+            let coordinates = [rect.minX + 2, rect.midY, rect.minX + 62, rect.midY]
+            let url = FileManager.default.temporaryDirectory.appendingPathComponent(swipeCancelRequestName)
+            try coordinates.map { String(Int($0)) }.joined(separator: " ").write(to: url, atomically: true, encoding: .utf8)
+            defer { try? FileManager.default.removeItem(at: url) }
+            trace.log("swipeCancelRequested")
+
+            // Proof of a cancelled interactive pop: an interactive transition appears, then ends cancelled.
+            let probe = CancelProbe()
+            var registered = false
+            _ = pump(until: {
+                autoreleasepool {
+                    if !registered, let coordinator = navigation.transitionCoordinator, coordinator.isInteractive {
+                        registered = true
+                        coordinator.notifyWhenInteractionChanges { [probe] context in
+                            probe.ended = true
+                            probe.cancelled = context.isCancelled
+                        }
+                    }
+                }
+                return probe.ended
+            }, timeout: 8)
+            let proven = probe.ended && probe.cancelled
+            let via = proven ? "hid_edge_drag_cancelled" : "synthesis_failed"
+            trace.log("swipeCancelResult", "via=\(via) interactiveSeen=\(registered) ended=\(probe.ended) cancelled=\(probe.cancelled) navCount=\(navCount(navigation))")
+            let settled = pump(until: { isSettled(navigation) }, timeout: 3)
+            _ = pump(until: { false }, timeout: 1.0)   // settle window: a wrong onDismiss would show here
+            let verdictCalls = trace.firedCount("first")
+            let navAfterCancel = navCount(navigation)
+            trace.log("observed", "settled=\(settled) firstCalls=\(verdictCalls) navCount=\(navAfterCancel) fired=\(trace.fired.map { "\($0.name)@\($0.at)" })")
+            guard proven else {
+                print("S4D_SUMMARY col=\(column) variant=\(kind.rawValue) path=swipeBackCancelled via=\(via) firstCallsBeforeNextCall=\(verdictCalls) firstCallsAfterNextCall=not_run navCountAfterCancel=\(navAfterCancel)")
+                return XCTFail("cancelled swipe was not proven (via=synthesis_failed)")
+            }
+
+            // The next coordinator call: it must not bring a stale onDismiss up either.
+            _ = push(kind, sell, second: true, name: "other", trace: trace, navigation: navigation, count: navAfterCancel + 1)
+            let afterNext = trace.firedCount("first")
+            trace.log("afterNextCall", "firstCalls=\(afterNext) otherCalls=\(trace.firedCount("other")) navCount=\(navCount(navigation)) fired=\(trace.fired.map { "\($0.name)@\($0.at)" })")
+            print("S4D_SUMMARY col=\(column) variant=\(kind.rawValue) path=swipeBackCancelled via=\(via) firstCallsBeforeNextCall=\(verdictCalls) firstCallsAfterNextCall=\(afterNext) navCountAfterCancel=\(navAfterCancel)")
+
+            XCTAssertEqual(verdictCalls, 0, "onDismiss must not fire for a cancelled swipe (\(column) \(kind.rawValue))")
+            XCTAssertEqual(navAfterCancel, 2, "the pushed screen must stay on the stack after a cancelled swipe (\(column) \(kind.rawValue))")
+            XCTAssertEqual(afterNext, 0, "onDismiss must still be 0 after the next coordinator call (\(column) \(kind.rawValue))")
+        }
     }
 }
