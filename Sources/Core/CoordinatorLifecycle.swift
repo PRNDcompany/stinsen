@@ -360,6 +360,13 @@ final class ScreenProbe: UIViewController, ScreenLifecycleObservation {
     /// lives on the probe because the probe outlives the record.
     private var didReportDisappearance = false
 
+    /// The host this probe was last attached to, kept for after it is gone.
+    ///
+    /// A host that sheds its children as it is popped (the library's `PrndHostingController`
+    /// does) takes the probe away before `viewDidDisappear` reaches it, and by then `parent`
+    /// is nil. `didMove(toParent: nil)` is the one signal such a removal does send.
+    private weak var lastHost: UIViewController?
+
     /// Whether the observed screen is on screen right now.
     ///
     /// This is what decides who reports a removal. UIKit sends `viewDidDisappear` only
@@ -512,6 +519,30 @@ final class ScreenProbe: UIViewController, ScreenLifecycleObservation {
         isHostVisible = false
         guard let host = parent else { return }
         report(.didDisappear(reason(for: host)), animated: animated)
+    }
+
+    /// Reports a pop the host's own `viewDidDisappear` took the probe away from.
+    ///
+    /// Only for a removal nobody has reported: a probe that already spoke, a screen that was
+    /// already hidden (something else speaks for those), and a host being dismissed (that has
+    /// its own path, `reportDismissalWhenOver`) are all left alone. Our own `detachProbe` claims
+    /// the report first, so a screen that never appeared reports nothing.
+    ///
+    /// One turn later, and only if the screen is gone by then: a probe taken off a screen the
+    /// app is merely rebuilding the children of must not claim a departure that did not happen.
+    override func didMove(toParent parent: UIViewController?) {
+        super.didMove(toParent: parent)
+        if let parent {
+            lastHost = parent
+            return
+        }
+        guard let host = lastHost, isHostVisible, !didReportDisappearance, !host.isBeingDismissed else { return }
+        DispatchQueue.main.async { [self] in
+            guard !host.isAttachedToHierarchy else { return }
+            receiver?.screenLifecycleDidObserve(
+                .didDisappear(.popped), observation: self, route: route, host: host, animated: false
+            )
+        }
     }
 
     /// Why `host` stopped being visible.

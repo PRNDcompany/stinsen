@@ -786,6 +786,9 @@ final class NavigationHost {
     /// a container is not what an app's presentation hands over late.
     private func detachProbe(from viewController: UIViewController) {
         guard let probe = ScreenProbe.attached(to: viewController, receiver: self) else { return }
+        // Taking the probe off is not the screen going away: spend its report so the
+        // probe's `didMove(toParent: nil)` does not announce a departure that never was.
+        _ = probe.claimDisappearanceReport()
         probe.willMove(toParent: nil)
         probe.view.removeFromSuperview()
         probe.removeFromParent()
