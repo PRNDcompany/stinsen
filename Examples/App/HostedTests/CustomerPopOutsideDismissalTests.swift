@@ -348,7 +348,7 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
             _ = pump(until: { false }, timeout: 0.5)
             let firstCalls = trace.firedCount("first")
             let secondCalls = trace.firedCount("second")
-            func timing(_ name: String) -> String {
+            @MainActor func timing(_ name: String) -> String {
                 guard let at = trace.fired.first(where: { $0.name == name })?.at else { return "never_within_2s" }
                 return at <= popDone + 50 ? "immediate" : "late+\(at - popDone)ms"
             }
