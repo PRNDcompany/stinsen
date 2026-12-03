@@ -178,6 +178,20 @@ final class RecordCallTests: XCTestCase {
         XCTAssertTrue(coordinator.unboundHost.records.allSatisfy { $0.recordedCall == nil })
     }
 
+    func testRecordNoArgsSavesAsEmptyJSONObject() throws {
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(RecordNoArgs()), as: UTF8.self), "{}")
+        XCTAssertEqual(try JSONDecoder().decode(RecordNoArgs.self, from: Data("{}".utf8)), RecordNoArgs())
+
+        let coordinator = CallCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        coordinator.recordCall("routeToNone()", RecordNoArgs()) {
+            coordinator.route(.push, to: Text("none"))
+        }
+        settle(fixture, coordinator, count: 2)
+        let input = coordinator.unboundHost.records.compactMap { $0.recordedCall?.input }.first
+        XCTAssertEqual(input.map { String(decoding: $0, as: UTF8.self) }, "{}")
+    }
+
     // MARK: - Helpers
 
     private func openThree(_ coordinator: CallCoordinator, _ fixture: HostFixture) {

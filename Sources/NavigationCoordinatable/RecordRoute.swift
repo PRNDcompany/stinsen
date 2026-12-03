@@ -75,6 +75,13 @@ public struct RecordRoute {
     }
 }
 
+/// The saved input of a recorded function that takes no arguments. It encodes as `{}`,
+/// so `RecordRoute(call:replay:)` and `recordCall` have an `Args` type to name without
+/// the app declaring its own empty struct.
+public struct RecordNoArgs: Codable, Equatable {
+    public init() {}
+}
+
 @MainActor
 enum RecordReopenResult {
     case view
