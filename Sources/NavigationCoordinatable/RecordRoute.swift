@@ -5,7 +5,10 @@ import os
 /// A route whose input can be saved and used to open the same route again.
 @MainActor
 public struct RecordRoute {
-    let keyPath: AnyKeyPath
+    /// Set for a route declared with a `@Route` key path; nil for a function-call entry.
+    let keyPath: AnyKeyPath?
+    /// Set for a function-call entry (`init(call:replay:)`); nil for a key path entry.
+    let callName: String?
     let transitionIdentity: (AnyObject) -> UUID?
     let encodeInput: (Any) -> Data?
     let decodeInput: (Data) -> Any?
@@ -15,6 +18,7 @@ public struct RecordRoute {
         _ route: KeyPath<Coordinator, Transition<Coordinator, Presentation, Input, Output>>
     ) {
         keyPath = route
+        callName = nil
         transitionIdentity = { ($0 as? Coordinator)?[keyPath: route].identity }
         encodeInput = { ($0 as? Input).flatMap { try? JSONEncoder().encode($0) } }
         decodeInput = { try? JSONDecoder().decode(Input.self, from: $0) }
@@ -30,6 +34,7 @@ public struct RecordRoute {
         _ route: KeyPath<Coordinator, Transition<Coordinator, Presentation, Input, Output>>
     ) {
         keyPath = route
+        callName = nil
         transitionIdentity = { ($0 as? Coordinator)?[keyPath: route].identity }
         encodeInput = { ($0 as? Input).flatMap { try? JSONEncoder().encode($0) } }
         decodeInput = { try? JSONDecoder().decode(Input.self, from: $0) }
@@ -37,6 +42,35 @@ public struct RecordRoute {
             guard let coordinator = coordinator as? Coordinator else { return .failed }
             guard let input = try? JSONDecoder().decode(Input.self, from: data) else { return .failed }
             return .child(coordinatorInstance(coordinator.route(to: route, input)))
+        }
+    }
+
+    /// A coordinator function that opens a screen, saved by name and Codable arguments
+    /// instead of by `@Route` key path. The function wraps its body in `recordCall` with
+    /// the same `name`; restoring runs `replay`, which calls that function again.
+    ///
+    /// `name` is the function name with its argument labels, the same text Swift's
+    /// `#function` gives (`"routeToFilter(type:meta:)"`), so overloads stay apart. The saved
+    /// identifier is `"<coordinator type>.<name>"`, in the same namespace as key path
+    /// entries. Renaming the function or its labels makes older snapshots stop there.
+    ///
+    /// `replay` runs the function body again, so the body's side effects (analytics, network)
+    /// run again too; `isRestoring` tells the two runs apart. `recordCall` takes a
+    /// synchronous body, so an `async` function cannot be recorded.
+    public init<Coordinator: NavigationCoordinatable, Args: Codable>(
+        call name: String,
+        replay: @escaping (Coordinator, Args) -> Void
+    ) {
+        keyPath = nil
+        callName = name
+        transitionIdentity = { _ in nil }
+        encodeInput = { _ in nil }
+        decodeInput = { try? JSONDecoder().decode(Args.self, from: $0) }
+        reopen = { coordinator, data in
+            guard let coordinator = coordinator as? Coordinator,
+                  let args = try? JSONDecoder().decode(Args.self, from: data) else { return .failed }
+            replay(coordinator, args)
+            return .view
         }
     }
 }
@@ -65,8 +99,13 @@ extension NavigationRoute: RecordRouteIdentity {
 @MainActor
 struct ResolvedRecordRoute {
     let identifier: String
-    let route: RouteKey
+    /// The declared route of a key path entry; nil for a function-call entry.
+    let route: RouteKey?
     let entry: RecordRoute
+    /// Whether a stored record is the screen this entry saved.
+    let matches: (RouteRecord) -> Bool
+    /// The input to save for a record that `matches`.
+    let encode: (RouteRecord) -> Data?
 }
 
 @MainActor
@@ -99,16 +138,31 @@ extension RecordRouteProviding {
             mirror = current.superclassMirror
         }
 
-        let candidates: [ResolvedRecordRoute] = recordRoutes.compactMap { entry in
+        let typeName = String(describing: type(of: self))
+        // Function-call entries come first: a screen opened by a recorded call is saved as
+        // that call even when its body also used a registered key path route.
+        let calls: [ResolvedRecordRoute] = recordRoutes.compactMap { entry in
+            guard let name = entry.callName else { return nil }
+            let identifier = "\(typeName).\(name)"
+            return ResolvedRecordRoute(
+                identifier: identifier, route: nil, entry: entry,
+                matches: { $0.recordedCall?.identifier == identifier },
+                encode: { $0.recordedCall?.input })
+        }
+        let keyPaths: [ResolvedRecordRoute] = recordRoutes.compactMap { entry in
+            guard let keyPath = entry.keyPath else { return nil }
             guard let identity = entry.transitionIdentity(self),
                   let name = namesByIdentity[identity], !name.isEmpty else {
                 RecordRouteMisuse.report("Stinsen: a record route name could not be found")
                 return nil
             }
-            let identifier = "\(String(describing: type(of: self))).\(name)"
-            return ResolvedRecordRoute(identifier: identifier,
-                                       route: .declared(entry.keyPath), entry: entry)
+            let route = RouteKey.declared(keyPath)
+            return ResolvedRecordRoute(
+                identifier: "\(typeName).\(name)", route: route, entry: entry,
+                matches: { $0.route == route },
+                encode: { record in record.input.flatMap(entry.encodeInput) })
         }
+        let candidates = calls + keyPaths
         let counts = Dictionary(grouping: candidates, by: \.identifier).mapValues(\.count)
         for (identifier, count) in counts where count > 1 {
             RecordRouteMisuse.report("Stinsen: duplicate record route \(identifier)")

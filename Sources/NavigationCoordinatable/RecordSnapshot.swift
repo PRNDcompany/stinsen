@@ -66,9 +66,8 @@ private extension RecordRouteProviding {
                 continue
             }
             guard record.state == .live,
-                  let input = record.input,
-                  let route = routes.first(where: { $0.route == record.route }),
-                  let data = route.entry.encodeInput(input) else { return (steps, false) }
+                  let route = routes.first(where: { $0.matches(record) }),
+                  let data = route.encode(record) else { return (steps, false) }
 
             var children: [RecordSnapshot.Step] = []
             if let child = record.childObject, let screen = record.viewController {
@@ -106,19 +105,23 @@ private extension RecordRouteProviding {
 
             let host = self.host
             guard await host.waitForBase() else { return (restored, false) }
-            let before = Set(host.records.map(\.id))
+            let before = host.storedRecordIDs
             host.restorationContext = PresentationContext(animated: false, isRestoring: true)
             let outcome = route.entry.reopen(self, step.input)
             if case .failed = outcome {
                 host.restorationContext = nil
                 return (restored, false)
             }
+            let added = host.storedRecordIDs.subtracting(before)
             guard let record = host.records.first(where: {
-                !before.contains($0.id) && $0.route == route.route
+                added.contains($0.id) && route.matches($0)
             }) else {
                 host.restorationContext = nil
                 return (restored, false)
             }
+            // A replayed call can open its child's screens itself; those are not opened twice.
+            let childAlreadyOpened = (record.childObject as? any RecordRouteProviding)
+                .map { !$0.unboundHost.storedRecordIDs.isEmpty } ?? false
             let arrived = await host.waitForArrival(of: record.id)
             host.restorationContext = nil
             guard arrived else {
@@ -128,8 +131,18 @@ private extension RecordRouteProviding {
             restored += 1
 
             if !step.children.isEmpty {
-                guard case .child(let object) = outcome,
-                      let child = object as? any RecordRouteProviding else { return (restored, false) }
+                // A key path route hands its child back from `reopen`; a replayed call does
+                // not, so the child is the screen's own coordinator.
+                let object: AnyObject?
+                if route.entry.callName != nil {
+                    object = record.childObject
+                    if childAlreadyOpened { return (restored, false) }
+                } else if case .child(let opened) = outcome {
+                    object = opened
+                } else {
+                    object = nil
+                }
+                guard let child = object as? any RecordRouteProviding else { return (restored, false) }
                 let childRoutes = child.resolvedRecordRoutes()
                 let result = await child.restoreLine(step.children, routes: childRoutes)
                 restored += result.count

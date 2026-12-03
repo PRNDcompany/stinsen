@@ -19,15 +19,17 @@ final class RecordCallTests: XCTestCase {
         let snapshot = coordinator.recordSnapshot()
         XCTAssertEqual(snapshot.steps.map(\.identifier), [first, second, third])
         guard snapshot.steps.count == 3 else { return }
-        XCTAssertEqual(snapshot.steps[0].input, try JSONEncoder().encode("one"))
-        XCTAssertEqual(snapshot.steps[1].input, try JSONEncoder().encode(CallItem(id: 2, title: "two")))
-        XCTAssertEqual(snapshot.steps[2].input, try JSONEncoder().encode(CallThirdArgs(count: 3, flag: true)))
+        XCTAssertEqual(try JSONDecoder().decode(String.self, from: snapshot.steps[0].input), "one")
+        XCTAssertEqual(try JSONDecoder().decode(CallItem.self, from: snapshot.steps[1].input),
+                       CallItem(id: 2, title: "two"))
+        XCTAssertEqual(try JSONDecoder().decode(CallThirdArgs.self, from: snapshot.steps[2].input),
+                       CallThirdArgs(count: 3, flag: true))
     }
 
     func testSnapshotRestoresSameThreeScreensInNewTree() async throws {
         let source = CallCoordinator()
         let sourceFixture = HostFixture(coordinator: source)
-        openThree(source, sourceFixture)
+        await openThreeAsync(source, sourceFixture)
         let snapshot = source.recordSnapshot()
         XCTAssertEqual(snapshot.steps.count, 3)
 
@@ -39,10 +41,15 @@ final class RecordCallTests: XCTestCase {
         XCTAssertEqual(restored.opened, ["first:one", "second:2:two", "third:3:true"])
 
         // A restored line is recorded again, so it can be restored once more.
-        fixture.settle(until: { !restored.host.hasActiveTransition })
+        await waitUntil { !restored.host.hasActiveTransition }
         let again = restored.recordSnapshot()
         XCTAssertEqual(again.steps.map(\.identifier), [first, second, third])
-        XCTAssertEqual(again.steps.map(\.input), snapshot.steps.map(\.input))
+        guard again.steps.count == 3 else { return }
+        XCTAssertEqual(try JSONDecoder().decode(String.self, from: again.steps[0].input), "one")
+        XCTAssertEqual(try JSONDecoder().decode(CallItem.self, from: again.steps[1].input),
+                       CallItem(id: 2, title: "two"))
+        XCTAssertEqual(try JSONDecoder().decode(CallThirdArgs.self, from: again.steps[2].input),
+                       CallThirdArgs(count: 3, flag: true))
     }
 
     func testUnwrappedRouteInTheMiddleEndsSnapshotThere() {
@@ -62,8 +69,12 @@ final class RecordCallTests: XCTestCase {
         let coordinator = CallCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
         openThree(coordinator, fixture)
-        fixture.navigation.popViewController(animated: false)
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 3 })
+        let popped = fixture.navigation.popViewController(animated: false)
+        fixture.window.layoutIfNeeded()
+        // The snapshot judges a screen alive while it is attached to anything, so wait for
+        // UIKit to let go of the popped one.
+        fixture.settle(until: { popped?.isAttachedToHierarchy != true })
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
 
         XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier), [first, second])
     }
@@ -74,14 +85,14 @@ final class RecordCallTests: XCTestCase {
         let source = CallCoordinator()
         let sourceFixture = HostFixture(coordinator: source)
         source.routeToFirst(text: "one")
-        settle(sourceFixture, source, count: 2)
+        await settleAsync(sourceFixture, source, count: 2)
         source.route(to: \.keyPathScreen, "kp")
-        settle(sourceFixture, source, count: 3)
+        await settleAsync(sourceFixture, source, count: 3)
         source.routeToFlow(name: "flow")
-        settle(sourceFixture, source, count: 4)
+        await settleAsync(sourceFixture, source, count: 4)
         let sourceChild = try XCTUnwrap(source.flowChild)
         sourceChild.route(to: \.leaf, "leaf")
-        settle(sourceFixture, sourceChild, count: 5)
+        await settleAsync(sourceFixture, sourceChild, count: 5)
 
         let snapshot = source.recordSnapshot()
         XCTAssertEqual(snapshot.steps.map(\.identifier),
@@ -118,7 +129,7 @@ final class RecordCallTests: XCTestCase {
         let source = CallCoordinator()
         let sourceFixture = HostFixture(coordinator: source)
         source.routeToOuter(text: "nested")
-        settle(sourceFixture, source, count: 2)
+        await settleAsync(sourceFixture, source, count: 2)
         let outer = "CallCoordinator.routeToOuter(text:)"
         XCTAssertEqual(markedIdentifiers(source), [outer])
         let snapshot = source.recordSnapshot()
@@ -137,10 +148,10 @@ final class RecordCallTests: XCTestCase {
         let source = CallCoordinator()
         let sourceFixture = HostFixture(coordinator: source)
         source.routeToFlow(name: "flow")
-        settle(sourceFixture, source, count: 2)
+        await settleAsync(sourceFixture, source, count: 2)
         let sourceChild = try XCTUnwrap(source.flowChild)
         sourceChild.route(to: \.leaf, "leaf")
-        settle(sourceFixture, sourceChild, count: 3)
+        await settleAsync(sourceFixture, sourceChild, count: 3)
         let snapshot = source.recordSnapshot()
         XCTAssertEqual(snapshot.steps.first?.children.count, 1)
 
@@ -149,7 +160,9 @@ final class RecordCallTests: XCTestCase {
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRecordSnapshot(snapshot)
         XCTAssertEqual(count, 1)
-        XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
+        // The replay itself pushed the child's "early" leaf; the saved leaf was not pushed again.
+        await waitUntil { fixture.navigation.viewControllers.count == 3 && !restored.host.hasActiveTransition }
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(restored.flowChild?.received, ["early"])
     }
 
@@ -176,8 +189,36 @@ final class RecordCallTests: XCTestCase {
         settle(fixture, coordinator, count: 4)
     }
 
+    private func openThreeAsync(_ coordinator: CallCoordinator, _ fixture: HostFixture) async {
+        coordinator.routeToFirst(text: "one")
+        await settleAsync(fixture, coordinator, count: 2)
+        coordinator.routeToSecond(item: CallItem(id: 2, title: "two"))
+        await settleAsync(fixture, coordinator, count: 3)
+        coordinator.routeToThird(args: CallThirdArgs(count: 3, flag: true))
+        await settleAsync(fixture, coordinator, count: 4)
+    }
+
     private func markedIdentifiers(_ coordinator: CallCoordinator) -> [String] {
         coordinator.unboundHost.records.compactMap { $0.recordedCall?.identifier }
+    }
+
+    /// For async tests: pumping the run loop from inside an async body does not let the host
+    /// finish its transition, so wait by suspending instead.
+    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    private func settleAsync<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) async {
+        await waitUntil {
+            fixture.navigation.viewControllers.count == count &&
+                !coordinator.host.hasActiveTransition &&
+                fixture.navigation.transitionCoordinator == nil &&
+                fixture.navigation.topViewController?.viewIfLoaded?.window != nil
+        }
+        XCTAssertEqual(fixture.navigation.viewControllers.count, count)
     }
 
     private func settle<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) {

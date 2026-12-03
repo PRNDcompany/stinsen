@@ -450,6 +450,19 @@ final class NavigationHost {
         presentPendingRecords()
     }
 
+    /// Ids of the records this host stores, in no order. Unlike `records` this never
+    /// builds stand-ins (their ids change on every read) and never walks UIKit.
+    var storedRecordIDs: Set<UUID> {
+        Set(routeRecords.map(\.id))
+    }
+
+    /// Notes which function call opened a stored record. `records` hands out copies, so the
+    /// mark has to be written here.
+    func markCall(_ call: RecordedCall, onRecordWith id: UUID) {
+        guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
+        routeRecords[index].recordedCall = call
+    }
+
     func record(with id: UUID) -> RouteRecord? {
         routeRecords.first { $0.id == id }
     }

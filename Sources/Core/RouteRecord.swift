@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import UIKit
 
@@ -74,6 +75,10 @@ struct RouteRecord {
 
     var state: State = .pending
 
+    /// The function call that opened this screen, when the coordinator wrapped it in
+    /// `recordCall`. Set after the record is stored, so it is `var` and absent by default.
+    var recordedCall: RecordedCall?
+
     /// The child coordinator this screen shows, already unwrapped from any erasure box.
     ///
     /// Stored rather than derived because the unwrapping has to happen exactly once and
@@ -115,6 +120,13 @@ struct RouteRecord {
             self.childObject = nil
         }
     }
+}
+
+/// A coordinator function call saved with the screen it opened: the stored identifier
+/// (`"Type.routeToX(label:)"`) and the arguments, already encoded.
+struct RecordedCall {
+    let identifier: String
+    let input: Data
 }
 
 // MARK: - Erasure
