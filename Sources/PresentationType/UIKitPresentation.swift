@@ -24,7 +24,6 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
 
     public let kind: PresentationKind
 
-    @available(*, deprecated, message: "Use the present closure that accepts PresentationContext")
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping PresentHandler,
                 dismiss dismissHandler: @escaping DismissHandler,
@@ -35,7 +34,6 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
         self.kind = kind
     }
 
-    @available(*, deprecated, message: "Use the present closure that accepts PresentationContext")
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping PresentHandler,
                 kind: PresentationKind = .custom) {
