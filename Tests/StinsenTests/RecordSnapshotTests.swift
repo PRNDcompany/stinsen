@@ -136,7 +136,7 @@ final class RecordSnapshotTests: XCTestCase {
 
         let restored = SnapshotCoordinator()
         let restoredFixture = HostFixture(coordinator: restored)
-        let restoredCount = await restored.restoreRecordSnapshot(snapshot)
+        let restoredCount = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(restoredCount, 2)
         XCTAssertEqual(restoredFixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(restored.received, ["saved input", "second"])
@@ -147,7 +147,7 @@ final class RecordSnapshotTests: XCTestCase {
             .init(identifier: "SnapshotCoordinator.renamed", input: snapshot.steps[1].input)])
         let partial = SnapshotCoordinator()
         let partialFixture = HostFixture(coordinator: partial)
-        let partialCount = await partial.restoreRecordSnapshot(missing)
+        let partialCount = await partial.restoreRecordSnapshot(from: try JSONEncoder().encode(missing))
         XCTAssertEqual(partialCount, 1)
         XCTAssertEqual(partialFixture.navigation.viewControllers.count, 2)
 
@@ -155,7 +155,7 @@ final class RecordSnapshotTests: XCTestCase {
             .init(identifier: snapshot.steps[1].identifier, input: Data("wrong".utf8))])
         let decoded = SnapshotCoordinator()
         let decodedFixture = HostFixture(coordinator: decoded)
-        let decodedCount = await decoded.restoreRecordSnapshot(bad)
+        let decodedCount = await decoded.restoreRecordSnapshot(from: try JSONEncoder().encode(bad))
         XCTAssertEqual(decodedCount, 1)
         XCTAssertEqual(decodedFixture.navigation.viewControllers.count, 2)
     }
@@ -165,7 +165,7 @@ final class RecordSnapshotTests: XCTestCase {
                                         input: try JSONEncoder().encode("A"))
         let coordinator = SnapshotCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
-        let wrongVersionCount = await coordinator.restoreRecordSnapshot(.init(version: 99, steps: [entry]))
+        let wrongVersionCount = await coordinator.restoreRecordSnapshot(from: try JSONEncoder().encode(RecordSnapshot(version: 99, steps: [entry])))
         let malformedCount = await coordinator.restoreRecordSnapshot(from: Data("{".utf8))
         XCTAssertEqual(wrongVersionCount, 0)
         XCTAssertEqual(malformedCount, 0)
@@ -177,7 +177,7 @@ final class RecordSnapshotTests: XCTestCase {
         coordinator.host.transitionTimeoutForTesting = 0.05
         let entry = RecordSnapshot.Step(identifier: "SnapshotCoordinator.a",
                                         input: try JSONEncoder().encode("A"))
-        let count = await coordinator.restoreRecordSnapshot(.init(steps: [entry]))
+        let count = await coordinator.restoreRecordSnapshot(from: try JSONEncoder().encode(RecordSnapshot(steps: [entry])))
         XCTAssertEqual(count, 0)
         XCTAssertTrue(coordinator.stack.value.isEmpty)
     }
@@ -188,7 +188,8 @@ final class RecordSnapshotTests: XCTestCase {
             .init(identifier: "SnapshotCoordinator.a", input: try JSONEncoder().encode("A")),
             .init(identifier: "SnapshotCoordinator.b", input: try JSONEncoder().encode("B"))
         ])
-        let task = Task { await coordinator.restoreRecordSnapshot(snapshot) }
+        let data = try JSONEncoder().encode(snapshot)
+        let task = Task { await coordinator.restoreRecordSnapshot(from: data) }
         try? await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertTrue(coordinator.stack.value.isEmpty)
 
@@ -215,14 +216,14 @@ final class RecordSnapshotTests: XCTestCase {
 
         let restored = SnapshotCoordinator()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(snapshot)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 2)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         let restoredChild = try XCTUnwrap(restored.stack.value.first?.childObject as? SnapshotChildCoordinator)
         XCTAssertEqual(restoredChild.received, ["leaf input"])
     }
 
-    func testContextualAndLegacyPushesReplayAfterPriorArrival() async {
+    func testContextualAndLegacyPushesReplayAfterPriorArrival() async throws {
         let source = SnapshotTransitionCoordinator()
         let sourceFixture = HostFixture(coordinator: source)
         source.route(to: \.contextual, "first")
@@ -237,14 +238,14 @@ final class RecordSnapshotTests: XCTestCase {
         SnapshotTransitionLog.events = []
         let restored = SnapshotTransitionCoordinator()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(snapshot)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 2)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(SnapshotTransitionLog.events, ["contextual:false:1", "legacy:2"])
         XCTAssertEqual(restored.factoryFlags, [true, true])
     }
 
-    func testModalNavigationThenPushReplaysInOrder() async {
+    func testModalNavigationThenPushReplaysInOrder() async throws {
         let source = SnapshotModalCoordinator()
         let sourceFixture = SnapshotAppearingFixture(coordinator: source)
         await waitForAppearance(sourceFixture.base)
@@ -269,7 +270,7 @@ final class RecordSnapshotTests: XCTestCase {
         let fixture = SnapshotAppearingFixture(coordinator: restored)
         await waitForAppearance(fixture.base)
         XCTAssertTrue(fixture.base.didArrive)
-        let count = await restored.restoreRecordSnapshot(snapshot)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 2)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
         let modalNavigation = restored.stack.value.first?.viewController as? UINavigationController

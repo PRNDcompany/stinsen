@@ -35,7 +35,7 @@ final class RecordCallTests: XCTestCase {
 
         let restored = CallCoordinator()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(snapshot)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 3)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(restored.opened, ["first:one", "second:2:two", "third:3:true"])
@@ -101,7 +101,7 @@ final class RecordCallTests: XCTestCase {
 
         let restored = CallCoordinator()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(snapshot)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 4)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 5)
         XCTAssertEqual(restored.opened, ["first:one", "kp:kp", "flow:flow"])
@@ -137,7 +137,7 @@ final class RecordCallTests: XCTestCase {
 
         let restored = CallCoordinator()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(snapshot)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 1)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertEqual(restored.opened, ["first:nested"])
@@ -158,7 +158,7 @@ final class RecordCallTests: XCTestCase {
         let restored = CallCoordinator()
         restored.replayOpensChildEarly = true
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(snapshot)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 1)
         // The replay itself pushed the child's "early" leaf; the saved leaf was not pushed again.
         await waitUntil { fixture.navigation.viewControllers.count == 3 && !restored.host.hasActiveTransition }

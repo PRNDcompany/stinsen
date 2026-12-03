@@ -11,7 +11,7 @@ final class RecordRestorationPlanTests: XCTestCase {
         let fixture = RecordTabFixture(tabs: tabs)
         var candidate: RecordRestorationCandidate?
 
-        let count = await tabs.restoreRecordedLine(from: data) { value in
+        let count = await tabs.restoreRecordTabbedSnapshot(from: data) { value in
             candidate = value
             return .restoreCurrentTab
         }
@@ -32,7 +32,7 @@ final class RecordRestorationPlanTests: XCTestCase {
         let tabs = RecordTestTabs(initialTab: 1)
         let fixture = RecordTabFixture(tabs: tabs)
 
-        let count = await tabs.restoreRecordedLine(from: data)
+        let count = await tabs.restoreRecordTabbedSnapshot(from: data)
 
         XCTAssertEqual(count, 0)
         XCTAssertEqual(tabs.child.activeTab, 1)
@@ -46,7 +46,7 @@ final class RecordRestorationPlanTests: XCTestCase {
 
         let shortened = RecordTestTabs(initialTab: 0)
         let shortenedFixture = RecordTabFixture(tabs: shortened)
-        let shortenedCount = await shortened.restoreRecordedLine(from: data) { _ in .prefix(1) }
+        let shortenedCount = await shortened.restoreRecordTabbedSnapshot(from: data) { _ in .prefix(1) }
         XCTAssertEqual(shortenedCount, 1)
         XCTAssertEqual(shortenedFixture.bar.selectedIndex, 0)
         let market = try XCTUnwrap(shortened.child.allItems[0].presentable as? RecordMarketCoordinator)
@@ -54,7 +54,7 @@ final class RecordRestorationPlanTests: XCTestCase {
 
         let discarded = RecordTestTabs(initialTab: 0)
         let discardedFixture = RecordTabFixture(tabs: discarded)
-        let discardedCount = await discarded.restoreRecordedLine(from: data) { _ in .discard }
+        let discardedCount = await discarded.restoreRecordTabbedSnapshot(from: data) { _ in .discard }
         XCTAssertEqual(discardedCount, 0)
         XCTAssertEqual(discardedFixture.bar.selectedIndex, 0)
         let untouched = try XCTUnwrap(discarded.child.allItems[0].presentable as? RecordMarketCoordinator)
@@ -64,7 +64,7 @@ final class RecordRestorationPlanTests: XCTestCase {
     func testMalformedOrIncompatibleLineOpensNoScreens() async throws {
         let tabs = RecordTestTabs(initialTab: 0)
         let fixture = RecordTabFixture(tabs: tabs)
-        let malformed = await tabs.restoreRecordedLine(from: Data("{".utf8))
+        let malformed = await tabs.restoreRecordTabbedSnapshot(from: Data("{".utf8))
         let incompatible = RecordTabbedSnapshot(
             tabIdentifier: "RecordTestTabs.market",
             line: RecordSnapshot(version: 99, steps: [
@@ -72,7 +72,7 @@ final class RecordRestorationPlanTests: XCTestCase {
                       input: try JSONEncoder().encode("market"))
             ])
         )
-        let oldVersion = await tabs.restoreRecordedLine(from: try JSONEncoder().encode(incompatible))
+        let oldVersion = await tabs.restoreRecordTabbedSnapshot(from: try JSONEncoder().encode(incompatible))
         XCTAssertEqual(malformed, 0)
         XCTAssertEqual(oldVersion, 0)
         XCTAssertEqual(fixture.bar.selectedIndex, 0)
@@ -88,12 +88,12 @@ final class RecordRestorationPlanTests: XCTestCase {
         sourceMarket.route(to: \RecordMarketCoordinator.carList, "market")
         await waitForRecordedLine(sourceMarket, count: 1)
         XCTAssertEqual(sourceFixture.bar.selectedIndex, 0)
-        let saved = try XCTUnwrap(source.recordedLine())
+        let saved = try XCTUnwrap(source.recordTabbedSnapshot())
         XCTAssertEqual(saved.tabIdentifier, "RecordErasedTabs.market")
 
         let restored = RecordErasedTabs()
         let fixture = RecordTabFixture(tabs: restored)
-        let count = await restored.restoreRecordedLine(from: try JSONEncoder().encode(saved))
+        let count = await restored.restoreRecordTabbedSnapshot(from: try JSONEncoder().encode(saved))
         XCTAssertEqual(count, 1)
         XCTAssertEqual(fixture.bar.selectedIndex, 0)
         let restoredBox = try XCTUnwrap(restored.child.allItems[0].presentable as? AnyCoordinator)
@@ -110,7 +110,7 @@ final class RecordRestorationPlanTests: XCTestCase {
         market.route(to: \RecordMarketCoordinator.carDetail, "car-123")
         await waitForRecordedLine(market, count: 2)
         XCTAssertEqual(fixture.bar.selectedIndex, 0)
-        let saved = try XCTUnwrap(tabs.recordedLine())
+        let saved = try XCTUnwrap(tabs.recordTabbedSnapshot())
         XCTAssertEqual(saved.tabIdentifier, "RecordTestTabs.market")
         XCTAssertEqual(saved.line.steps.map(\.identifier),
                        ["RecordMarketCoordinator.carList", "RecordMarketCoordinator.carDetail"])

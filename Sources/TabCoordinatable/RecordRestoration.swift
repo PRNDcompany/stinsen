@@ -23,7 +23,7 @@ public enum RecordRestorationPlan {
 @MainActor
 public extension TabCoordinatable {
     /// Captures only the selected declared tab and its registered, visible route line.
-    func recordedLine() -> RecordTabbedSnapshot? {
+    func recordTabbedSnapshot() -> RecordTabbedSnapshot? {
         if child.allItems == nil { setupAllTabs() }
         guard let selected = recordTab(at: child.activeTab) else { return nil }
         let line = selected.provider.recordSnapshot()
@@ -33,7 +33,7 @@ public extension TabCoordinatable {
 
     /// Applies the app's plan after the app has chosen its normal initial tab.
     /// With no plan, a saved line under another tab opens no screens.
-    func restoreRecordedLine(
+    func restoreRecordTabbedSnapshot(
         from data: Data,
         plan: (RecordRestorationCandidate) -> RecordRestorationPlan = { _ in .restoreCurrentTab }
     ) async -> Int {
@@ -68,7 +68,8 @@ public extension TabCoordinatable {
                                                                             remaining: &remaining))
         }
 
-        return await selected.provider.restoreRecordSnapshot(line)
+        guard let data = try? JSONEncoder().encode(line) else { return 0 }
+        return await selected.provider.restoreRecordSnapshot(from: data)
     }
 }
 

@@ -33,20 +33,12 @@ public extension RecordRouteProviding {
         RecordSnapshot(steps: snapshotLine().steps)
     }
 
-    /// Reads a scene payload. An unknown format or malformed payload opens no screens.
+    /// Reads a scene payload, then reopens its saved routes in order, waiting for each screen
+    /// to arrive before the next. An unknown format or malformed payload opens no screens.
     func restoreRecordSnapshot(from data: Data) async -> Int {
         let routes = resolvedRecordRoutes()
         guard let snapshot = try? JSONDecoder().decode(RecordSnapshot.self, from: data),
               snapshot.version == RecordSnapshot.currentVersion else { return 0 }
-        return await restoreLine(snapshot.steps, routes: routes).count
-    }
-
-    /// Reopens saved routes in order, waiting for each screen to arrive before the next.
-    func restoreRecordSnapshot(_ snapshot: RecordSnapshot) async -> Int {
-        // Resolve even for an empty or incompatible snapshot so registration misuse is
-        // diagnosed at the restoration entry point.
-        let routes = resolvedRecordRoutes()
-        guard snapshot.version == RecordSnapshot.currentVersion else { return 0 }
         return await restoreLine(snapshot.steps, routes: routes).count
     }
 
