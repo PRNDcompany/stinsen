@@ -136,6 +136,7 @@ public struct AnyPresentationType: PresentationType {
 
 extension AnyPresentationType {
     /// Create an AnyPresentationType directly with closures.
+    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
@@ -146,6 +147,7 @@ extension AnyPresentationType {
     }
 
     /// Create an AnyPresentationType with closures (default dismiss behavior).
+    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,

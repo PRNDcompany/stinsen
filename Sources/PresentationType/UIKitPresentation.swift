@@ -24,6 +24,7 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
 
     public let kind: PresentationKind
 
+    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping PresentHandler,
                 dismiss dismissHandler: @escaping DismissHandler,
@@ -34,6 +35,7 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
         self.kind = kind
     }
 
+    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping PresentHandler,
                 kind: PresentationKind = .custom) {
