@@ -42,7 +42,8 @@ public extension RecordRouteProviding {
         return await restoreLine(snapshot.steps, routes: routes).count
     }
 
-    /// True while a saved route's factory or presentation is running. It is intended for
+    /// True only while a saved route's factory is running, not while its screen arrives. A
+    /// presentation learns the same fact from its own `PresentationContext`. It is intended for
     /// app logging and event attribution; factories should fetch their data normally.
     var isRestoring: Bool { unboundHost.restorationContext?.isRestoring == true }
 }
@@ -100,22 +101,20 @@ private extension RecordRouteProviding {
             let before = host.storedRecordIDs
             host.restorationContext = PresentationContext(animated: false, isRestoring: true)
             let outcome = route.entry.reopen(self, step.input)
-            if case .failed = outcome {
-                host.restorationContext = nil
-                return (restored, false)
-            }
+            // Off as soon as reopen returns: the record already holds its context, and a route
+            // that arrives while we wait below must get the normal one.
+            host.restorationContext = nil
+            if case .failed = outcome { return (restored, false) }
             let added = host.storedRecordIDs.subtracting(before)
             guard let record = host.records.first(where: {
                 added.contains($0.id) && route.matches($0)
             }) else {
-                host.restorationContext = nil
                 return (restored, false)
             }
             // A replayed call can open its child's screens itself; those are not opened twice.
             let childAlreadyOpened = (record.childObject as? any RecordRouteProviding)
                 .map { !$0.unboundHost.storedRecordIDs.isEmpty } ?? false
             let arrived = await host.waitForArrival(of: record.id)
-            host.restorationContext = nil
             guard arrived else {
                 host.discardPendingRecord(with: record.id)
                 return (restored, false)
