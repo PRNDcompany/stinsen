@@ -13,11 +13,9 @@ public struct RecordRestorationCandidate {
     public let screenIdentifiers: [String]
 }
 
-/// The app can keep its selected tab, choose another declared tab, shorten the line,
-/// or discard it. A tab choice is a typed key path rather than an app-authored name.
+/// The app, having chosen its tab, can keep the saved line, shorten it, or discard it.
 public enum RecordRestorationPlan<Tabs: TabCoordinatable> {
     case restoreCurrentTab
-    case selectTab(PartialKeyPath<Tabs>)
     case prefix(Int)
     case discard
 }
@@ -68,16 +66,6 @@ public extension TabCoordinatable {
             line = RecordSnapshot(version: saved.line.version,
                                   steps: RecordRestorationCandidate.prefix(saved.line.steps,
                                                                             remaining: &remaining))
-        case .selectTab(let route):
-            guard let index = child.startingItems.firstIndex(where: { $0 == route }),
-                  let target = recordTab(at: index) else { return 0 }
-            child.activeTab = index
-            // A tab bar can switch its model before UIKit attaches the selected
-            // coordinator's view. Its parent already has a window, so the navigation
-            // host's general anchor check can pass while this tab is still offscreen.
-            guard await waitForSelectedTab(target.provider) else { return 0 }
-            selected = target
-            line = saved.line
         }
 
         return await selected.provider.restoreRecordSnapshot(line)
@@ -112,15 +100,6 @@ extension TabRoute: RecordTabWrapperIdentity {
 
 @MainActor
 private extension TabCoordinatable {
-    func waitForSelectedTab(_ provider: any RecordRouteProviding) async -> Bool {
-        let deadline = Date().addingTimeInterval(NavigationHost.transitionTimeout * 2)
-        while !Task.isCancelled && Date() < deadline {
-            if provider.host.base?.viewIfLoaded?.window != nil { return true }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        return false
-    }
-
     func recordTab(at index: Int) -> (identifier: String, provider: any RecordRouteProviding)? {
         guard let items = child.allItems, items.indices.contains(index),
               child.startingItems.indices.contains(index),

@@ -41,22 +41,6 @@ final class RecordRestorationPlanTests: XCTestCase {
         XCTAssertTrue(market.received.isEmpty)
     }
 
-    func testPlanCanChooseTypedMarketTabThenRestoreItsLine() async throws {
-        let data = try await savedMarketLine()
-        let tabs = RecordTestTabs(initialTab: 1)
-        let fixture = RecordTabFixture(tabs: tabs)
-
-        let count = await tabs.restoreRecordedLine(from: data) { _ in
-            .selectTab(\RecordTestTabs.market)
-        }
-
-        XCTAssertEqual(count, 2)
-        XCTAssertEqual(tabs.child.activeTab, 0)
-        XCTAssertEqual(fixture.bar.selectedIndex, 0)
-        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RecordMarketCoordinator)
-        XCTAssertEqual(market.received, ["market", "car-123"])
-    }
-
     func testPlanCanStopBeforeSecondScreenOrDiscard() async throws {
         let data = try await savedMarketLine()
 
