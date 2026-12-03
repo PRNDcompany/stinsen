@@ -33,6 +33,7 @@ public struct Presentation: RouteType {
 }
 
 public struct Transition<T: NavigationCoordinatable, U: RouteType, Input, Output: ViewPresentable>: NavigationOutputable {
+    let identity = UUID()
     let type: U
     let closure: ((T) -> ((Input) -> Output))
 

@@ -9,35 +9,38 @@ import SwiftUI
 
 
 
-public struct UIKitPresentation<ViewController: UIViewController>: PresentationType {
+public struct UIKitPresentation<ViewController: UIViewController>: ContextualPresentationType {
 
 
     public typealias MakeUIViewControllerHandler = (_ content: AnyView, _ dismissHandler: @escaping () -> Void) -> ViewController
     public typealias DismissHandler = (_ viewController: UIViewController) -> Void
     public typealias PresentHandler = (_ parent: UIViewController, _ viewController: ViewController) -> Void
+    public typealias ContextualPresentHandler = (_ parent: UIViewController, _ viewController: ViewController, _ context: PresentationContext) -> Void
 
 
     var makeUIViewController: MakeUIViewControllerHandler
-    var presentHandler: PresentHandler
+    var presentHandler: ContextualPresentHandler
     var dismissHandler: DismissHandler
 
     public let kind: PresentationKind
 
+    @available(*, deprecated, message: "Use the present closure that accepts PresentationContext")
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping PresentHandler,
                 dismiss dismissHandler: @escaping DismissHandler,
                 kind: PresentationKind = .custom) {
         self.makeUIViewController = makeUIViewController
-        self.presentHandler = presentHandler
+        self.presentHandler = { parent, content, _ in presentHandler(parent, content) }
         self.dismissHandler = dismissHandler
         self.kind = kind
     }
 
+    @available(*, deprecated, message: "Use the present closure that accepts PresentationContext")
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping PresentHandler,
                 kind: PresentationKind = .custom) {
         self.makeUIViewController = makeUIViewController
-        self.presentHandler = presentHandler
+        self.presentHandler = { parent, content, _ in presentHandler(parent, content) }
         self.kind = kind
         self.dismissHandler = { viewController in
             // `> 1`, not `> 2`: a root plus this one screen already means there is
@@ -55,6 +58,34 @@ public struct UIKitPresentation<ViewController: UIViewController>: PresentationT
                     viewController.dismiss(animated: true)
                 }
             }
+        }
+    }
+
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping ContextualPresentHandler,
+                dismiss dismissHandler: @escaping DismissHandler,
+                kind: PresentationKind = .custom) {
+        self.makeUIViewController = makeUIViewController
+        self.presentHandler = presentHandler
+        self.dismissHandler = dismissHandler
+        self.kind = kind
+    }
+
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping ContextualPresentHandler,
+                kind: PresentationKind = .custom) {
+        self.init(make: makeUIViewController, present: presentHandler,
+                  dismiss: Self.defaultDismiss, kind: kind)
+    }
+
+    private static func defaultDismiss(_ viewController: UIViewController) {
+        if let navigationController = viewController.navigationController,
+           navigationController.viewControllers.count > 1 {
+            navigationController.popViewController(animated: true)
+        } else if viewController.presentedViewController != nil {
+            viewController.presentingViewController?.dismiss(animated: true)
+        } else {
+            viewController.dismiss(animated: true)
         }
     }
 
@@ -84,6 +115,13 @@ public struct UIKitPresentation<ViewController: UIViewController>: PresentationT
     ///   inferred — see the note below. Kept in the signature because it is a public
     ///   protocol requirement and removing it would break every conformer.
     public func presented(parent: UIViewController, content: UIViewController, onAppeared: @escaping () -> Void, onDismissed: @escaping () -> Void) {
+        presented(parent: parent, content: content, context: PresentationContext(),
+                  onAppeared: onAppeared, onDismissed: onDismissed)
+    }
+
+    func presented(parent: UIViewController, content: UIViewController,
+                   context: PresentationContext,
+                   onAppeared: @escaping () -> Void, onDismissed: @escaping () -> Void) {
         // `onDismissed` used to be driven by an associated object whose `deinit` fired
         // it. That was the only way to notice a screen going away before the coordinator
         // could ask UIKit — but it depended on ARC: it arrived whenever the view
@@ -105,7 +143,8 @@ public struct UIKitPresentation<ViewController: UIViewController>: PresentationT
         }
         presentHandler(
             parent,
-            typedContent
+            typedContent,
+            context
         )
 
         // A run loop hop, not a transition completion — the accurate signal is the

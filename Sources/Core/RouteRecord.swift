@@ -65,6 +65,7 @@ struct RouteRecord {
 
     let content: Screen
     let presentation: AnyPresentationType
+    let presentationContext: PresentationContext
 
     /// Runs when this screen goes away, exactly once, whichever path removed it.
     var onDismiss: (() -> Void)?
@@ -98,6 +99,7 @@ struct RouteRecord {
         input: Any?,
         content: StackItemContent,
         presentation: AnyPresentationType,
+        presentationContext: PresentationContext = PresentationContext(),
         onDismiss: (() -> Void)? = nil
     ) {
         self.route = route
@@ -105,6 +107,7 @@ struct RouteRecord {
         self.input = input
         self.content = content
         self.presentation = presentation
+        self.presentationContext = presentationContext
         self.onDismiss = onDismiss
         if case .coordinator(let coordinator) = content {
             self.childObject = coordinatorInstance(coordinator)

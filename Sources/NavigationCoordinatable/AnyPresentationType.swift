@@ -78,6 +78,7 @@ public struct AnyPresentationType: PresentationType {
     /// Where the core puts the screen. Set by the initialisers alone, never by the app,
     /// and kept through re-erasure — see `init(_:)`.
     private(set) var target: PresentationTarget = .frontmostScreen
+    private(set) var contextualPush: ((UINavigationController, UIViewController, PresentationContext) -> Bool)?
 
     public init(_ presentationType: PresentationType) {
         // Erasing something already erased returns it unchanged rather than nesting.
@@ -113,6 +114,19 @@ public struct AnyPresentationType: PresentationType {
                                    onAppeared: onAppeared, onDismissed: onDismissed)
     }
 
+    func presented(parent: UIViewController, content: UIViewController,
+                   context: PresentationContext,
+                   onAppeared: @escaping () -> Void,
+                   onDismissed: @escaping () -> Void) {
+        if let contextual = presentationType as? ContextualPresentationType {
+            contextual.presented(parent: parent, content: content, context: context,
+                                 onAppeared: onAppeared, onDismissed: onDismissed)
+        } else {
+            presented(parent: parent, content: content,
+                      onAppeared: onAppeared, onDismissed: onDismissed)
+        }
+    }
+
     public func dismissed(viewController: UIViewController) {
         presentationType.dismissed(viewController: viewController)
     }
@@ -122,6 +136,7 @@ public struct AnyPresentationType: PresentationType {
 
 extension AnyPresentationType {
     /// Create an AnyPresentationType directly with closures.
+    @available(*, deprecated, message: "Use the present closure that accepts PresentationContext")
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
@@ -132,9 +147,27 @@ extension AnyPresentationType {
     }
 
     /// Create an AnyPresentationType with closures (default dismiss behavior).
+    @available(*, deprecated, message: "Use the present closure that accepts PresentationContext")
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
+        kind: PresentationKind = .custom
+    ) {
+        self.init(UIKitPresentation(make: make, present: present, kind: kind))
+    }
+
+    public init<VC: UIViewController>(
+        make: @escaping (AnyView, @escaping () -> Void) -> VC,
+        present: @escaping (UIViewController, VC, PresentationContext) -> Void,
+        dismiss: @escaping (UIViewController) -> Void,
+        kind: PresentationKind = .custom
+    ) {
+        self.init(UIKitPresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+    }
+
+    public init<VC: UIViewController>(
+        make: @escaping (AnyView, @escaping () -> Void) -> VC,
+        present: @escaping (UIViewController, VC, PresentationContext) -> Void,
         kind: PresentationKind = .custom
     ) {
         self.init(UIKitPresentation(make: make, present: present, kind: kind))
@@ -186,6 +219,34 @@ extension AnyPresentationType {
             return true
         })
     }
+
+    public init<VC: UIViewController>(
+        make: @escaping (AnyView, @escaping () -> Void) -> VC,
+        push: @escaping (_ navigationController: UINavigationController, _ viewController: VC, _ context: PresentationContext) -> Void,
+        dismiss: @escaping (UIViewController) -> Void
+    ) {
+        self.init(UIKitPresentation(
+            make: make,
+            present: { _, _, _ in
+                PresentationMisuse.report("Stinsen: a push-shaped presentation was asked to present")
+            },
+            dismiss: dismiss,
+            kind: .push
+        ))
+        target = .navigationContainer(push: { navigationController, viewController in
+            guard let typedViewController = viewController as? VC else { return false }
+            push(navigationController, typedViewController, PresentationContext())
+            return true
+        })
+        contextualPush = { navigationController, viewController, context in
+            guard let typedViewController = viewController as? VC else {
+                PresentationMisuse.report("Stinsen: a push-shaped presentation received the wrong view controller type")
+                return false
+            }
+            push(navigationController, typedViewController, context)
+            return true
+        }
+    }
 }
 
 // MARK: - Standard Presentation Types
@@ -206,13 +267,15 @@ extension AnyPresentationType {
     /// is ours to collapse.
     private static func builtIn(
         make: @escaping (AnyView, @escaping () -> Void) -> UIViewController,
-        present: @escaping (UIViewController, UIViewController) -> Void,
+        present: @escaping (UIViewController, UIViewController, PresentationContext) -> Void,
         kind: PresentationKind,
-        target: PresentationTarget = .frontmostScreen
+        target: PresentationTarget = .frontmostScreen,
+        contextualPush: ((UINavigationController, UIViewController, PresentationContext) -> Bool)? = nil
     ) -> AnyPresentationType {
         var presentation = AnyPresentationType(make: make, present: present, kind: kind)
         presentation.isBuiltIn = true
         presentation.target = target
+        presentation.contextualPush = contextualPush
         return presentation
     }
 
@@ -225,7 +288,7 @@ extension AnyPresentationType {
     public static var push: AnyPresentationType {
         builtIn(
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-            present: { _, viewController in
+            present: { _, viewController, _ in
                 PresentationMisuse.report("""
                     Stinsen: the built-in .push was asked to `present` \(type(of: viewController)) \
                     from a parent screen. It pushes onto a navigation controller the core \
@@ -237,7 +300,11 @@ extension AnyPresentationType {
             target: .navigationContainer(push: { navigationController, viewController in
                 navigationController.pushViewController(viewController, animated: true)
                 return true
-            })
+            }),
+            contextualPush: { navigationController, viewController, context in
+                navigationController.pushViewController(viewController, animated: context.animated)
+                return true
+            }
         )
     }
 
@@ -245,8 +312,8 @@ extension AnyPresentationType {
     public static var modal: AnyPresentationType {
         builtIn(
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-            present: { parent, viewController in
-                parent.present(viewController, animated: true)
+            present: { parent, viewController, context in
+                parent.present(viewController, animated: context.animated)
             },
             kind: .modal
         )
@@ -260,9 +327,9 @@ extension AnyPresentationType {
                 vc.modalPresentationStyle = .fullScreen
                 return vc
             },
-            present: { parent, viewController in
+            present: { parent, viewController, context in
                 viewController.modalPresentationStyle = .fullScreen
-                parent.present(viewController, animated: true)
+                parent.present(viewController, animated: context.animated)
             },
             kind: .fullScreen
         )

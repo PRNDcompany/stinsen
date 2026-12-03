@@ -439,6 +439,7 @@ public extension NavigationCoordinatable {
                 input: input,
                 content: content,
                 presentation: AnyPresentationType(presentation),
+                presentationContext: host.restorationContext ?? PresentationContext(),
                 onDismiss: onDismiss
             )
         )

@@ -42,6 +42,9 @@ final class NavigationHost {
     /// order goes through `records`.
     private var routeRecords: [RouteRecord] = []
 
+    /// Set only while a saved route's factory runs. The record keeps the resulting context.
+    var restorationContext: PresentationContext?
+
     /// This coordinator's screens in the order UIKit holds them, back-most first.
     ///
     /// The order is read from the view controller hierarchy (`ScreenChain`) on every call,
@@ -134,6 +137,8 @@ final class NavigationHost {
     /// A token rather than a flag, so a completion that arrives after its transition has
     /// already been superseded cannot release someone else's.
     private var transitionToken: UUID?
+
+    var hasActiveTransition: Bool { transitionToken != nil }
 
     /// The screen whose arrival ends the current transition.
     private weak var transitionScreen: UIViewController?
@@ -445,6 +450,40 @@ final class NavigationHost {
         presentPendingRecords()
     }
 
+    func record(with id: UUID) -> RouteRecord? {
+        routeRecords.first { $0.id == id }
+    }
+
+    func discardPendingRecord(with id: UUID) {
+        guard let index = routeRecords.firstIndex(where: { $0.id == id }),
+              routeRecords[index].state == .pending else { return }
+        release([routeRecords.remove(at: index)])
+    }
+
+    func waitForBase() async -> Bool {
+        let deadline = Date().addingTimeInterval(transitionTimeoutForTesting * 2)
+        while !Task.isCancelled && Date() < deadline {
+            // A push removes the covered root's view from the window while its
+            // navigation container remains visible and can present the next route.
+            if base?.viewIfLoaded?.window != nil ||
+                base?.navigationController?.viewIfLoaded?.window != nil ||
+                base?.parent?.viewIfLoaded?.window != nil { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return false
+    }
+
+    func waitForArrival(of id: UUID) async -> Bool {
+        let deadline = Date().addingTimeInterval(transitionTimeoutForTesting * 2)
+        while !Task.isCancelled && Date() < deadline {
+            guard let record = record(with: id) else { return false }
+            if record.state == .live, record.viewController?.isAttachedToHierarchy == true,
+               transitionRecordID != id { return true }
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+        return false
+    }
+
     private func presentPendingRecords() {
         guard base != nil else { return }
         // Index-based because presenting mutates the record in place, and because a
@@ -573,7 +612,12 @@ final class NavigationHost {
                 // Handled: the verdict is in, and the queue waits for it to be carried out.
                 return true
             }
-            push = { pushOntoContainer(navigationContainer, $0) }
+            push = { viewController in
+                if let contextualPush = record.presentation.contextualPush {
+                    return contextualPush(navigationContainer, viewController, record.presentationContext)
+                }
+                return pushOntoContainer(navigationContainer, viewController)
+            }
         }
 
         // A view controller the app supplied is presented as it is; only SwiftUI content
@@ -629,6 +673,7 @@ final class NavigationHost {
             record.presentation.presented(
                 parent: context,
                 content: viewController,
+                context: record.presentationContext,
                 onAppeared: { [weak self] in self?.markLive(id) },
                 // The built-in presentations no longer call this, and a custom one is not
                 // required to. Disappearance is observed by the probe and re-derived by
