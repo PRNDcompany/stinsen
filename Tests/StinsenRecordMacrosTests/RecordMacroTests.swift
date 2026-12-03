@@ -1,3 +1,4 @@
+#if canImport(StinsenRecordMacros)
 import SwiftSyntaxMacros
 import SwiftSyntaxMacrosTestSupport
 import XCTest
@@ -771,3 +772,4 @@ final class RecordMacroTests: XCTestCase {
         )
     }
 }
+#endif
