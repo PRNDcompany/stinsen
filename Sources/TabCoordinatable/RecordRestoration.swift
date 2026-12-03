@@ -14,7 +14,7 @@ public struct RecordRestorationCandidate {
 }
 
 /// The app, having chosen its tab, can keep the saved line, shorten it, or discard it.
-public enum RecordRestorationPlan<Tabs: TabCoordinatable> {
+public enum RecordRestorationPlan {
     case restoreCurrentTab
     case prefix(Int)
     case discard
@@ -35,7 +35,7 @@ public extension TabCoordinatable {
     /// With no plan, a saved line under another tab opens no screens.
     func restoreRecordedLine(
         from data: Data,
-        plan: (RecordRestorationCandidate) -> RecordRestorationPlan<Self> = { _ in .restoreCurrentTab }
+        plan: (RecordRestorationCandidate) -> RecordRestorationPlan = { _ in .restoreCurrentTab }
     ) async -> Int {
         guard let saved = try? JSONDecoder().decode(RecordTabbedSnapshot.self, from: data),
               saved.line.version == RecordSnapshot.currentVersion else { return 0 }
