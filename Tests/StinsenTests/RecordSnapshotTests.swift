@@ -25,7 +25,7 @@ final class RecordSnapshotTests: XCTestCase {
         await waitForArrival(coordinator)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier),
-                       ["SnapshotCoordinator.a", "SnapshotCoordinator.b"])
+                       ["a", "b"])
     }
 
     func testCurrentUIKitLineAndUnrecordedBoundary() throws {
@@ -41,7 +41,7 @@ final class RecordSnapshotTests: XCTestCase {
         settle(fixture, coordinator: coordinator, count: 5)
 
         XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier),
-                       ["SnapshotCoordinator.a", "SnapshotCoordinator.b"])
+                       ["a", "b"])
 
         fixture.navigation.popViewController(animated: false)
         fixture.navigation.popViewController(animated: false)
@@ -49,7 +49,7 @@ final class RecordSnapshotTests: XCTestCase {
         coordinator.route(to: \.d, "D")
         settle(fixture, coordinator: coordinator, count: 4)
         XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier),
-                       ["SnapshotCoordinator.a", "SnapshotCoordinator.b", "SnapshotCoordinator.d"])
+                       ["a", "b", "d"])
     }
 
     func testGrandchildAppearsOnceInSnapshot() throws {
@@ -65,12 +65,12 @@ final class RecordSnapshotTests: XCTestCase {
         settle(fixture, coordinator: grandchild, count: 4)
 
         let snapshot = coordinator.recordSnapshot()
-        XCTAssertEqual(snapshot.steps.map(\.identifier), ["SnapshotCoordinator.child"])
+        XCTAssertEqual(snapshot.steps.map(\.identifier), ["child"])
         guard snapshot.steps.count == 1 else { return }
-        XCTAssertEqual(snapshot.steps[0].children.map(\.identifier), ["SnapshotChildCoordinator.grandchild"])
+        XCTAssertEqual(snapshot.steps[0].children.map(\.identifier), ["grandchild"])
         guard snapshot.steps[0].children.count == 1 else { return }
         XCTAssertEqual(snapshot.steps[0].children[0].children.map(\.identifier),
-                       ["SnapshotGrandchildCoordinator.leaf"])
+                       ["leaf"])
     }
 
     func testVoidAndImperativeRoutesEndSnapshot() {
@@ -82,7 +82,7 @@ final class RecordSnapshotTests: XCTestCase {
         settle(voidFixture, coordinator: voidCoordinator, count: 3)
         voidCoordinator.route(to: \.d, "D")
         settle(voidFixture, coordinator: voidCoordinator, count: 4)
-        XCTAssertEqual(voidCoordinator.recordSnapshot().steps.map(\.identifier), ["SnapshotCoordinator.a"])
+        XCTAssertEqual(voidCoordinator.recordSnapshot().steps.map(\.identifier), ["a"])
 
         let imperativeCoordinator = SnapshotCoordinator()
         let imperativeFixture = HostFixture(coordinator: imperativeCoordinator)
@@ -93,7 +93,7 @@ final class RecordSnapshotTests: XCTestCase {
         imperativeCoordinator.route(to: \.d, "D")
         settle(imperativeFixture, coordinator: imperativeCoordinator, count: 4)
         XCTAssertEqual(imperativeCoordinator.recordSnapshot().steps.map(\.identifier),
-                       ["SnapshotCoordinator.a"])
+                       ["a"])
 
         let externalCoordinator = SnapshotCoordinator()
         let externalFixture = HostFixture(coordinator: externalCoordinator)
@@ -102,7 +102,7 @@ final class RecordSnapshotTests: XCTestCase {
         externalFixture.navigation.pushViewController(UIViewController(), animated: false)
         externalFixture.settle(until: { externalFixture.navigation.viewControllers.count == 3 })
         XCTAssertEqual(externalCoordinator.recordSnapshot().steps.map(\.identifier),
-                       ["SnapshotCoordinator.a"])
+                       ["a"])
     }
 
     func testUnrecordedChildEndsParentLine() throws {
@@ -117,7 +117,7 @@ final class RecordSnapshotTests: XCTestCase {
         settle(fixture, coordinator: coordinator, count: 4)
 
         let snapshot = coordinator.recordSnapshot()
-        XCTAssertEqual(snapshot.steps.map(\.identifier), ["SnapshotCoordinator.child"])
+        XCTAssertEqual(snapshot.steps.map(\.identifier), ["child"])
         XCTAssertEqual(snapshot.steps.first?.children.count, 0)
     }
 
@@ -144,7 +144,7 @@ final class RecordSnapshotTests: XCTestCase {
         XCTAssertEqual(restored.stack.currentRouteKey, .declared(\SnapshotCoordinator.b))
 
         let missing = RecordSnapshot(steps: [snapshot.steps[0],
-            .init(identifier: "SnapshotCoordinator.renamed", input: snapshot.steps[1].input)])
+            .init(identifier: "renamed", input: snapshot.steps[1].input)])
         let partial = SnapshotCoordinator()
         let partialFixture = HostFixture(coordinator: partial)
         let partialCount = await partial.restoreRecordSnapshot(from: try JSONEncoder().encode(missing))
@@ -161,7 +161,7 @@ final class RecordSnapshotTests: XCTestCase {
     }
 
     func testRejectsVersionAndMalformedPayloadBeforeOpening() async throws {
-        let entry = RecordSnapshot.Step(identifier: "SnapshotCoordinator.a",
+        let entry = RecordSnapshot.Step(identifier: "a",
                                         input: try JSONEncoder().encode("A"))
         let coordinator = SnapshotCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
@@ -175,7 +175,7 @@ final class RecordSnapshotTests: XCTestCase {
     func testUnboundRestoreEndsWithoutLeavingPendingScreen() async throws {
         let coordinator = SnapshotCoordinator()
         coordinator.host.transitionTimeoutForTesting = 0.05
-        let entry = RecordSnapshot.Step(identifier: "SnapshotCoordinator.a",
+        let entry = RecordSnapshot.Step(identifier: "a",
                                         input: try JSONEncoder().encode("A"))
         let count = await coordinator.restoreRecordSnapshot(from: try JSONEncoder().encode(RecordSnapshot(steps: [entry])))
         XCTAssertEqual(count, 0)
@@ -185,8 +185,8 @@ final class RecordSnapshotTests: XCTestCase {
     func testRestoreStartedBeforeWindowAttachResumesAfterAnchorAppears() async throws {
         let coordinator = SnapshotCoordinator()
         let snapshot = RecordSnapshot(steps: [
-            .init(identifier: "SnapshotCoordinator.a", input: try JSONEncoder().encode("A")),
-            .init(identifier: "SnapshotCoordinator.b", input: try JSONEncoder().encode("B"))
+            .init(identifier: "a", input: try JSONEncoder().encode("A")),
+            .init(identifier: "b", input: try JSONEncoder().encode("B"))
         ])
         let data = try JSONEncoder().encode(snapshot)
         let task = Task { await coordinator.restoreRecordSnapshot(from: data) }
@@ -211,8 +211,8 @@ final class RecordSnapshotTests: XCTestCase {
         await waitForArrival(child)
         XCTAssertTrue(child.stack.value.first?.viewController?.isAttachedToHierarchy == true)
         let snapshot = source.recordSnapshot()
-        XCTAssertEqual(snapshot.steps.map(\.identifier), ["SnapshotCoordinator.child"])
-        XCTAssertEqual(snapshot.steps.first?.children.map(\.identifier), ["SnapshotChildCoordinator.leaf"])
+        XCTAssertEqual(snapshot.steps.map(\.identifier), ["child"])
+        XCTAssertEqual(snapshot.steps.first?.children.map(\.identifier), ["leaf"])
 
         let restored = SnapshotCoordinator()
         let fixture = HostFixture(coordinator: restored)
@@ -263,7 +263,7 @@ final class RecordSnapshotTests: XCTestCase {
         let snapshot = source.recordSnapshot()
         XCTAssertEqual(sourceModal?.viewControllers.count, 2)
         XCTAssertEqual(snapshot.steps.map(\.identifier),
-                       ["SnapshotModalCoordinator.modal", "SnapshotModalCoordinator.pushed"])
+                       ["modal", "pushed"])
         XCTAssertEqual(sourceFixture.navigation.viewControllers.count, 1)
 
         let restored = SnapshotModalCoordinator()

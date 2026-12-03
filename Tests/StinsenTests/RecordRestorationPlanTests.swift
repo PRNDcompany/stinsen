@@ -19,9 +19,9 @@ final class RecordRestorationPlanTests: XCTestCase {
         XCTAssertEqual(count, 2)
         XCTAssertEqual(tabs.child.activeTab, 0)
         XCTAssertEqual((fixture.bar.selectedIndex), 0)
-        XCTAssertEqual(candidate?.savedTabIdentifier, "RecordTestTabs.market")
+        XCTAssertEqual(candidate?.savedTabIdentifier, "market")
         XCTAssertEqual(candidate?.screenIdentifiers,
-                       ["RecordMarketCoordinator.carList", "RecordMarketCoordinator.carDetail"])
+                       ["carList", "carDetail"])
         let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RecordMarketCoordinator)
         XCTAssertEqual(market.received, ["market", "car-123"])
         XCTAssertEqual(market.recordSnapshot().steps.count, 2)
@@ -66,9 +66,9 @@ final class RecordRestorationPlanTests: XCTestCase {
         let fixture = RecordTabFixture(tabs: tabs)
         let malformed = await tabs.restoreRecordTabbedSnapshot(from: Data("{".utf8))
         let incompatible = RecordTabbedSnapshot(
-            tabIdentifier: "RecordTestTabs.market",
+            tabIdentifier: "market",
             line: RecordSnapshot(version: 99, steps: [
-                .init(identifier: "RecordMarketCoordinator.carList",
+                .init(identifier: "carList",
                       input: try JSONEncoder().encode("market"))
             ])
         )
@@ -89,7 +89,7 @@ final class RecordRestorationPlanTests: XCTestCase {
         await waitForRecordedLine(sourceMarket, count: 1)
         XCTAssertEqual(sourceFixture.bar.selectedIndex, 0)
         let saved = try XCTUnwrap(source.recordTabbedSnapshot())
-        XCTAssertEqual(saved.tabIdentifier, "RecordErasedTabs.market")
+        XCTAssertEqual(saved.tabIdentifier, "market")
 
         let restored = RecordErasedTabs()
         let fixture = RecordTabFixture(tabs: restored)
@@ -111,9 +111,9 @@ final class RecordRestorationPlanTests: XCTestCase {
         await waitForRecordedLine(market, count: 2)
         XCTAssertEqual(fixture.bar.selectedIndex, 0)
         let saved = try XCTUnwrap(tabs.recordTabbedSnapshot())
-        XCTAssertEqual(saved.tabIdentifier, "RecordTestTabs.market")
+        XCTAssertEqual(saved.tabIdentifier, "market")
         XCTAssertEqual(saved.line.steps.map(\.identifier),
-                       ["RecordMarketCoordinator.carList", "RecordMarketCoordinator.carDetail"])
+                       ["carList", "carDetail"])
         return try JSONEncoder().encode(saved)
     }
 

@@ -8,7 +8,7 @@ public extension NavigationCoordinatable {
     ///
     /// `name` is the function name with its argument labels, like Swift's `#function`
     /// (`"routeToFilter(type:meta:)"`), so overloads stay apart. The saved identifier is
-    /// `"<coordinator type>.<name>"`.
+    /// `name` itself, without the coordinator's type name.
     ///
     /// The call is saved only when the body leaves exactly one new screen in this
     /// coordinator's own stack. A body that opens none, several, or opens its screen through
@@ -44,7 +44,7 @@ public extension NavigationCoordinatable {
             return result
         }
         host.markCall(
-            RecordedCall(identifier: "\(String(describing: type(of: self))).\(name)", input: input),
+            RecordedCall(identifier: name, input: input),
             onRecordWith: id
         )
         return result

@@ -14,7 +14,7 @@ final class RecordRouteSeamTests: XCTestCase {
     func testCoordinatorRegistrationUsesPropertyNameAndKeepsDeclaredRoute() throws {
         let coordinator = TestNavigationCoordinator()
         let entry = try XCTUnwrap(coordinator.resolvedRecordRoutes().only)
-        XCTAssertEqual(entry.identifier, "TestNavigationCoordinator.detailWithInput")
+        XCTAssertEqual(entry.identifier, "detailWithInput")
         XCTAssertEqual(entry.route, .declared(\TestNavigationCoordinator.detailWithInput))
 
         let input = try XCTUnwrap(entry.entry.encodeInput("saved"))

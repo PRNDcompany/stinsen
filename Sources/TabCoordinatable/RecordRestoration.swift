@@ -108,7 +108,7 @@ private extension TabCoordinatable {
               let content = self[keyPath: route] as? RecordTabContentIdentity,
               let name = recordTabName(for: content),
               let provider = recordProvider(items[index].presentable) else { return nil }
-        return ("\(String(describing: type(of: self))).\(name)", provider)
+        return (name, provider)
     }
 
     func recordTabName(for content: RecordTabContentIdentity) -> String? {

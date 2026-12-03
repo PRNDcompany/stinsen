@@ -51,8 +51,10 @@ public struct RecordRoute {
     ///
     /// `name` is the function name with its argument labels, the same text Swift's
     /// `#function` gives (`"routeToFilter(type:meta:)"`), so overloads stay apart. The saved
-    /// identifier is `"<coordinator type>.<name>"`, in the same namespace as key path
-    /// entries. Renaming the function or its labels makes older snapshots stop there.
+    /// identifier is `name` itself, in the same namespace as key path entries (a property name
+    /// without its leading underscore). It carries no type name, so renaming the coordinator
+    /// type keeps older snapshots working; renaming the function or its labels makes them
+    /// stop there.
     ///
     /// `replay` runs the function body again, so the body's side effects (analytics, network)
     /// run again too; `isRestoring` tells the two runs apart. `recordCall` takes a
@@ -145,12 +147,11 @@ extension RecordRouteProviding {
             mirror = current.superclassMirror
         }
 
-        let typeName = String(describing: type(of: self))
         // Function-call entries come first: a screen opened by a recorded call is saved as
         // that call even when its body also used a registered key path route.
         let calls: [ResolvedRecordRoute] = recordRoutes.compactMap { entry in
             guard let name = entry.callName else { return nil }
-            let identifier = "\(typeName).\(name)"
+            let identifier = name
             return ResolvedRecordRoute(
                 identifier: identifier, route: nil, entry: entry,
                 matches: { $0.recordedCall?.identifier == identifier },
@@ -165,7 +166,7 @@ extension RecordRouteProviding {
             }
             let route = RouteKey.declared(keyPath)
             return ResolvedRecordRoute(
-                identifier: "\(typeName).\(name)", route: route, entry: entry,
+                identifier: name, route: route, entry: entry,
                 matches: { $0.route == route },
                 encode: { record in record.input.flatMap(entry.encodeInput) })
         }

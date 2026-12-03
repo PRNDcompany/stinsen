@@ -5,9 +5,9 @@ import XCTest
 
 @MainActor
 final class RecordCallTests: XCTestCase {
-    private let first = "CallCoordinator.routeToFirst(text:)"
-    private let second = "CallCoordinator.routeToSecond(item:)"
-    private let third = "CallCoordinator.routeToThird(args:)"
+    private let first = "routeToFirst(text:)"
+    private let second = "routeToSecond(item:)"
+    private let third = "routeToThird(args:)"
 
     // MARK: - Line of calls
 
@@ -24,6 +24,19 @@ final class RecordCallTests: XCTestCase {
                        CallItem(id: 2, title: "two"))
         XCTAssertEqual(try JSONDecoder().decode(CallThirdArgs.self, from: snapshot.steps[2].input),
                        CallThirdArgs(count: 3, flag: true))
+    }
+
+    func testSavedIdentifiersCarryNoCoordinatorTypeName() {
+        let coordinator = CallCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        coordinator.routeToFirst(text: "one")
+        settle(fixture, coordinator, count: 2)
+        coordinator.route(to: \.keyPathScreen, "kp")
+        settle(fixture, coordinator, count: 3)
+
+        let identifiers = coordinator.recordSnapshot().steps.map(\.identifier)
+        XCTAssertEqual(identifiers, ["routeToFirst(text:)", "keyPathScreen"])
+        XCTAssertFalse(identifiers.contains { $0.contains("CallCoordinator") || $0.contains(".") })
     }
 
     func testSnapshotRestoresSameThreeScreensInNewTree() async throws {
@@ -96,8 +109,8 @@ final class RecordCallTests: XCTestCase {
 
         let snapshot = source.recordSnapshot()
         XCTAssertEqual(snapshot.steps.map(\.identifier),
-                       [first, "CallCoordinator.keyPathScreen", "CallCoordinator.routeToFlow(name:)"])
-        XCTAssertEqual(snapshot.steps.last?.children.map(\.identifier), ["CallChildCoordinator.leaf"])
+                       [first, "keyPathScreen", "routeToFlow(name:)"])
+        XCTAssertEqual(snapshot.steps.last?.children.map(\.identifier), ["leaf"])
 
         let restored = CallCoordinator()
         let fixture = HostFixture(coordinator: restored)
@@ -130,7 +143,7 @@ final class RecordCallTests: XCTestCase {
         let sourceFixture = HostFixture(coordinator: source)
         source.routeToOuter(text: "nested")
         await settleAsync(sourceFixture, source, count: 2)
-        let outer = "CallCoordinator.routeToOuter(text:)"
+        let outer = "routeToOuter(text:)"
         XCTAssertEqual(markedIdentifiers(source), [outer])
         let snapshot = source.recordSnapshot()
         XCTAssertEqual(snapshot.steps.map(\.identifier), [outer])
