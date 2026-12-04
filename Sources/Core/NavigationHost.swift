@@ -45,6 +45,27 @@ final class NavigationHost {
     /// Set only while a saved route's factory runs. The record keeps the resulting context.
     var restorationContext: PresentationContext?
 
+    /// A line holds its turn across arrival waits, so another line on this host cannot
+    /// insert screens between its steps.
+    private var routeLineOpenInProgress = false
+    private var routeLineOpenWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func beginRouteLineOpen() async {
+        if !routeLineOpenInProgress {
+            routeLineOpenInProgress = true
+            return
+        }
+        await withCheckedContinuation { routeLineOpenWaiters.append($0) }
+    }
+
+    func endRouteLineOpen() {
+        if routeLineOpenWaiters.isEmpty {
+            routeLineOpenInProgress = false
+        } else {
+            routeLineOpenWaiters.removeFirst().resume()
+        }
+    }
+
     /// This coordinator's screens in the order UIKit holds them, back-most first.
     ///
     /// The order is read from the view controller hierarchy (`ScreenChain`) on every call,

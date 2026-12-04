@@ -20,7 +20,7 @@ final class RecordRestoreContextLeakTests: XCTestCase {
         let restored = LeakCoordinator()
         let fixture = HostFixture(coordinator: restored)
         var restoreFinished = false
-        let task = Task { () -> Int in
+        let task = Task { () -> RouteLineOpenOutcome in
             let count = await restored.restoreRouteLineSnapshot(from: data)
             restoreFinished = true
             return count
@@ -43,7 +43,8 @@ final class RecordRestoreContextLeakTests: XCTestCase {
         }
 
         XCTAssertTrue(restoreWasInFlight, "the other route must be sent while the restore is waiting")
-        XCTAssertEqual(restoredCount, 1)
+        XCTAssertEqual(restoredCount.opened, 1)
+        XCTAssertTrue(restoredCount.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         // The restored screen keeps the restore context; the other route gets the normal one.
         XCTAssertTrue(LeakLog.events.contains("saved:animated=false:restoring=true"), "\(LeakLog.events)")

@@ -6,6 +6,27 @@ import XCTest
 
 @MainActor
 final class RecordSnapshotTests: XCTestCase {
+    func testEncodableStepInitializerKeepsDataAndSavedJSONShape() throws {
+        let data = try JSONEncoder().encode("value")
+        let direct = RouteLineStep(identifier: "first", input: data)
+        let encoded = try RouteLineStep(identifier: "first", input: "value")
+        XCTAssertEqual(encoded.input, direct.input)
+        let sorted = JSONEncoder()
+        sorted.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try sorted.encode(encoded), try sorted.encode(direct))
+    }
+
+    func testEmptyLineCompletesWithoutOpeningScreen() async throws {
+        let coordinator = SnapshotCoordinator()
+        let opened = await coordinator.openRouteLine([], mode: .show)
+        let restored = await coordinator.restoreRouteLineSnapshot(from:
+            try JSONEncoder().encode(RouteLineSnapshot(steps: [])))
+        XCTAssertEqual(opened.opened, 0)
+        XCTAssertTrue(opened.completed)
+        XCTAssertEqual(restored.opened, 0)
+        XCTAssertTrue(restored.completed)
+    }
+
     func testRouteAndTabSnapshotJSONMatchPreviousShape() throws {
         let input = try JSONEncoder().encode("value")
         let current = RouteLineSnapshot(steps: [
@@ -216,7 +237,8 @@ final class RecordSnapshotTests: XCTestCase {
         let restored = SnapshotCoordinator()
         let restoredFixture = HostFixture(coordinator: restored)
         let restoredCount = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(restoredCount, 2)
+        XCTAssertEqual(restoredCount.opened, 2)
+        XCTAssertTrue(restoredCount.completed)
         XCTAssertEqual(restoredFixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(restored.received, ["saved input", "second"])
         XCTAssertTrue(restored.stack.isInStack(\SnapshotCoordinator.b))
@@ -227,7 +249,8 @@ final class RecordSnapshotTests: XCTestCase {
         let partial = SnapshotCoordinator()
         let partialFixture = HostFixture(coordinator: partial)
         let partialCount = await partial.restoreRouteLineSnapshot(from: try JSONEncoder().encode(missing))
-        XCTAssertEqual(partialCount, 1)
+        XCTAssertEqual(partialCount.opened, 1)
+        XCTAssertFalse(partialCount.completed)
         XCTAssertEqual(partialFixture.navigation.viewControllers.count, 2)
 
         let bad = RouteLineSnapshot(steps: [snapshot.steps[0],
@@ -235,7 +258,8 @@ final class RecordSnapshotTests: XCTestCase {
         let decoded = SnapshotCoordinator()
         let decodedFixture = HostFixture(coordinator: decoded)
         let decodedCount = await decoded.restoreRouteLineSnapshot(from: try JSONEncoder().encode(bad))
-        XCTAssertEqual(decodedCount, 1)
+        XCTAssertEqual(decodedCount.opened, 1)
+        XCTAssertFalse(decodedCount.completed)
         XCTAssertEqual(decodedFixture.navigation.viewControllers.count, 2)
     }
 
@@ -246,8 +270,10 @@ final class RecordSnapshotTests: XCTestCase {
         let fixture = HostFixture(coordinator: coordinator)
         let wrongVersionCount = await coordinator.restoreRouteLineSnapshot(from: try JSONEncoder().encode(RouteLineSnapshot(version: 99, steps: [entry])))
         let malformedCount = await coordinator.restoreRouteLineSnapshot(from: Data("{".utf8))
-        XCTAssertEqual(wrongVersionCount, 0)
-        XCTAssertEqual(malformedCount, 0)
+        XCTAssertEqual(wrongVersionCount.opened, 0)
+        XCTAssertFalse(wrongVersionCount.completed)
+        XCTAssertEqual(malformedCount.opened, 0)
+        XCTAssertFalse(malformedCount.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
     }
 
@@ -257,7 +283,8 @@ final class RecordSnapshotTests: XCTestCase {
         let entry = RouteLineStep(identifier: "a",
                                         input: try JSONEncoder().encode("A"))
         let count = await coordinator.restoreRouteLineSnapshot(from: try JSONEncoder().encode(RouteLineSnapshot(steps: [entry])))
-        XCTAssertEqual(count, 0)
+        XCTAssertEqual(count.opened, 0)
+        XCTAssertFalse(count.completed)
         XCTAssertTrue(coordinator.stack.value.isEmpty)
     }
 
@@ -274,7 +301,8 @@ final class RecordSnapshotTests: XCTestCase {
 
         let fixture = HostFixture(coordinator: coordinator)
         let count = await task.value
-        XCTAssertEqual(count, 2)
+        XCTAssertEqual(count.opened, 2)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(coordinator.received, ["A", "B"])
     }
@@ -296,7 +324,8 @@ final class RecordSnapshotTests: XCTestCase {
         let restored = SnapshotCoordinator()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 2)
+        XCTAssertEqual(count.opened, 2)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         let restoredChild = try XCTUnwrap(restored.stack.value.first?.childObject as? SnapshotChildCoordinator)
         XCTAssertEqual(restoredChild.received, ["leaf input"])
@@ -318,7 +347,8 @@ final class RecordSnapshotTests: XCTestCase {
         let restored = SnapshotTransitionCoordinator()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 2)
+        XCTAssertEqual(count.opened, 2)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(SnapshotTransitionLog.events, ["contextual:false:1", "legacy:2"])
         XCTAssertEqual(restored.factoryFlags, [true, true])
@@ -350,7 +380,8 @@ final class RecordSnapshotTests: XCTestCase {
         await waitForAppearance(fixture.base)
         XCTAssertTrue(fixture.base.didArrive)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 2)
+        XCTAssertEqual(count.opened, 2)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
         let modalNavigation = restored.stack.value.first?.viewController as? UINavigationController
         XCTAssertEqual(modalNavigation?.viewControllers.count, 2)

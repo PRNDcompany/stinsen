@@ -22,10 +22,15 @@ public extension RouteLineProviding {
     }
 
     /// Reads a scene payload, then reopens its saved routes in order, waiting for each screen
-    /// to arrive before the next. An unknown format or malformed payload opens no screens.
-    func restoreRouteLineSnapshot(from data: Data) async -> Int {
+    /// to arrive before the next. An unknown format or malformed payload opens no screens
+    /// and returns `completed` false. An empty saved line completes with zero opened.
+    /// Registered route names must remain stable to reopen links saved by older app versions.
+    @discardableResult
+    func restoreRouteLineSnapshot(from data: Data) async -> RouteLineOpenOutcome {
         guard let snapshot = try? JSONDecoder().decode(RouteLineSnapshot.self, from: data),
-              snapshot.version == RouteLineSnapshot.currentVersion else { return 0 }
+              snapshot.version == RouteLineSnapshot.currentVersion else {
+            return .init(opened: 0, completed: false)
+        }
         return await openRouteLine(snapshot.steps, mode: .restore)
     }
 

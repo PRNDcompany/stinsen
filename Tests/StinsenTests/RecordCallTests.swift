@@ -49,7 +49,8 @@ final class RecordCallTests: XCTestCase {
         let restored = CallCoordinator()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 3)
+        XCTAssertEqual(count.opened, 3)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(restored.opened, ["first:one", "second:2:two", "third:3:true"])
 
@@ -115,7 +116,8 @@ final class RecordCallTests: XCTestCase {
         let restored = CallCoordinator()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 4)
+        XCTAssertEqual(count.opened, 4)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 5)
         XCTAssertEqual(restored.opened, ["first:one", "kp:kp", "flow:flow"])
         XCTAssertEqual(restored.flowChild?.received, ["leaf"])
@@ -151,7 +153,8 @@ final class RecordCallTests: XCTestCase {
         let restored = CallCoordinator()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 1)
+        XCTAssertEqual(count.opened, 1)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertEqual(restored.opened, ["first:nested"])
         XCTAssertEqual(markedIdentifiers(restored), [outer])
@@ -172,7 +175,8 @@ final class RecordCallTests: XCTestCase {
         restored.replayOpensChildEarly = true
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 1)
+        XCTAssertEqual(count.opened, 1)
+        XCTAssertFalse(count.completed)
         // The replay itself pushed the child's "early" leaf; the saved leaf was not pushed again.
         await waitUntil { fixture.navigation.viewControllers.count == 3 && !restored.host.hasActiveTransition }
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
@@ -217,7 +221,8 @@ final class RecordCallTests: XCTestCase {
         let fixture = HostFixture(coordinator: after)
         let count = await after.openRouteLine(saved.steps, mode: .show)
 
-        XCTAssertEqual(count, 1)
+        XCTAssertEqual(count.opened, 1)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertEqual(after.opened, ["renamed:saved"])
         XCTAssertEqual(after.captureRouteLineSnapshot().steps.map(\.identifier), ["app.first"])

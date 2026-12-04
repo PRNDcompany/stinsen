@@ -30,7 +30,10 @@ private final class LineCoordinator: RouteLineProviding {
     var received: [String] = []
     var routeLineEntries: [RouteLineEntry] {
         [RouteLineEntry(\LineCoordinator.first), RouteLineEntry(\LineCoordinator.second),
-         RouteLineEntry(\LineCoordinator.child)]
+         RouteLineEntry(\LineCoordinator.child),
+         RouteLineEntry(call: "openRecordedChild(_:)") { (coordinator: LineCoordinator, input: String) in
+             coordinator.openRecordedChild(input, openLeaf: true)
+         }]
     }
 
     func makeRoot() -> some View { Text("root") }
@@ -48,6 +51,15 @@ private final class LineCoordinator: RouteLineProviding {
         factoryFlags.append(isRestoring)
         received.append(input)
         return LineChildCoordinator()
+    }
+
+    func openRecordedChild(_ input: String, openLeaf: Bool) {
+        captureRouteCall("openRecordedChild(_:)", input) {
+            route(to: \.child, input)
+        }
+        if openLeaf {
+            (stack.value.last?.childObject as? LineChildCoordinator)?.route(to: \.leaf, "early")
+        }
     }
 }
 
@@ -92,14 +104,15 @@ final class RecordLineHostedTests: XCTestCase {
         ]
 
         let count = await coordinator.openRouteLine(steps, mode: .show)
-        XCTAssertEqual(count, 3)
+        XCTAssertEqual(count.opened, 3)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(coordinator.received, ["one", "flow"])
         let child = try XCTUnwrap(coordinator.stack.value.last?.childObject as? LineChildCoordinator)
         XCTAssertEqual(child.received, ["detail"])
         XCTAssertEqual(coordinator.factoryFlags, [false, false])
         XCTAssertEqual(child.factoryFlags, [false])
-        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [true, true, true])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [false, false, true])
         XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false, false, false])
         XCTAssertTrue(fixture.navigation.topViewController === child.stack.value.first?.viewController)
         XCTAssertTrue(fixture.navigation.topViewController?.viewIfLoaded?.window != nil)
@@ -114,7 +127,8 @@ final class RecordLineHostedTests: XCTestCase {
             .init(identifier: "first", input: try JSONEncoder().encode("existing one")),
             .init(identifier: "second", input: try JSONEncoder().encode("existing two"))
         ], mode: .restore)
-        XCTAssertEqual(seeded, 2)
+        XCTAssertEqual(seeded.opened, 2)
+        XCTAssertTrue(seeded.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [false, false])
         XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [true, true])
@@ -126,11 +140,64 @@ final class RecordLineHostedTests: XCTestCase {
             .init(identifier: "unknown", input: try JSONEncoder().encode("stop")),
             .init(identifier: "second", input: try JSONEncoder().encode("unreached"))
         ], mode: .show)
-        XCTAssertEqual(count, 1)
+        XCTAssertEqual(count.opened, 1)
+        XCTAssertFalse(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(coordinator.received, ["existing one", "existing two", "added"])
         XCTAssertEqual(coordinator.factoryFlags, [false])
-        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [true])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [false])
         XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false])
+    }
+
+    func testOverlappingLinesOnSameHostFinishInCallOrder() async throws {
+        let coordinator = LineCoordinator()
+        let fixture = AppHostFixture(coordinator: coordinator)
+        var firstFinished = false
+        let first = Task {
+            let result = await coordinator.openRouteLine([
+                .init(identifier: "first", input: try JSONEncoder().encode("one")),
+                .init(identifier: "second", input: try JSONEncoder().encode("two"))
+            ], mode: .show)
+            firstFinished = true
+            return result
+        }
+        let deadline = Date().addingTimeInterval(3)
+        while coordinator.received.isEmpty && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 1_000_000)
+        }
+        XCTAssertEqual(coordinator.received, ["one"])
+        XCTAssertFalse(firstFinished)
+        let second = Task {
+            await coordinator.openRouteLine([
+                .init(identifier: "first", input: try JSONEncoder().encode("three"))
+            ], mode: .show)
+        }
+
+        let firstResult = try await first.value
+        let secondResult = try await second.value
+        XCTAssertEqual(firstResult.opened, 2)
+        XCTAssertTrue(firstResult.completed)
+        XCTAssertEqual(secondResult.opened, 1)
+        XCTAssertTrue(secondResult.completed)
+        XCTAssertEqual(coordinator.received, ["one", "two", "three"])
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
+        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [false, true, true])
+    }
+
+    func testRecordedCallThatOpenedChildDoesNotOpenSavedChildAgain() async throws {
+        let coordinator = LineCoordinator()
+        let fixture = AppHostFixture(coordinator: coordinator)
+        let result = await coordinator.openRouteLine([
+            .init(identifier: "openRecordedChild(_:)", input: try JSONEncoder().encode("flow"),
+                  children: [.init(identifier: "leaf", input: try JSONEncoder().encode("saved"))])
+        ], mode: .show)
+
+        XCTAssertEqual(result.opened, 1)
+        XCTAssertFalse(result.completed)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
+        let child = try XCTUnwrap(coordinator.stack.value.last?.childObject as? LineChildCoordinator)
+        XCTAssertEqual(child.received, ["early"])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [false, true])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false, false])
     }
 }

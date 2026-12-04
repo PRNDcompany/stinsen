@@ -19,7 +19,8 @@ final class RecordRouteSeamTests: XCTestCase {
             RouteLineStep(identifier: "app.detail", input: input)
         ], mode: .show)
 
-        XCTAssertEqual(count, 1)
+        XCTAssertEqual(count.opened, 1)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertEqual(coordinator.received, ["saved"])
         XCTAssertEqual(coordinator.captureRouteLineSnapshot().steps.map(\.identifier), ["app.detail"])

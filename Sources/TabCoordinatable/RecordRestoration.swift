@@ -32,13 +32,17 @@ public extension TabCoordinatable {
     }
 
     /// Applies the app's plan after the app has chosen its normal initial tab.
-    /// With no plan, a saved line under another tab opens no screens.
+    /// With no plan, a saved line under another tab opens no screens. A discarded or
+    /// mismatched line returns `completed` false; a fully opened prefix completes.
+    @discardableResult
     func restoreTabbedRouteLineSnapshot(
         from data: Data,
         plan: (RouteLineRestorationCandidate) -> RouteLineRestorationPlan = { _ in .restoreCurrentTab }
-    ) async -> Int {
+    ) async -> RouteLineOpenOutcome {
         guard let saved = try? JSONDecoder().decode(TabbedRouteLineSnapshot.self, from: data),
-              saved.line.version == RouteLineSnapshot.currentVersion else { return 0 }
+              saved.line.version == RouteLineSnapshot.currentVersion else {
+            return .init(opened: 0, completed: false)
+        }
         if child.allItems == nil { setupAllTabs() }
 
         let candidate = RouteLineRestorationCandidate(
@@ -51,16 +55,20 @@ public extension TabCoordinatable {
 
         switch choice {
         case .discard:
-            return 0
+            return .init(opened: 0, completed: false)
         case .restoreCurrentTab:
             guard let current = recordTab(at: child.activeTab),
-                  current.identifier == saved.tabIdentifier else { return 0 }
+                  current.identifier == saved.tabIdentifier else {
+                return .init(opened: 0, completed: false)
+            }
             selected = current
             line = saved.line
         case .prefix(let count):
             guard count > 0,
                   let current = recordTab(at: child.activeTab),
-                  current.identifier == saved.tabIdentifier else { return 0 }
+                  current.identifier == saved.tabIdentifier else {
+                return .init(opened: 0, completed: false)
+            }
             selected = current
             var remaining = count
             line = RouteLineSnapshot(version: saved.line.version,
@@ -68,7 +76,9 @@ public extension TabCoordinatable {
                                                                             remaining: &remaining))
         }
 
-        guard let data = try? JSONEncoder().encode(line) else { return 0 }
+        guard let data = try? JSONEncoder().encode(line) else {
+            return .init(opened: 0, completed: false)
+        }
         return await selected.provider.restoreRouteLineSnapshot(from: data)
     }
 }
