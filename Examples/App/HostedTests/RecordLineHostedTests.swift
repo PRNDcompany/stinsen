@@ -20,7 +20,7 @@ private enum LinePresentation {
 }
 
 @MainActor
-private final class LineCoordinator: RecordRouteProviding {
+private final class LineCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<LineCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(LinePresentation.push) var first = makeFirst
@@ -28,9 +28,9 @@ private final class LineCoordinator: RecordRouteProviding {
     @Route(LinePresentation.push) var child = makeChild
     var factoryFlags: [Bool] = []
     var received: [String] = []
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\LineCoordinator.first), RecordRoute(\LineCoordinator.second),
-         RecordRoute(\LineCoordinator.child)]
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\LineCoordinator.first), RouteLineEntry(\LineCoordinator.second),
+         RouteLineEntry(\LineCoordinator.child)]
     }
 
     func makeRoot() -> some View { Text("root") }
@@ -52,13 +52,13 @@ private final class LineCoordinator: RecordRouteProviding {
 }
 
 @MainActor
-private final class LineChildCoordinator: RecordRouteProviding {
+private final class LineChildCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<LineChildCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(LinePresentation.push) var leaf = makeLeaf
     var factoryFlags: [Bool] = []
     var received: [String] = []
-    var recordRoutes: [RecordRoute] { [RecordRoute(\LineChildCoordinator.leaf)] }
+    var routeLineEntries: [RouteLineEntry] { [RouteLineEntry(\LineChildCoordinator.leaf)] }
 
     func makeRoot() -> some View { Text("child root") }
     func makeLeaf(_ input: String) -> some View {
@@ -84,14 +84,14 @@ final class RecordLineHostedTests: XCTestCase {
     func testOpenModeAddsTwoScreensAndChildOnCurrentStack() async throws {
         let coordinator = LineCoordinator()
         let fixture = AppHostFixture(coordinator: coordinator)
-        let steps: [RecordSnapshot.Step] = [
+        let steps: [RouteLineStep] = [
             .init(identifier: "first", input: try JSONEncoder().encode("one")),
             .init(identifier: "child", input: try JSONEncoder().encode("flow"), children: [
                 .init(identifier: "leaf", input: try JSONEncoder().encode("detail"))
             ])
         ]
 
-        let count = await coordinator.openRecordLine(steps, mode: .open)
+        let count = await coordinator.openRouteLine(steps, mode: .show)
         XCTAssertEqual(count, 3)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(coordinator.received, ["one", "flow"])
@@ -101,6 +101,7 @@ final class RecordLineHostedTests: XCTestCase {
         XCTAssertEqual(child.factoryFlags, [false])
         XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [true, true, true])
         XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false, false, false])
+        XCTAssertTrue(fixture.navigation.topViewController === child.stack.value.first?.viewController)
         XCTAssertTrue(fixture.navigation.topViewController?.viewIfLoaded?.window != nil)
     }
 
@@ -116,11 +117,11 @@ final class RecordLineHostedTests: XCTestCase {
         LinePresentation.contexts = []
         coordinator.factoryFlags = []
 
-        let count = await coordinator.openRecordLine([
+        let count = await coordinator.openRouteLine([
             .init(identifier: "first", input: try JSONEncoder().encode("added")),
             .init(identifier: "unknown", input: try JSONEncoder().encode("stop")),
             .init(identifier: "second", input: try JSONEncoder().encode("unreached"))
-        ], mode: .open)
+        ], mode: .show)
         XCTAssertEqual(count, 1)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(coordinator.received, ["existing one", "existing two", "added"])

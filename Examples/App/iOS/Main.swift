@@ -95,7 +95,7 @@ class DefaultSceneDelegate: UIResponder, UIWindowSceneDelegate {
               let data = activity.userInfo?[Self.restorationPayloadKey] as? Data else { return }
         restorationTask = Task { [weak recordDemoCoordinator] in
             guard let recordDemoCoordinator else { return }
-            _ = await recordDemoCoordinator.restoreRecordSnapshot(from: data)
+            _ = await recordDemoCoordinator.restoreRouteLineSnapshot(from: data)
         }
     }
 
@@ -119,7 +119,7 @@ class DefaultSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
     func stateRestorationActivity(for scene: UIScene) -> NSUserActivity? {
         guard let recordDemoCoordinator,
-              let data = try? JSONEncoder().encode(recordDemoCoordinator.recordSnapshot()) else { return nil }
+              let data = try? JSONEncoder().encode(recordDemoCoordinator.captureRouteLineSnapshot()) else { return nil }
         if CommandLine.arguments.contains("--c2-activity-signal") {
             NSLog("C2_RECORD_ACTIVITY_SAVED bytes=%ld", data.count)
         }
@@ -138,16 +138,16 @@ class DefaultSceneDelegate: UIResponder, UIWindowSceneDelegate {
 
 /// Opt-in UIKit scene example, separate from the authentication demo above.
 @MainActor
-private final class RecordDemoCoordinator: RecordRouteProviding {
+private final class RecordDemoCoordinator: RouteLineProviding {
     let stack = Stinsen.NavigationStack<RecordDemoCoordinator>(initial: \.start)
 
     @Root var start = makeStart
     @Route(.push) var carList = makeCarList
     @Route(.push) var carDetail = makeCarDetail
 
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\RecordDemoCoordinator.carList),
-         RecordRoute(\RecordDemoCoordinator.carDetail)]
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\RecordDemoCoordinator.carList),
+         RouteLineEntry(\RecordDemoCoordinator.carDetail)]
     }
 
     func handle(_ url: URL) {

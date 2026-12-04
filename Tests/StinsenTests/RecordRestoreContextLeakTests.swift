@@ -14,14 +14,14 @@ final class RecordRestoreContextLeakTests: XCTestCase {
         source.route(to: \.saved, "saved")
         await waitForQuiet(source)
         XCTAssertEqual(sourceFixture.navigation.viewControllers.count, 2)
-        let data = try JSONEncoder().encode(source.recordSnapshot())
+        let data = try JSONEncoder().encode(source.captureRouteLineSnapshot())
 
         LeakLog.events = []
         let restored = LeakCoordinator()
         let fixture = HostFixture(coordinator: restored)
         var restoreFinished = false
         let task = Task { () -> Int in
-            let count = await restored.restoreRecordSnapshot(from: data)
+            let count = await restored.restoreRouteLineSnapshot(from: data)
             restoreFinished = true
             return count
         }
@@ -75,12 +75,12 @@ private enum LeakLog {
 }
 
 @MainActor
-private final class LeakCoordinator: RecordRouteProviding {
+private final class LeakCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<LeakCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(LeakLog.presentation("saved")) var saved = makeSaved
     @Route(LeakLog.presentation("other")) var other = makeOther
-    var recordRoutes: [RecordRoute] { [RecordRoute(\LeakCoordinator.saved)] }
+    var routeLineEntries: [RouteLineEntry] { [RouteLineEntry(\LeakCoordinator.saved)] }
     func makeRoot() -> some View { Text("root") }
     func makeSaved(_ input: String) -> some View { Text(input) }
     func makeOther(_ input: String) -> some View { Text(input) }

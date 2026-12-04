@@ -3,23 +3,37 @@ import UIKit
 import XCTest
 @testable import Stinsen
 
-extension TestNavigationCoordinator: RecordRouteProviding {
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\TestNavigationCoordinator.detailWithInput)]
+extension TestNavigationCoordinator: RouteLineProviding {
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\TestNavigationCoordinator.detailWithInput)]
     }
 }
 
 @MainActor
 final class RecordRouteSeamTests: XCTestCase {
+    func testAppNameOpensKeyPathRoute() async throws {
+        let coordinator = StableRouteCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let input = try JSONEncoder().encode("saved")
+        let count = await coordinator.openRouteLine([
+            RouteLineStep(identifier: "app.detail", input: input)
+        ], mode: .show)
+
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
+        XCTAssertEqual(coordinator.received, ["saved"])
+        XCTAssertEqual(coordinator.captureRouteLineSnapshot().steps.map(\.identifier), ["app.detail"])
+    }
+
     func testCoordinatorRegistrationUsesPropertyNameAndKeepsDeclaredRoute() throws {
         let coordinator = TestNavigationCoordinator()
-        let entry = try XCTUnwrap(coordinator.resolvedRecordRoutes().only)
+        let entry = try XCTUnwrap(coordinator.resolvedRouteLineEntries().only)
         XCTAssertEqual(entry.identifier, "detailWithInput")
         XCTAssertEqual(entry.route, .declared(\TestNavigationCoordinator.detailWithInput))
 
         let input = try XCTUnwrap(entry.entry.encodeInput("saved"))
         let restored = TestNavigationCoordinator()
-        let restoredEntry = try XCTUnwrap(restored.resolvedRecordRoutes().only)
+        let restoredEntry = try XCTUnwrap(restored.resolvedRouteLineEntries().only)
         restoredEntry.entry.reopen(restored, input)
 
         XCTAssertEqual(restored.stack.currentRouteKey,
@@ -31,15 +45,15 @@ final class RecordRouteSeamTests: XCTestCase {
     func testDuplicateRegistrationIsReportedAndSkipped() {
         let coordinator = DuplicateRecordCoordinator()
         var messages: [String] = []
-        let oldAssert = RecordRouteMisuse.assertHandler
-        let oldObserver = RecordRouteMisuse.observer
-        RecordRouteMisuse.assertHandler = { _ in }
-        RecordRouteMisuse.observer = { messages.append($0) }
+        let oldAssert = RouteLineEntryMisuse.assertHandler
+        let oldObserver = RouteLineEntryMisuse.observer
+        RouteLineEntryMisuse.assertHandler = { _ in }
+        RouteLineEntryMisuse.observer = { messages.append($0) }
         defer {
-            RecordRouteMisuse.assertHandler = oldAssert
-            RecordRouteMisuse.observer = oldObserver
+            RouteLineEntryMisuse.assertHandler = oldAssert
+            RouteLineEntryMisuse.observer = oldObserver
         }
-        XCTAssertEqual(coordinator.resolvedRecordRoutes().count, 0)
+        XCTAssertEqual(coordinator.resolvedRouteLineEntries().count, 0)
         XCTAssertEqual(messages.count, 1)
         XCTAssertTrue(messages[0].contains("duplicate"))
     }
@@ -47,15 +61,15 @@ final class RecordRouteSeamTests: XCTestCase {
     func testUnmatchedRegistrationIsReportedAndSkipped() {
         let coordinator = UnmatchedRecordCoordinator()
         var messages: [String] = []
-        let oldAssert = RecordRouteMisuse.assertHandler
-        let oldObserver = RecordRouteMisuse.observer
-        RecordRouteMisuse.assertHandler = { _ in }
-        RecordRouteMisuse.observer = { messages.append($0) }
+        let oldAssert = RouteLineEntryMisuse.assertHandler
+        let oldObserver = RouteLineEntryMisuse.observer
+        RouteLineEntryMisuse.assertHandler = { _ in }
+        RouteLineEntryMisuse.observer = { messages.append($0) }
         defer {
-            RecordRouteMisuse.assertHandler = oldAssert
-            RecordRouteMisuse.observer = oldObserver
+            RouteLineEntryMisuse.assertHandler = oldAssert
+            RouteLineEntryMisuse.observer = oldObserver
         }
-        XCTAssertTrue(coordinator.resolvedRecordRoutes().isEmpty)
+        XCTAssertTrue(coordinator.resolvedRouteLineEntries().isEmpty)
         XCTAssertEqual(messages.count, 1)
         XCTAssertTrue(messages[0].contains("name could not be found"))
     }
@@ -119,26 +133,42 @@ private extension Array {
 }
 
 @MainActor
-private final class DuplicateRecordCoordinator: RecordRouteProviding {
+private final class DuplicateRecordCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<DuplicateRecordCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(.push) var detail = makeDetail
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\DuplicateRecordCoordinator.detail),
-         RecordRoute(\DuplicateRecordCoordinator.detail)]
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\DuplicateRecordCoordinator.detail),
+         RouteLineEntry(\DuplicateRecordCoordinator.detail)]
     }
     func makeRoot() -> some View { Text("Root") }
     func makeDetail(_ value: String) -> some View { Text(value) }
 }
 
 @MainActor
-private final class UnmatchedRecordCoordinator: RecordRouteProviding {
+private final class UnmatchedRecordCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<UnmatchedRecordCoordinator>(initial: \.root)
     @Root var root = makeRoot
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\TestNavigationCoordinator.detailWithInput)]
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\TestNavigationCoordinator.detailWithInput)]
     }
     func makeRoot() -> some View { Text("Root") }
+}
+
+@MainActor
+private final class StableRouteCoordinator: RouteLineProviding {
+    let stack = CoordinatorStack<StableRouteCoordinator>(initial: \.root)
+    @Root var root = makeRoot
+    @Route(.push) var detail = makeDetail
+    var received: [String] = []
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\StableRouteCoordinator.detail, name: "app.detail")]
+    }
+    func makeRoot() -> some View { Text("Root") }
+    func makeDetail(_ value: String) -> some View {
+        received.append(value)
+        return Text(value)
+    }
 }
 
 @MainActor

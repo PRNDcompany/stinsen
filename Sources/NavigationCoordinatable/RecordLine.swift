@@ -1,29 +1,42 @@
 import Foundation
 
+/// One screen to open, optionally followed by a line inside its child coordinator.
+public struct RouteLineStep: Codable {
+    public let identifier: String
+    public let input: Data
+    public let children: [RouteLineStep]
+
+    public init(identifier: String, input: Data, children: [RouteLineStep] = []) {
+        self.identifier = identifier
+        self.input = input
+        self.children = children
+    }
+}
+
 /// How a line opens its screens. Restoring suppresses animation and marks presentation
 /// contexts as restoring; opening uses normal animation and context.
-public enum RecordOpeningMode {
+public enum RouteLineOpenMode {
     case restore
-    case open
+    case show
 
     var presentationContext: PresentationContext {
         switch self {
         case .restore: PresentationContext(animated: false, isRestoring: true)
-        case .open: PresentationContext(animated: true, isRestoring: false)
+        case .show: PresentationContext(animated: true, isRestoring: false)
         }
     }
 }
 
-public extension RecordRouteProviding {
+public extension RouteLineProviding {
     /// Opens the supplied screen line above this coordinator's current screen. The first
     /// unknown name or invalid input ends the line and returns the number opened so far.
-    func openRecordLine(_ steps: [RecordSnapshot.Step], mode: RecordOpeningMode) async -> Int {
-        await openLine(steps, routes: resolvedRecordRoutes(), mode: mode).count
+    func openRouteLine(_ steps: [RouteLineStep], mode: RouteLineOpenMode) async -> Int {
+        await openLine(steps, routes: resolvedRouteLineEntries(), mode: mode).count
     }
 }
 
-extension RecordRouteProviding {
-    func openLine(_ steps: [RecordSnapshot.Step], routes: [ResolvedRecordRoute], mode: RecordOpeningMode) async -> (count: Int, complete: Bool) {
+extension RouteLineProviding {
+    func openLine(_ steps: [RouteLineStep], routes: [ResolvedRouteLineEntry], mode: RouteLineOpenMode) async -> (count: Int, complete: Bool) {
         var opened = 0
         for step in steps {
             guard let route = routes.first(where: { $0.identifier == step.identifier }),
@@ -45,7 +58,7 @@ extension RecordRouteProviding {
                 return (opened, false)
             }
             // A replayed call can open its child's screens itself; those are not opened twice.
-            let childAlreadyOpened = (record.childObject as? any RecordRouteProviding)
+            let childAlreadyOpened = (record.childObject as? any RouteLineProviding)
                 .map { !$0.unboundHost.storedRecordIDs.isEmpty } ?? false
             let arrived = await host.waitForArrival(of: record.id)
             guard arrived else {
@@ -66,8 +79,8 @@ extension RecordRouteProviding {
                 } else {
                     object = nil
                 }
-                guard let child = object as? any RecordRouteProviding else { return (opened, false) }
-                let childRoutes = child.resolvedRecordRoutes()
+                guard let child = object as? any RouteLineProviding else { return (opened, false) }
+                let childRoutes = child.resolvedRouteLineEntries()
                 let result = await child.openLine(step.children, routes: childRoutes, mode: mode)
                 opened += result.count
                 if !result.complete { return (opened, false) }

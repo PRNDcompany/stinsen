@@ -2,19 +2,19 @@ import Foundation
 import UIKit
 
 /// One tab and the currently visible route line beneath it.
-public struct RecordTabbedSnapshot: Codable {
+public struct TabbedRouteLineSnapshot: Codable {
     public let tabIdentifier: String
-    public let line: RecordSnapshot
+    public let line: RouteLineSnapshot
 }
 
 /// Saved identifiers an app can inspect before choosing a restoration plan.
-public struct RecordRestorationCandidate {
+public struct RouteLineRestorationCandidate {
     public let savedTabIdentifier: String
     public let screenIdentifiers: [String]
 }
 
 /// The app, having chosen its tab, can keep the saved line, shorten it, or discard it.
-public enum RecordRestorationPlan {
+public enum RouteLineRestorationPlan {
     case restoreCurrentTab
     case prefix(Int)
     case discard
@@ -23,31 +23,31 @@ public enum RecordRestorationPlan {
 @MainActor
 public extension TabCoordinatable {
     /// Captures only the selected declared tab and its registered, visible route line.
-    func recordTabbedSnapshot() -> RecordTabbedSnapshot? {
+    func captureTabbedRouteLineSnapshot() -> TabbedRouteLineSnapshot? {
         if child.allItems == nil { setupAllTabs() }
         guard let selected = recordTab(at: child.activeTab) else { return nil }
-        let line = selected.provider.recordSnapshot()
+        let line = selected.provider.captureRouteLineSnapshot()
         guard !line.steps.isEmpty else { return nil }
-        return RecordTabbedSnapshot(tabIdentifier: selected.identifier, line: line)
+        return TabbedRouteLineSnapshot(tabIdentifier: selected.identifier, line: line)
     }
 
     /// Applies the app's plan after the app has chosen its normal initial tab.
     /// With no plan, a saved line under another tab opens no screens.
-    func restoreRecordTabbedSnapshot(
+    func restoreTabbedRouteLineSnapshot(
         from data: Data,
-        plan: (RecordRestorationCandidate) -> RecordRestorationPlan = { _ in .restoreCurrentTab }
+        plan: (RouteLineRestorationCandidate) -> RouteLineRestorationPlan = { _ in .restoreCurrentTab }
     ) async -> Int {
-        guard let saved = try? JSONDecoder().decode(RecordTabbedSnapshot.self, from: data),
-              saved.line.version == RecordSnapshot.currentVersion else { return 0 }
+        guard let saved = try? JSONDecoder().decode(TabbedRouteLineSnapshot.self, from: data),
+              saved.line.version == RouteLineSnapshot.currentVersion else { return 0 }
         if child.allItems == nil { setupAllTabs() }
 
-        let candidate = RecordRestorationCandidate(
+        let candidate = RouteLineRestorationCandidate(
             savedTabIdentifier: saved.tabIdentifier,
-            screenIdentifiers: saved.line.steps.flatMap(RecordRestorationCandidate.identifiers)
+            screenIdentifiers: saved.line.steps.flatMap(RouteLineRestorationCandidate.identifiers)
         )
         let choice = plan(candidate)
-        let selected: (identifier: String, provider: any RecordRouteProviding)
-        let line: RecordSnapshot
+        let selected: (identifier: String, provider: any RouteLineProviding)
+        let line: RouteLineSnapshot
 
         switch choice {
         case .discard:
@@ -63,23 +63,23 @@ public extension TabCoordinatable {
                   current.identifier == saved.tabIdentifier else { return 0 }
             selected = current
             var remaining = count
-            line = RecordSnapshot(version: saved.line.version,
-                                  steps: RecordRestorationCandidate.prefix(saved.line.steps,
+            line = RouteLineSnapshot(version: saved.line.version,
+                                  steps: RouteLineRestorationCandidate.prefix(saved.line.steps,
                                                                             remaining: &remaining))
         }
 
         guard let data = try? JSONEncoder().encode(line) else { return 0 }
-        return await selected.provider.restoreRecordSnapshot(from: data)
+        return await selected.provider.restoreRouteLineSnapshot(from: data)
     }
 }
 
-private extension RecordRestorationCandidate {
-    static func identifiers(_ step: RecordSnapshot.Step) -> [String] {
+private extension RouteLineRestorationCandidate {
+    static func identifiers(_ step: RouteLineStep) -> [String] {
         [step.identifier] + step.children.flatMap(identifiers)
     }
 
-    static func prefix(_ steps: [RecordSnapshot.Step], remaining: inout Int) -> [RecordSnapshot.Step] {
-        var result: [RecordSnapshot.Step] = []
+    static func prefix(_ steps: [RouteLineStep], remaining: inout Int) -> [RouteLineStep] {
+        var result: [RouteLineStep] = []
         for step in steps where remaining > 0 {
             remaining -= 1
             let children = prefix(step.children, remaining: &remaining)
@@ -101,7 +101,7 @@ extension TabRoute: RecordTabWrapperIdentity {
 
 @MainActor
 private extension TabCoordinatable {
-    func recordTab(at index: Int) -> (identifier: String, provider: any RecordRouteProviding)? {
+    func recordTab(at index: Int) -> (identifier: String, provider: any RouteLineProviding)? {
         guard let items = child.allItems, items.indices.contains(index),
               child.startingItems.indices.contains(index),
               let route = child.startingItems[index] as? PartialKeyPath<Self>,
@@ -125,11 +125,11 @@ private extension TabCoordinatable {
         return nil
     }
 
-    func recordProvider(_ presentable: ViewPresentable) -> (any RecordRouteProviding)? {
-        if let direct = presentable as? any RecordRouteProviding { return direct }
+    func recordProvider(_ presentable: ViewPresentable) -> (any RouteLineProviding)? {
+        if let direct = presentable as? any RouteLineProviding { return direct }
         var erased = presentable as? AnyCoordinator
         while let current = erased {
-            if let provider = current.baseObject as? any RecordRouteProviding { return provider }
+            if let provider = current.baseObject as? any RouteLineProviding { return provider }
             erased = current.baseObject as? AnyCoordinator
         }
         return nil

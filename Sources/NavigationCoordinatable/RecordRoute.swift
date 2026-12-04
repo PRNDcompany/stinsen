@@ -4,21 +4,25 @@ import os
 
 /// A route whose input can be saved and used to open the same route again.
 @MainActor
-public struct RecordRoute {
+public struct RouteLineEntry {
     /// Set for a route declared with a `@Route` key path; nil for a function-call entry.
     let keyPath: AnyKeyPath?
     /// Set for a function-call entry (`init(call:replay:)`); nil for a key path entry.
     let callName: String?
+    /// An app-owned identifier, independent of a route property or function name.
+    let name: String?
     let transitionIdentity: (AnyObject) -> UUID?
     let encodeInput: (Any) -> Data?
     let decodeInput: (Data) -> Any?
-    let reopen: (AnyObject, Data) -> RecordReopenResult
+    let reopen: (AnyObject, Data) -> RouteLineOpenResult
 
     public init<Coordinator: NavigationCoordinatable, Input: Codable, Output: View>(
-        _ route: KeyPath<Coordinator, Transition<Coordinator, Presentation, Input, Output>>
+        _ route: KeyPath<Coordinator, Transition<Coordinator, Presentation, Input, Output>>,
+        name: String? = nil
     ) {
         keyPath = route
         callName = nil
+        self.name = name
         transitionIdentity = { ($0 as? Coordinator)?[keyPath: route].identity }
         encodeInput = { ($0 as? Input).flatMap { try? JSONEncoder().encode($0) } }
         decodeInput = { try? JSONDecoder().decode(Input.self, from: $0) }
@@ -31,10 +35,12 @@ public struct RecordRoute {
     }
 
     public init<Coordinator: NavigationCoordinatable, Input: Codable, Output: Coordinatable>(
-        _ route: KeyPath<Coordinator, Transition<Coordinator, Presentation, Input, Output>>
+        _ route: KeyPath<Coordinator, Transition<Coordinator, Presentation, Input, Output>>,
+        name: String? = nil
     ) {
         keyPath = route
         callName = nil
+        self.name = name
         transitionIdentity = { ($0 as? Coordinator)?[keyPath: route].identity }
         encodeInput = { ($0 as? Input).flatMap { try? JSONEncoder().encode($0) } }
         decodeInput = { try? JSONDecoder().decode(Input.self, from: $0) }
@@ -46,25 +52,25 @@ public struct RecordRoute {
     }
 
     /// A coordinator function that opens a screen, saved by name and Codable arguments
-    /// instead of by `@Route` key path. The function wraps its body in `recordCall` with
+    /// instead of by `@Route` key path. The function wraps its body in `captureRouteCall` with
     /// the same `name`; restoring runs `replay`, which calls that function again.
     ///
-    /// `name` is the function name with its argument labels, the same text Swift's
+    /// `call` is the function name with its argument labels, the same text Swift's
     /// `#function` gives (`"routeToFilter(type:meta:)"`), so overloads stay apart. The saved
-    /// identifier is `name` itself, in the same namespace as key path entries (a property name
-    /// without its leading underscore). It carries no type name, so renaming the coordinator
-    /// type keeps older snapshots working; renaming the function or its labels makes them
-    /// stop there.
+    /// identifier defaults to `call`. Set `name` to an app-owned stable identifier and pass
+    /// the same `name` to `captureRouteCall` inside the function to survive a function rename.
     ///
     /// `replay` runs the function body again, so the body's side effects (analytics, network)
-    /// run again too; `isRestoring` tells the two runs apart. `recordCall` takes a
+    /// run again too; `isRestoring` tells the two runs apart. `captureRouteCall` takes a
     /// synchronous body, so an `async` function cannot be recorded.
     public init<Coordinator: NavigationCoordinatable, Args: Codable>(
-        call name: String,
+        call: String,
+        name: String? = nil,
         replay: @escaping (Coordinator, Args) -> Void
     ) {
         keyPath = nil
-        callName = name
+        callName = call
+        self.name = name
         transitionIdentity = { _ in nil }
         encodeInput = { _ in nil }
         decodeInput = { try? JSONDecoder().decode(Args.self, from: $0) }
@@ -78,14 +84,14 @@ public struct RecordRoute {
 }
 
 /// The saved input of a recorded function that takes no arguments. It encodes as `{}`,
-/// so `RecordRoute(call:replay:)` and `recordCall` have an `Args` type to name without
+/// so `RouteLineEntry(call:replay:)` and `captureRouteCall` have an `Args` type to name without
 /// the app declaring its own empty struct.
-public struct RecordNoArgs: Codable, Equatable {
+public struct RouteLineNoArgs: Codable, Equatable {
     public init() {}
 }
 
 @MainActor
-enum RecordReopenResult {
+enum RouteLineOpenResult {
     case view
     case child(AnyObject)
     case failed
@@ -93,24 +99,24 @@ enum RecordReopenResult {
 
 /// Keep the recordable routes beside their coordinator instead of in a process-wide table.
 @MainActor
-public protocol RecordRouteProviding: NavigationCoordinatable {
-    var recordRoutes: [RecordRoute] { get }
+public protocol RouteLineProviding: NavigationCoordinatable {
+    var routeLineEntries: [RouteLineEntry] { get }
 }
 
-protocol RecordRouteIdentity {
+protocol RouteLineEntryIdentity {
     var transitionIdentity: UUID { get }
 }
 
-extension NavigationRoute: RecordRouteIdentity {
+extension NavigationRoute: RouteLineEntryIdentity {
     var transitionIdentity: UUID { wrappedValue.identity }
 }
 
 @MainActor
-struct ResolvedRecordRoute {
+struct ResolvedRouteLineEntry {
     let identifier: String
     /// The declared route of a key path entry; nil for a function-call entry.
     let route: RouteKey?
-    let entry: RecordRoute
+    let entry: RouteLineEntry
     /// Whether a stored record is the screen this entry saved.
     let matches: (RouteRecord) -> Bool
     /// The input to save for a record that `matches`.
@@ -118,7 +124,7 @@ struct ResolvedRecordRoute {
 }
 
 @MainActor
-enum RecordRouteMisuse {
+enum RouteLineEntryMisuse {
     private static let logger = Logger(subsystem: "Stinsen", category: "record-route")
     static var assertHandler: (String) -> Void = { message in
         #if DEBUG
@@ -134,14 +140,14 @@ enum RecordRouteMisuse {
     }
 }
 
-extension RecordRouteProviding {
-    func resolvedRecordRoutes() -> [ResolvedRecordRoute] {
+extension RouteLineProviding {
+    func resolvedRouteLineEntries() -> [ResolvedRouteLineEntry] {
         var namesByIdentity: [UUID: String] = [:]
         var mirror: Mirror? = Mirror(reflecting: self)
         while let current = mirror {
             for child in current.children {
                 guard let label = child.label, label.hasPrefix("_"),
-                      let wrapper = child.value as? RecordRouteIdentity else { continue }
+                      let wrapper = child.value as? RouteLineEntryIdentity else { continue }
                 namesByIdentity[wrapper.transitionIdentity] = String(label.dropFirst())
             }
             mirror = current.superclassMirror
@@ -149,23 +155,23 @@ extension RecordRouteProviding {
 
         // Function-call entries come first: a screen opened by a recorded call is saved as
         // that call even when its body also used a registered key path route.
-        let calls: [ResolvedRecordRoute] = recordRoutes.compactMap { entry in
-            guard let name = entry.callName else { return nil }
-            let identifier = name
-            return ResolvedRecordRoute(
+        let calls: [ResolvedRouteLineEntry] = routeLineEntries.compactMap { entry in
+            guard let call = entry.callName else { return nil }
+            let identifier = entry.name ?? call
+            return ResolvedRouteLineEntry(
                 identifier: identifier, route: nil, entry: entry,
                 matches: { $0.recordedCall?.identifier == identifier },
                 encode: { $0.recordedCall?.input })
         }
-        let keyPaths: [ResolvedRecordRoute] = recordRoutes.compactMap { entry in
+        let keyPaths: [ResolvedRouteLineEntry] = routeLineEntries.compactMap { entry in
             guard let keyPath = entry.keyPath else { return nil }
             guard let identity = entry.transitionIdentity(self),
-                  let name = namesByIdentity[identity], !name.isEmpty else {
-                RecordRouteMisuse.report("Stinsen: a record route name could not be found")
+                  let name = entry.name ?? namesByIdentity[identity], !name.isEmpty else {
+                RouteLineEntryMisuse.report("Stinsen: a record route name could not be found")
                 return nil
             }
             let route = RouteKey.declared(keyPath)
-            return ResolvedRecordRoute(
+            return ResolvedRouteLineEntry(
                 identifier: name, route: route, entry: entry,
                 matches: { $0.route == route },
                 encode: { record in record.input.flatMap(entry.encodeInput) })
@@ -173,7 +179,7 @@ extension RecordRouteProviding {
         let candidates = calls + keyPaths
         let counts = Dictionary(grouping: candidates, by: \.identifier).mapValues(\.count)
         for (identifier, count) in counts where count > 1 {
-            RecordRouteMisuse.report("Stinsen: duplicate record route \(identifier)")
+            RouteLineEntryMisuse.report("Stinsen: duplicate record route \(identifier)")
         }
         return candidates.filter { counts[$0.identifier] == 1 }
     }
