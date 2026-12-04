@@ -143,7 +143,7 @@ extension AnyPresentationType {
         dismiss: @escaping (UIViewController) -> Void,
         kind: PresentationKind = .custom
     ) {
-        self.init(UIKitPresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(UIKitPresentation(stinsenMake: make, present: present, dismiss: dismiss, kind: kind))
     }
 
     /// Create an AnyPresentationType with closures (default dismiss behavior).
@@ -153,7 +153,7 @@ extension AnyPresentationType {
         present: @escaping (UIViewController, VC) -> Void,
         kind: PresentationKind = .custom
     ) {
-        self.init(UIKitPresentation(make: make, present: present, kind: kind))
+        self.init(UIKitPresentation(stinsenMake: make, present: present, kind: kind))
     }
 
     public init<VC: UIViewController>(
@@ -162,7 +162,7 @@ extension AnyPresentationType {
         dismiss: @escaping (UIViewController) -> Void,
         kind: PresentationKind = .custom
     ) {
-        self.init(UIKitPresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(UIKitPresentation(stinsenMake: make, present: present, dismiss: dismiss, kind: kind))
     }
 
     public init<VC: UIViewController>(
@@ -170,7 +170,7 @@ extension AnyPresentationType {
         present: @escaping (UIViewController, VC, PresentationContext) -> Void,
         kind: PresentationKind = .custom
     ) {
-        self.init(UIKitPresentation(make: make, present: present, kind: kind))
+        self.init(UIKitPresentation(stinsenMake: make, present: present, kind: kind))
     }
 
     /// Create an AnyPresentationType that pushes onto a navigation container the core
@@ -192,7 +192,7 @@ extension AnyPresentationType {
         // the public `presented(parent:content:onAppeared:onDismissed:)` directly, which
         // bypasses the core branch that hands `push` its navigation controller.
         self.init(UIKitPresentation(
-            make: make,
+            stinsenMake: make,
             present: { _, viewController in
                 PresentationMisuse.report("""
                     Stinsen: a push-shaped presentation (kind: \(PresentationKind.push)) was asked to \
@@ -226,7 +226,7 @@ extension AnyPresentationType {
         dismiss: @escaping (UIViewController) -> Void
     ) {
         self.init(UIKitPresentation(
-            make: make,
+            stinsenMake: make,
             present: { _, _, _ in
                 PresentationMisuse.report("Stinsen: a push-shaped presentation was asked to present")
             },

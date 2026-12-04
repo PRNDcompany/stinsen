@@ -24,21 +24,55 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
 
     public let kind: PresentationKind
 
-    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
+    // The four initializers below are the old public way in. They are deprecated, and
+    // Stinsen itself builds through the `stinsenMake` ones, which do the same work
+    // without the warning.
+
+    @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping PresentHandler,
                 dismiss dismissHandler: @escaping DismissHandler,
                 kind: PresentationKind = .custom) {
+        self.init(stinsenMake: makeUIViewController, present: presentHandler,
+                  dismiss: dismissHandler, kind: kind)
+    }
+
+    @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping PresentHandler,
+                kind: PresentationKind = .custom) {
+        self.init(stinsenMake: makeUIViewController, present: presentHandler, kind: kind)
+    }
+
+    @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping ContextualPresentHandler,
+                dismiss dismissHandler: @escaping DismissHandler,
+                kind: PresentationKind = .custom) {
+        self.init(stinsenMake: makeUIViewController, present: presentHandler,
+                  dismiss: dismissHandler, kind: kind)
+    }
+
+    @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping ContextualPresentHandler,
+                kind: PresentationKind = .custom) {
+        self.init(stinsenMake: makeUIViewController, present: presentHandler, kind: kind)
+    }
+
+    init(stinsenMake makeUIViewController: @escaping MakeUIViewControllerHandler,
+         present presentHandler: @escaping PresentHandler,
+         dismiss dismissHandler: @escaping DismissHandler,
+         kind: PresentationKind) {
         self.makeUIViewController = makeUIViewController
         self.presentHandler = { parent, content, _ in presentHandler(parent, content) }
         self.dismissHandler = dismissHandler
         self.kind = kind
     }
 
-    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
-    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
-                present presentHandler: @escaping PresentHandler,
-                kind: PresentationKind = .custom) {
+    init(stinsenMake makeUIViewController: @escaping MakeUIViewControllerHandler,
+         present presentHandler: @escaping PresentHandler,
+         kind: PresentationKind) {
         self.makeUIViewController = makeUIViewController
         self.presentHandler = { parent, content, _ in presentHandler(parent, content) }
         self.kind = kind
@@ -61,20 +95,20 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
         }
     }
 
-    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
-                present presentHandler: @escaping ContextualPresentHandler,
-                dismiss dismissHandler: @escaping DismissHandler,
-                kind: PresentationKind = .custom) {
+    init(stinsenMake makeUIViewController: @escaping MakeUIViewControllerHandler,
+         present presentHandler: @escaping ContextualPresentHandler,
+         dismiss dismissHandler: @escaping DismissHandler,
+         kind: PresentationKind) {
         self.makeUIViewController = makeUIViewController
         self.presentHandler = presentHandler
         self.dismissHandler = dismissHandler
         self.kind = kind
     }
 
-    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
-                present presentHandler: @escaping ContextualPresentHandler,
-                kind: PresentationKind = .custom) {
-        self.init(make: makeUIViewController, present: presentHandler,
+    init(stinsenMake makeUIViewController: @escaping MakeUIViewControllerHandler,
+         present presentHandler: @escaping ContextualPresentHandler,
+         kind: PresentationKind) {
+        self.init(stinsenMake: makeUIViewController, present: presentHandler,
                   dismiss: Self.defaultDismiss, kind: kind)
     }
 
