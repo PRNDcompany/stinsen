@@ -21,6 +21,7 @@ import Stinsen
 /// (the inner name when the label is `_`). Every parameter type must be `Codable`.
 ///
 /// - A `_` label makes the inner name the JSON key.
+/// - Overloads that differ only by parameter type, or names whose tails overlap (`a_b(c:)` and `a(b:c:)`), generate the same peer names and fail to compile: change a label to tell them apart.
 /// - Do not put it on a function that takes a token or personal data: the arguments are saved as they are.
 ///
 /// Encoding contract: the input is encoded with a default `JSONEncoder` and decoded with a default

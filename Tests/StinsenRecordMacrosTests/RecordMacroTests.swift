@@ -534,6 +534,88 @@ final class RecordMacroTests: XCTestCase {
 
     // MARK: - Diagnostics
 
+    func testBacktickedFunctionNameMatchesFunctionTextAndMakesValidPeerName() {
+        assertMacroExpansion(
+            """
+            final class C {
+                @Record
+                func `default`() {
+                    open()
+                }
+            }
+            """,
+            expandedSource: """
+            final class C {
+                func `default`() {
+                    recordCall("default()", RecordNoArgs()) {
+                        open()
+                    }
+                }
+
+                static var recordRoute_default: RecordRoute {
+                    RecordRoute(call: "default()") { (c: Self, a: RecordNoArgs) in
+                        c.`default`()
+                    }
+                }
+            }
+            """,
+            macros: macros
+        )
+    }
+
+    func testBacktickedFunctionNameWithLabelsKeepsLabelsInCallName() {
+        assertMacroExpansion(
+            """
+            final class C {
+                @Record
+                func `in`(x: Int) {
+                    open()
+                }
+            }
+            """,
+            expandedSource: """
+            final class C {
+                func `in`(x: Int) {
+                    recordCall("in(x:)", x) {
+                        open()
+                    }
+                }
+
+                static var recordRoute_in_x: RecordRoute {
+                    RecordRoute(call: "in(x:)") { (c: Self, a: Int) in
+                        c.`in`(x: a)
+                    }
+                }
+            }
+            """,
+            macros: macros
+        )
+    }
+
+    func testTypedThrowsIsRejected() {
+        assertMacroExpansion(
+            """
+            final class C {
+                @Record
+                func routeToTyped(id: Int) throws(Oops) {
+                    open()
+                }
+            }
+            """,
+            expandedSource: """
+            final class C {
+                func routeToTyped(id: Int) throws(Oops) {
+                    open()
+                }
+            }
+            """,
+            diagnostics: [
+                DiagnosticSpec(message: "@Record cannot be applied to a function with typed throws: recordCall rethrows any Error", line: 3, column: 32)
+            ],
+            macros: macros
+        )
+    }
+
     func testAsyncFunctionIsRejected() {
         assertMacroExpansion(
             """
