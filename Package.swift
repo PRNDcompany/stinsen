@@ -38,9 +38,12 @@ let package = Package(
         ),
         .testTarget(
             name: "StinsenRecordMacrosTests",
+            // The macro runs on the build machine, so its tests build for macOS only; on iOS the
+            // test file compiles empty (`canImport`).
             dependencies: [
-                "StinsenRecordMacros",
-                .product(name: "SwiftSyntaxMacrosTestSupport", package: "swift-syntax")
+                .target(name: "StinsenRecordMacros", condition: .when(platforms: [.macOS])),
+                .product(name: "SwiftSyntaxMacrosTestSupport", package: "swift-syntax",
+                         condition: .when(platforms: [.macOS]))
             ],
             path: "Tests/StinsenRecordMacrosTests"
         )
