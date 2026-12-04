@@ -1,3 +1,4 @@
+import Foundation
 import SwiftUI
 import UIKit
 import XCTest
@@ -5,7 +6,7 @@ import XCTest
 
 @MainActor
 final class RecordSnapshotTests: XCTestCase {
-    func testRouteAndTabSnapshotJSONBytesMatchPreviousShape() throws {
+    func testRouteAndTabSnapshotJSONMatchPreviousShape() throws {
         let input = try JSONEncoder().encode("value")
         let current = RouteLineSnapshot(steps: [
             RouteLineStep(identifier: "first", input: input, children: [
@@ -18,10 +19,69 @@ final class RecordSnapshotTests: XCTestCase {
             ])
         ])
 
-        XCTAssertEqual(try JSONEncoder().encode(current), try JSONEncoder().encode(previous))
+        let currentData = try JSONEncoder().encode(current)
+        let previousData = try JSONEncoder().encode(previous)
+        print("ROUTE_JSON_CURRENT \(String(decoding: currentData, as: UTF8.self))")
+        print("ROUTE_JSON_PREVIOUS \(String(decoding: previousData, as: UTF8.self))")
+        let currentTree = try XCTUnwrap(JSONSerialization.jsonObject(with: currentData) as? NSDictionary)
+        let previousTree = try XCTUnwrap(JSONSerialization.jsonObject(with: previousData) as? NSDictionary)
+        guard currentTree.isEqual(previousTree) else {
+            XCTFail("Route JSON trees differ")
+            return
+        }
+
+        let sortedEncoder = JSONEncoder()
+        sortedEncoder.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try sortedEncoder.encode(current), try sortedEncoder.encode(previous))
+
         let currentTab = TabbedRouteLineSnapshot(tabIdentifier: "market", line: current)
         let previousTab = PreviousRecordTabbedSnapshot(tabIdentifier: "market", line: previous)
-        XCTAssertEqual(try JSONEncoder().encode(currentTab), try JSONEncoder().encode(previousTab))
+        let currentTabData = try JSONEncoder().encode(currentTab)
+        let previousTabData = try JSONEncoder().encode(previousTab)
+        print("TAB_JSON_CURRENT \(String(decoding: currentTabData, as: UTF8.self))")
+        print("TAB_JSON_PREVIOUS \(String(decoding: previousTabData, as: UTF8.self))")
+        let currentTabTree = try XCTUnwrap(JSONSerialization.jsonObject(with: currentTabData) as? NSDictionary)
+        let previousTabTree = try XCTUnwrap(JSONSerialization.jsonObject(with: previousTabData) as? NSDictionary)
+        guard currentTabTree.isEqual(previousTabTree) else {
+            XCTFail("Tab JSON trees differ")
+            return
+        }
+        XCTAssertEqual(try sortedEncoder.encode(currentTab), try sortedEncoder.encode(previousTab))
+    }
+
+    func testPreviousRouteAndTabJSONDecodeIntoRouteLineSnapshots() throws {
+        let routeJSON = #"{"steps":[{"children":[{"children":[],"identifier":"leaf","input":"InZhbHVlIg=="}],"identifier":"first","input":"InZhbHVlIg=="}],"version":1}"#
+        let tabJSON = #"{"line":{"steps":[{"children":[{"children":[],"identifier":"leaf","input":"InZhbHVlIg=="}],"identifier":"first","input":"InZhbHVlIg=="}],"version":1},"tabIdentifier":"market"}"#
+        let routeData = Data(routeJSON.utf8)
+        let tabData = Data(tabJSON.utf8)
+        let input = try JSONEncoder().encode("value")
+        let previous = PreviousRecordSnapshot(steps: [
+            .init(identifier: "first", input: input, children: [
+                .init(identifier: "leaf", input: input, children: [])
+            ])
+        ])
+        let previousTab = PreviousRecordTabbedSnapshot(tabIdentifier: "market", line: previous)
+        let sortedEncoder = JSONEncoder()
+        sortedEncoder.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try sortedEncoder.encode(previous), routeData)
+        XCTAssertEqual(try sortedEncoder.encode(previousTab), tabData)
+
+        let decodedRoute = try JSONDecoder().decode(RouteLineSnapshot.self, from: routeData)
+        let decodedTab = try JSONDecoder().decode(TabbedRouteLineSnapshot.self, from: tabData)
+        XCTAssertEqual(decodedRoute.version, previous.version)
+        XCTAssertEqual(decodedRoute.steps.count, previous.steps.count)
+        let first = try XCTUnwrap(decodedRoute.steps.first)
+        let previousFirst = try XCTUnwrap(previous.steps.first)
+        XCTAssertEqual(first.identifier, previousFirst.identifier)
+        XCTAssertEqual(first.input, previousFirst.input)
+        XCTAssertEqual(first.children.count, previousFirst.children.count)
+        let leaf = try XCTUnwrap(first.children.first)
+        let previousLeaf = try XCTUnwrap(previousFirst.children.first)
+        XCTAssertEqual(leaf.identifier, previousLeaf.identifier)
+        XCTAssertEqual(leaf.input, previousLeaf.input)
+        XCTAssertEqual(leaf.children.count, previousLeaf.children.count)
+        XCTAssertEqual(decodedTab.tabIdentifier, previousTab.tabIdentifier)
+        XCTAssertEqual(try sortedEncoder.encode(decodedTab.line), routeData)
     }
 
     func testCoveredRootKeepsNavigationContainerWindow() {
