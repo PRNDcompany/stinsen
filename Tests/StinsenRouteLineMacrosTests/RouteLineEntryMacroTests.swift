@@ -1,11 +1,11 @@
-#if canImport(StinsenRecordMacros)
+#if canImport(StinsenRouteLineMacros)
 import SwiftSyntaxMacros
 import SwiftSyntaxMacrosTestSupport
 import XCTest
-@testable import StinsenRecordMacros
+@testable import StinsenRouteLineMacros
 
-final class RecordMacroTests: XCTestCase {
-    private let macros: [String: Macro.Type] = ["Record": RecordMacro.self]
+final class RouteLineEntryMacroTests: XCTestCase {
+    private let macros: [String: Macro.Type] = ["RouteLineEntry": RouteLineEntryMacro.self]
 
     // MARK: - Arguments
 
@@ -13,7 +13,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToHome() {
                     route(to: \\.home)
                 }
@@ -22,13 +22,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToHome() {
-                    recordCall("routeToHome()", RecordNoArgs()) {
+                    captureRouteCall("routeToHome()", RouteLineNoArgs()) {
                         route(to: \\.home)
                     }
                 }
 
-                static var recordRoute_routeToHome: RecordRoute {
-                    RecordRoute(call: "routeToHome()") { (c: Self, a: RecordNoArgs) in
+                static var routeLineEntry_routeToHome: RouteLineEntry {
+                    RouteLineEntry(call: "routeToHome()") { (c: Self, a: RouteLineNoArgs) in
                         c.routeToHome()
                     }
                 }
@@ -42,7 +42,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToFirst(text: String) {
                     route(to: \\.first, text)
                 }
@@ -51,13 +51,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToFirst(text: String) {
-                    recordCall("routeToFirst(text:)", text) {
+                    captureRouteCall("routeToFirst(text:)", text) {
                         route(to: \\.first, text)
                     }
                 }
 
-                static var recordRoute_routeToFirst_text: RecordRoute {
-                    RecordRoute(call: "routeToFirst(text:)") { (c: Self, a: String) in
+                static var routeLineEntry_routeToFirst_text: RouteLineEntry {
+                    RouteLineEntry(call: "routeToFirst(text:)") { (c: Self, a: String) in
                         c.routeToFirst(text: a)
                     }
                 }
@@ -71,7 +71,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToCarDetail(carHashId: String, referrer: Referrer, visitSpec: VisitSpec) {
                     route(to: \\.carDetail, carHashId)
                 }
@@ -80,19 +80,19 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToCarDetail(carHashId: String, referrer: Referrer, visitSpec: VisitSpec) {
-                    recordCall("routeToCarDetail(carHashId:referrer:visitSpec:)", RecordArgs_routeToCarDetail_carHashId_referrer_visitSpec(carHashId: carHashId, referrer: referrer, visitSpec: visitSpec)) {
+                    captureRouteCall("routeToCarDetail(carHashId:referrer:visitSpec:)", RouteLineArgs_routeToCarDetail_carHashId_referrer_visitSpec(carHashId: carHashId, referrer: referrer, visitSpec: visitSpec)) {
                         route(to: \\.carDetail, carHashId)
                     }
                 }
 
-                struct RecordArgs_routeToCarDetail_carHashId_referrer_visitSpec: Codable {
+                struct RouteLineArgs_routeToCarDetail_carHashId_referrer_visitSpec: Codable {
                     let carHashId: String
                     let referrer: Referrer
                     let visitSpec: VisitSpec
                 }
 
-                static var recordRoute_routeToCarDetail_carHashId_referrer_visitSpec: RecordRoute {
-                    RecordRoute(call: "routeToCarDetail(carHashId:referrer:visitSpec:)") { (c: Self, a: RecordArgs_routeToCarDetail_carHashId_referrer_visitSpec) in
+                static var routeLineEntry_routeToCarDetail_carHashId_referrer_visitSpec: RouteLineEntry {
+                    RouteLineEntry(call: "routeToCarDetail(carHashId:referrer:visitSpec:)") { (c: Self, a: RouteLineArgs_routeToCarDetail_carHashId_referrer_visitSpec) in
                         c.routeToCarDetail(carHashId: a.carHashId, referrer: a.referrer, visitSpec: a.visitSpec)
                     }
                 }
@@ -106,7 +106,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToPair(first: Int?, second: [String]?) {
                     open()
                 }
@@ -115,18 +115,18 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToPair(first: Int?, second: [String]?) {
-                    recordCall("routeToPair(first:second:)", RecordArgs_routeToPair_first_second(first: first, second: second)) {
+                    captureRouteCall("routeToPair(first:second:)", RouteLineArgs_routeToPair_first_second(first: first, second: second)) {
                         open()
                     }
                 }
 
-                struct RecordArgs_routeToPair_first_second: Codable {
+                struct RouteLineArgs_routeToPair_first_second: Codable {
                     let first: Int?
                     let second: [String]?
                 }
 
-                static var recordRoute_routeToPair_first_second: RecordRoute {
-                    RecordRoute(call: "routeToPair(first:second:)") { (c: Self, a: RecordArgs_routeToPair_first_second) in
+                static var routeLineEntry_routeToPair_first_second: RouteLineEntry {
+                    RouteLineEntry(call: "routeToPair(first:second:)") { (c: Self, a: RouteLineArgs_routeToPair_first_second) in
                         c.routeToPair(first: a.first, second: a.second)
                     }
                 }
@@ -140,7 +140,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToMaybe(id: Int?) {
                     open()
                 }
@@ -149,13 +149,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToMaybe(id: Int?) {
-                    recordCall("routeToMaybe(id:)", id) {
+                    captureRouteCall("routeToMaybe(id:)", id) {
                         open()
                     }
                 }
 
-                static var recordRoute_routeToMaybe_id: RecordRoute {
-                    RecordRoute(call: "routeToMaybe(id:)") { (c: Self, a: Int?) in
+                static var routeLineEntry_routeToMaybe_id: RouteLineEntry {
+                    RouteLineEntry(call: "routeToMaybe(id:)") { (c: Self, a: Int?) in
                         c.routeToMaybe(id: a)
                     }
                 }
@@ -171,7 +171,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToItem(_ item: Item) {
                     open()
                 }
@@ -180,13 +180,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToItem(_ item: Item) {
-                    recordCall("routeToItem(_:)", item) {
+                    captureRouteCall("routeToItem(_:)", item) {
                         open()
                     }
                 }
 
-                static var recordRoute_routeToItem__: RecordRoute {
-                    RecordRoute(call: "routeToItem(_:)") { (c: Self, a: Item) in
+                static var routeLineEntry_routeToItem__: RouteLineEntry {
+                    RouteLineEntry(call: "routeToItem(_:)") { (c: Self, a: Item) in
                         c.routeToItem(a)
                     }
                 }
@@ -200,7 +200,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToPair(_ left: Int, with right: Int) {
                     open()
                 }
@@ -209,18 +209,18 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToPair(_ left: Int, with right: Int) {
-                    recordCall("routeToPair(_:with:)", RecordArgs_routeToPair___with(left: left, with: right)) {
+                    captureRouteCall("routeToPair(_:with:)", RouteLineArgs_routeToPair___with(left: left, with: right)) {
                         open()
                     }
                 }
 
-                struct RecordArgs_routeToPair___with: Codable {
+                struct RouteLineArgs_routeToPair___with: Codable {
                     let left: Int
                     let with: Int
                 }
 
-                static var recordRoute_routeToPair___with: RecordRoute {
-                    RecordRoute(call: "routeToPair(_:with:)") { (c: Self, a: RecordArgs_routeToPair___with) in
+                static var routeLineEntry_routeToPair___with: RouteLineEntry {
+                    RouteLineEntry(call: "routeToPair(_:with:)") { (c: Self, a: RouteLineArgs_routeToPair___with) in
                         c.routeToPair(a.left, with: a.with)
                     }
                 }
@@ -234,7 +234,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToRange(from start: Int, to end: Int) {
                     open()
                 }
@@ -243,18 +243,18 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToRange(from start: Int, to end: Int) {
-                    recordCall("routeToRange(from:to:)", RecordArgs_routeToRange_from_to(from: start, to: end)) {
+                    captureRouteCall("routeToRange(from:to:)", RouteLineArgs_routeToRange_from_to(from: start, to: end)) {
                         open()
                     }
                 }
 
-                struct RecordArgs_routeToRange_from_to: Codable {
+                struct RouteLineArgs_routeToRange_from_to: Codable {
                     let from: Int
                     let to: Int
                 }
 
-                static var recordRoute_routeToRange_from_to: RecordRoute {
-                    RecordRoute(call: "routeToRange(from:to:)") { (c: Self, a: RecordArgs_routeToRange_from_to) in
+                static var routeLineEntry_routeToRange_from_to: RouteLineEntry {
+                    RouteLineEntry(call: "routeToRange(from:to:)") { (c: Self, a: RouteLineArgs_routeToRange_from_to) in
                         c.routeToRange(from: a.from, to: a.to)
                     }
                 }
@@ -268,7 +268,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToPick(in list: [Int], default value: Int) {
                     open()
                 }
@@ -277,18 +277,18 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToPick(in list: [Int], default value: Int) {
-                    recordCall("routeToPick(in:default:)", RecordArgs_routeToPick_in_default(`in`: list, `default`: value)) {
+                    captureRouteCall("routeToPick(in:default:)", RouteLineArgs_routeToPick_in_default(`in`: list, `default`: value)) {
                         open()
                     }
                 }
 
-                struct RecordArgs_routeToPick_in_default: Codable {
+                struct RouteLineArgs_routeToPick_in_default: Codable {
                     let `in`: [Int]
                     let `default`: Int
                 }
 
-                static var recordRoute_routeToPick_in_default: RecordRoute {
-                    RecordRoute(call: "routeToPick(in:default:)") { (c: Self, a: RecordArgs_routeToPick_in_default) in
+                static var routeLineEntry_routeToPick_in_default: RouteLineEntry {
+                    RouteLineEntry(call: "routeToPick(in:default:)") { (c: Self, a: RouteLineArgs_routeToPick_in_default) in
                         c.routeToPick(in: a.`in`, default: a.`default`)
                     }
                 }
@@ -304,7 +304,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToChild(id: Int) -> Child {
                     route(to: \\.child, id)
                 }
@@ -313,13 +313,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToChild(id: Int) -> Child {
-                    return recordCall("routeToChild(id:)", id) {
+                    return captureRouteCall("routeToChild(id:)", id) {
                         route(to: \\.child, id)
                     }
                 }
 
-                static var recordRoute_routeToChild_id: RecordRoute {
-                    RecordRoute(call: "routeToChild(id:)") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToChild_id: RouteLineEntry {
+                    RouteLineEntry(call: "routeToChild(id:)") { (c: Self, a: Int) in
                         _ = c.routeToChild(id: a)
                     }
                 }
@@ -333,7 +333,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToLoaded(id: Int) throws {
                     try load(id)
                     open()
@@ -343,14 +343,14 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToLoaded(id: Int) throws {
-                    try recordCall("routeToLoaded(id:)", id) {
+                    try captureRouteCall("routeToLoaded(id:)", id) {
                         try load(id)
                         open()
                     }
                 }
 
-                static var recordRoute_routeToLoaded_id: RecordRoute {
-                    RecordRoute(call: "routeToLoaded(id:)") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToLoaded_id: RouteLineEntry {
+                    RouteLineEntry(call: "routeToLoaded(id:)") { (c: Self, a: Int) in
                         _ = try? c.routeToLoaded(id: a)
                     }
                 }
@@ -364,7 +364,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToLoaded(id: Int) throws -> Child {
                     guard id > 0 else { throw Failure() }
                     return route(to: \\.child, id)
@@ -374,7 +374,7 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToLoaded(id: Int) throws -> Child {
-                    return try recordCall("routeToLoaded(id:)", id) {
+                    return try captureRouteCall("routeToLoaded(id:)", id) {
                         guard id > 0 else {
                             throw Failure()
                         }
@@ -382,8 +382,8 @@ final class RecordMacroTests: XCTestCase {
                     }
                 }
 
-                static var recordRoute_routeToLoaded_id: RecordRoute {
-                    RecordRoute(call: "routeToLoaded(id:)") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToLoaded_id: RouteLineEntry {
+                    RouteLineEntry(call: "routeToLoaded(id:)") { (c: Self, a: Int) in
                         _ = try? c.routeToLoaded(id: a)
                     }
                 }
@@ -397,7 +397,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToQuiet() throws {
                     open()
                 }
@@ -406,13 +406,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToQuiet() throws {
-                    recordCall("routeToQuiet()", RecordNoArgs()) {
+                    captureRouteCall("routeToQuiet()", RouteLineNoArgs()) {
                         open()
                     }
                 }
 
-                static var recordRoute_routeToQuiet: RecordRoute {
-                    RecordRoute(call: "routeToQuiet()") { (c: Self, a: RecordNoArgs) in
+                static var routeLineEntry_routeToQuiet: RouteLineEntry {
+                    RouteLineEntry(call: "routeToQuiet()") { (c: Self, a: RouteLineNoArgs) in
                         _ = try? c.routeToQuiet()
                     }
                 }
@@ -428,12 +428,12 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToB(text: String) {
                     open()
                 }
 
-                @Record
+                @RouteLineEntry
                 func routeToB(item: Item) {
                     open()
                 }
@@ -442,24 +442,24 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToB(text: String) {
-                    recordCall("routeToB(text:)", text) {
+                    captureRouteCall("routeToB(text:)", text) {
                         open()
                     }
                 }
 
-                static var recordRoute_routeToB_text: RecordRoute {
-                    RecordRoute(call: "routeToB(text:)") { (c: Self, a: String) in
+                static var routeLineEntry_routeToB_text: RouteLineEntry {
+                    RouteLineEntry(call: "routeToB(text:)") { (c: Self, a: String) in
                         c.routeToB(text: a)
                     }
                 }
                 func routeToB(item: Item) {
-                    recordCall("routeToB(item:)", item) {
+                    captureRouteCall("routeToB(item:)", item) {
                         open()
                     }
                 }
 
-                static var recordRoute_routeToB_item: RecordRoute {
-                    RecordRoute(call: "routeToB(item:)") { (c: Self, a: Item) in
+                static var routeLineEntry_routeToB_item: RouteLineEntry {
+                    RouteLineEntry(call: "routeToB(item:)") { (c: Self, a: Item) in
                         c.routeToB(item: a)
                     }
                 }
@@ -473,7 +473,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             public final class C {
-                @Record
+                @RouteLineEntry
                 public func routeToPair(left: Int, right: Int) {
                     open()
                 }
@@ -482,18 +482,18 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             public final class C {
                 public func routeToPair(left: Int, right: Int) {
-                    recordCall("routeToPair(left:right:)", RecordArgs_routeToPair_left_right(left: left, right: right)) {
+                    captureRouteCall("routeToPair(left:right:)", RouteLineArgs_routeToPair_left_right(left: left, right: right)) {
                         open()
                     }
                 }
 
-                public struct RecordArgs_routeToPair_left_right: Codable {
+                public struct RouteLineArgs_routeToPair_left_right: Codable {
                     public let left: Int
                     public let right: Int
                 }
 
-                public static var recordRoute_routeToPair_left_right: RecordRoute {
-                    RecordRoute(call: "routeToPair(left:right:)") { (c: Self, a: RecordArgs_routeToPair_left_right) in
+                public static var routeLineEntry_routeToPair_left_right: RouteLineEntry {
+                    RouteLineEntry(call: "routeToPair(left:right:)") { (c: Self, a: RouteLineArgs_routeToPair_left_right) in
                         c.routeToPair(left: a.left, right: a.right)
                     }
                 }
@@ -507,7 +507,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             extension Routable where Self: NavigationCoordinatable {
-                @Record
+                @RouteLineEntry
                 func routeToDetail(id: Int) {
                     open()
                 }
@@ -516,13 +516,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             extension Routable where Self: NavigationCoordinatable {
                 func routeToDetail(id: Int) {
-                    recordCall("routeToDetail(id:)", id) {
+                    captureRouteCall("routeToDetail(id:)", id) {
                         open()
                     }
                 }
 
-                static var recordRoute_routeToDetail_id: RecordRoute {
-                    RecordRoute(call: "routeToDetail(id:)") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToDetail_id: RouteLineEntry {
+                    RouteLineEntry(call: "routeToDetail(id:)") { (c: Self, a: Int) in
                         c.routeToDetail(id: a)
                     }
                 }
@@ -538,7 +538,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func `default`() {
                     open()
                 }
@@ -547,13 +547,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func `default`() {
-                    recordCall("default()", RecordNoArgs()) {
+                    captureRouteCall("default()", RouteLineNoArgs()) {
                         open()
                     }
                 }
 
-                static var recordRoute_default: RecordRoute {
-                    RecordRoute(call: "default()") { (c: Self, a: RecordNoArgs) in
+                static var routeLineEntry_default: RouteLineEntry {
+                    RouteLineEntry(call: "default()") { (c: Self, a: RouteLineNoArgs) in
                         c.`default`()
                     }
                 }
@@ -567,7 +567,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func `in`(x: Int) {
                     open()
                 }
@@ -576,13 +576,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func `in`(x: Int) {
-                    recordCall("in(x:)", x) {
+                    captureRouteCall("in(x:)", x) {
                         open()
                     }
                 }
 
-                static var recordRoute_in_x: RecordRoute {
-                    RecordRoute(call: "in(x:)") { (c: Self, a: Int) in
+                static var routeLineEntry_in_x: RouteLineEntry {
+                    RouteLineEntry(call: "in(x:)") { (c: Self, a: Int) in
                         c.`in`(x: a)
                     }
                 }
@@ -596,7 +596,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func go(`default`: Int) {
                     open()
                 }
@@ -605,13 +605,13 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func go(`default`: Int) {
-                    recordCall("go(default:)", `default`) {
+                    captureRouteCall("go(default:)", `default`) {
                         open()
                     }
                 }
 
-                static var recordRoute_go_default: RecordRoute {
-                    RecordRoute(call: "go(default:)") { (c: Self, a: Int) in
+                static var routeLineEntry_go_default: RouteLineEntry {
+                    RouteLineEntry(call: "go(default:)") { (c: Self, a: Int) in
                         c.go(default: a)
                     }
                 }
@@ -625,7 +625,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func go(`default`: Int, `in` y: Int) {
                     open()
                 }
@@ -634,18 +634,18 @@ final class RecordMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func go(`default`: Int, `in` y: Int) {
-                    recordCall("go(default:in:)", RecordArgs_go_default_in(`default`: `default`, `in`: y)) {
+                    captureRouteCall("go(default:in:)", RouteLineArgs_go_default_in(`default`: `default`, `in`: y)) {
                         open()
                     }
                 }
 
-                struct RecordArgs_go_default_in: Codable {
+                struct RouteLineArgs_go_default_in: Codable {
                     let `default`: Int
                     let `in`: Int
                 }
 
-                static var recordRoute_go_default_in: RecordRoute {
-                    RecordRoute(call: "go(default:in:)") { (c: Self, a: RecordArgs_go_default_in) in
+                static var routeLineEntry_go_default_in: RouteLineEntry {
+                    RouteLineEntry(call: "go(default:in:)") { (c: Self, a: RouteLineArgs_go_default_in) in
                         c.go(default: a.`default`, in: a.`in`)
                     }
                 }
@@ -659,7 +659,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToTyped(id: Int) throws(Oops) {
                     open()
                 }
@@ -673,7 +673,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot be applied to a function with typed throws: recordCall rethrows any Error", line: 3, column: 32)
+                DiagnosticSpec(message: "@RouteLineEntry cannot be applied to a function with typed throws: captureRouteCall rethrows any Error", line: 3, column: 32)
             ],
             macros: macros
         )
@@ -683,7 +683,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToLater(id: Int) async {
                     open()
                 }
@@ -697,7 +697,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot wrap an async function: recordCall takes a synchronous body", line: 3, column: 32)
+                DiagnosticSpec(message: "@RouteLineEntry cannot wrap an async function: captureRouteCall takes a synchronous body", line: 3, column: 32)
             ],
             macros: macros
         )
@@ -707,7 +707,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToCount(count: inout Int) {
                     open()
                 }
@@ -721,7 +721,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot save the inout parameter 'count'", line: 3, column: 23)
+                DiagnosticSpec(message: "@RouteLineEntry cannot save the inout parameter 'count'", line: 3, column: 23)
             ],
             macros: macros
         )
@@ -731,7 +731,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToMany(ids: Int...) {
                     open()
                 }
@@ -745,7 +745,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot save the variadic parameter 'ids': take an array instead", line: 3, column: 22)
+                DiagnosticSpec(message: "@RouteLineEntry cannot save the variadic parameter 'ids': take an array instead", line: 3, column: 22)
             ],
             macros: macros
         )
@@ -755,7 +755,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToDone(onDone: @escaping () -> Void) {
                     open()
                 }
@@ -769,7 +769,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot save the parameter 'onDone': a function type is not Codable", line: 3, column: 22)
+                DiagnosticSpec(message: "@RouteLineEntry cannot save the parameter 'onDone': a function type is not Codable", line: 3, column: 22)
             ],
             macros: macros
         )
@@ -779,7 +779,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToDone(onDone: (() -> Void)?) {
                     open()
                 }
@@ -793,7 +793,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot save the parameter 'onDone': a function type is not Codable", line: 3, column: 22)
+                DiagnosticSpec(message: "@RouteLineEntry cannot save the parameter 'onDone': a function type is not Codable", line: 3, column: 22)
             ],
             macros: macros
         )
@@ -803,7 +803,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToAny<T: Codable>(value: T) {
                     open()
                 }
@@ -817,7 +817,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot be applied to a generic function: the replay entry cannot name its argument types", line: 3, column: 20)
+                DiagnosticSpec(message: "@RouteLineEntry cannot be applied to a generic function: the replay entry cannot name its argument types", line: 3, column: 20)
             ],
             macros: macros
         )
@@ -827,7 +827,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 static func routeToHome() {
                     open()
                 }
@@ -841,7 +841,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot be applied to a static or class function: recordCall is an instance method", line: 3, column: 5)
+                DiagnosticSpec(message: "@RouteLineEntry cannot be applied to a static or class function: captureRouteCall is an instance method", line: 3, column: 5)
             ],
             macros: macros
         )
@@ -851,7 +851,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 func routeToShow(view: some View) {
                     open()
                 }
@@ -865,7 +865,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record cannot save the parameter 'view': an opaque 'some' type has no name the replay entry can use", line: 3, column: 22)
+                DiagnosticSpec(message: "@RouteLineEntry cannot save the parameter 'view': an opaque 'some' type has no name the replay entry can use", line: 3, column: 22)
             ],
             macros: macros
         )
@@ -875,7 +875,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             final class C {
-                @Record
+                @RouteLineEntry
                 var screen = 1
             }
             """,
@@ -885,7 +885,7 @@ final class RecordMacroTests: XCTestCase {
             }
             """,
             diagnostics: [
-                DiagnosticSpec(message: "@Record can only be applied to a function", line: 2, column: 5)
+                DiagnosticSpec(message: "@RouteLineEntry can only be applied to a function", line: 2, column: 5)
             ],
             macros: macros
         )
@@ -895,7 +895,7 @@ final class RecordMacroTests: XCTestCase {
         assertMacroExpansion(
             """
             extension Routable where Self: NavigationCoordinatable {
-                @Record
+                @RouteLineEntry
                 func routeToDetail(id: Int, referrer: String) {
                     open()
                 }
@@ -910,7 +910,7 @@ final class RecordMacroTests: XCTestCase {
             """,
             diagnostics: [
                 DiagnosticSpec(
-                    message: "@Record cannot generate an argument struct inside a protocol extension: write recordCall and a static RecordRoute by hand with a top-level Codable struct",
+                    message: "@RouteLineEntry cannot generate an argument struct inside a protocol extension: write captureRouteCall and a static RouteLineEntry by hand with a top-level Codable struct",
                     line: 3, column: 10)
             ],
             macros: macros

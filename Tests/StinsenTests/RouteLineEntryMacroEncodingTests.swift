@@ -2,14 +2,14 @@ import SwiftUI
 import UIKit
 import XCTest
 @testable import Stinsen
-import StinsenRecord
+import StinsenRouteLine
 
-/// Pins what `@Record` saves: the JSON text the core encoder writes for each argument shape,
+/// Pins what `@RouteLineEntry` saves: the JSON text the core encoder writes for each argument shape,
 /// and the saved identifier. A default `JSONEncoder` does not fix key order, so a case with two
 /// or more keys is compared after sorting the keys of the real bytes; a case with at most one key
 /// is compared as the exact text.
 @MainActor
-final class RecordMacroEncodingTests: XCTestCase {
+final class RouteLineEntryMacroEncodingTests: XCTestCase {
     func testNoArgumentsSavesEmptyObject() {
         let step = savedStep { $0.routeToNone() }
         XCTAssertEqual(step.identifier, "routeToNone()")
@@ -53,7 +53,7 @@ final class RecordMacroEncodingTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func savedStep(_ open: (MacroCoordinator) -> Void) -> RecordSnapshot.Step {
+    private func savedStep(_ open: (MacroCoordinator) -> Void) -> RouteLineStep {
         let coordinator = MacroCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
         open(coordinator)
@@ -61,17 +61,17 @@ final class RecordMacroEncodingTests: XCTestCase {
             !coordinator.host.hasActiveTransition &&
             fixture.navigation.transitionCoordinator == nil &&
             fixture.navigation.topViewController?.viewIfLoaded?.window != nil })
-        let steps = coordinator.recordSnapshot().steps
+        let steps = coordinator.captureRouteLineSnapshot().steps
         XCTAssertEqual(steps.count, 1)
         return steps[0]
     }
 
-    private func text(_ step: RecordSnapshot.Step) -> String {
+    private func text(_ step: RouteLineStep) -> String {
         String(decoding: step.input, as: UTF8.self)
     }
 
     /// The real bytes must be this object: no extra whitespace, and the same pairs once sorted.
-    private func assertObject(_ step: RecordSnapshot.Step, _ expectedSorted: String) {
+    private func assertObject(_ step: RouteLineStep, _ expectedSorted: String) {
         guard let object = try? JSONSerialization.jsonObject(with: step.input),
               let sorted = try? JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]) else {
             return XCTFail("saved input is not JSON: \(text(step))")
@@ -82,36 +82,36 @@ final class RecordMacroEncodingTests: XCTestCase {
 }
 
 @MainActor
-private final class MacroCoordinator: RecordRouteProviding {
+private final class MacroCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<MacroCoordinator>(initial: \.root)
     @Root var root = makeRoot
 
-    var recordRoutes: [RecordRoute] {
-        [Self.recordRoute_routeToNone,
-         Self.recordRoute_routeToOne_text,
-         Self.recordRoute_routeToMaybe_id,
-         Self.recordRoute_routeToTwo_a_b,
-         Self.recordRoute_routeToLeftRight___with,
-         Self.recordRoute_routeToPick_in_for]
+    var routeLineEntries: [RouteLineEntry] {
+        [Self.routeLineEntry_routeToNone,
+         Self.routeLineEntry_routeToOne_text,
+         Self.routeLineEntry_routeToMaybe_id,
+         Self.routeLineEntry_routeToTwo_a_b,
+         Self.routeLineEntry_routeToLeftRight___with,
+         Self.routeLineEntry_routeToPick_in_for]
     }
 
     func makeRoot() -> some View { Text("root") }
 
-    @Record
+    @RouteLineEntry
     func routeToNone() { route(.push, to: Text("none")) }
 
-    @Record
+    @RouteLineEntry
     func routeToOne(text: String) { route(.push, to: Text(text)) }
 
-    @Record
+    @RouteLineEntry
     func routeToMaybe(id: Int?) { route(.push, to: Text("maybe")) }
 
-    @Record
+    @RouteLineEntry
     func routeToTwo(a: Int, b: String) { route(.push, to: Text(b)) }
 
-    @Record
+    @RouteLineEntry
     func routeToLeftRight(_ left: Int, with right: Int) { route(.push, to: Text("\(left)\(right)")) }
 
-    @Record
+    @RouteLineEntry
     func routeToPick(in list: [Int], for name: String) { route(.push, to: Text(name)) }
 }

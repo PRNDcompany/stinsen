@@ -11,7 +11,7 @@ let package = Package(
     ],
     products: [
         .library(name: "Stinsen", targets: ["Stinsen"]),
-        .library(name: "StinsenRecord", targets: ["StinsenRecord"])
+        .library(name: "StinsenRouteLine", targets: ["StinsenRouteLine"])
     ],
     dependencies: [
         .package(url: "https://github.com/apple/swift-syntax.git", "602.0.0"..<"605.0.0")
@@ -19,33 +19,33 @@ let package = Package(
     targets: [
         .target(name: "Stinsen", path: "Sources"),
         .macro(
-            name: "StinsenRecordMacros",
+            name: "StinsenRouteLineMacros",
             dependencies: [
                 .product(name: "SwiftSyntaxMacros", package: "swift-syntax"),
                 .product(name: "SwiftCompilerPlugin", package: "swift-syntax")
             ],
-            path: "Macros/StinsenRecordMacros"
+            path: "Macros/StinsenRouteLineMacros"
         ),
         .target(
-            name: "StinsenRecord",
-            dependencies: ["Stinsen", "StinsenRecordMacros"],
-            path: "Macros/StinsenRecord"
+            name: "StinsenRouteLine",
+            dependencies: ["Stinsen", "StinsenRouteLineMacros"],
+            path: "Macros/StinsenRouteLine"
         ),
         .testTarget(
             name: "StinsenTests",
-            dependencies: ["Stinsen", "StinsenRecord"],
+            dependencies: ["Stinsen", "StinsenRouteLine"],
             path: "Tests/StinsenTests"
         ),
         .testTarget(
-            name: "StinsenRecordMacrosTests",
+            name: "StinsenRouteLineMacrosTests",
             // The macro runs on the build machine, so its tests build for macOS only; on iOS the
             // test file compiles empty (`canImport`).
             dependencies: [
-                .target(name: "StinsenRecordMacros", condition: .when(platforms: [.macOS])),
+                .target(name: "StinsenRouteLineMacros", condition: .when(platforms: [.macOS])),
                 .product(name: "SwiftSyntaxMacrosTestSupport", package: "swift-syntax",
                          condition: .when(platforms: [.macOS]))
             ],
-            path: "Tests/StinsenRecordMacrosTests"
+            path: "Tests/StinsenRouteLineMacrosTests"
         )
     ]
 )

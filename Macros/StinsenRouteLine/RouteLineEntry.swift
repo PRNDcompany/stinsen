@@ -2,22 +2,24 @@ import Stinsen
 
 /// Saves a coordinator function that opens a screen, so the screen can be restored by name.
 ///
-/// The function body is wrapped in `recordCall`, and a static `recordRoute_<name>` entry is
-/// generated beside the function. List that entry in the coordinator's `recordRoutes`.
+/// The function body is wrapped in `captureRouteCall`, and a static `routeLineEntry_<name>` entry is
+/// generated beside the function. List that entry in the coordinator's `routeLineEntries`.
+/// Pass `name:` for an app-owned stable screen name; the generated call marker and entry
+/// both use it, so renaming the Swift function does not change the saved identifier.
 ///
 /// ```swift
-/// @Record
+/// @RouteLineEntry
 /// func routeToFilter(type: FilterType, meta: Meta) {
 ///     route(to: \.filter, FilterInput(type: type, meta: meta))
 /// }
 ///
-/// var recordRoutes: [RecordRoute] {
-///     [Self.recordRoute_routeToFilter_type_meta]
+/// var routeLineEntries: [RouteLineEntry] {
+///     [Self.routeLineEntry_routeToFilter_type_meta]
 /// }
 /// ```
 ///
-/// Saved input: no parameter saves `RecordNoArgs`, one parameter saves its value as is, and
-/// two or more save a generated `RecordArgs_<name>` struct keyed by the argument labels
+/// Saved input: no parameter saves `RouteLineNoArgs`, one parameter saves its value as is, and
+/// two or more save a generated `RouteLineArgs_<name>` struct keyed by the argument labels
 /// (the inner name when the label is `_`). Every parameter type must be `Codable`.
 ///
 /// - A `_` label makes the inner name the JSON key.
@@ -28,4 +30,4 @@ import Stinsen
 /// `JSONDecoder`. There is no key conversion, and `Date` and `Data` use the default strategies.
 @attached(body)
 @attached(peer, names: arbitrary)
-public macro Record() = #externalMacro(module: "StinsenRecordMacros", type: "RecordMacro")
+public macro RouteLineEntry(name: String? = nil) = #externalMacro(module: "StinsenRouteLineMacros", type: "RouteLineEntryMacro")

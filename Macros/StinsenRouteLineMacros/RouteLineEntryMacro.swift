@@ -3,12 +3,12 @@ import SwiftSyntax
 import SwiftSyntaxBuilder
 import SwiftSyntaxMacros
 
-/// `@Record` on a coordinator function that opens a screen.
+/// `@RouteLineEntry` on a coordinator function that opens a screen.
 ///
-/// Body: the original body runs inside `recordCall(name, args) { ... }`.
-/// Peer: a static `recordRoute_<tail>` entry that replays the function, plus a `RecordArgs_<tail>`
+/// Body: the original body runs inside `captureRouteCall(name, args) { ... }`.
+/// Peer: a static `routeLineEntry_<tail>` entry that replays the function, plus a `RouteLineArgs_<tail>`
 /// struct when the function takes two or more parameters.
-public struct RecordMacro: BodyMacro, PeerMacro {
+public struct RouteLineEntryMacro: BodyMacro, PeerMacro {
     public static func expansion(
         of node: AttributeSyntax,
         providingBodyFor declaration: some DeclSyntaxProtocol & WithOptionalCodeBlockSyntax,
@@ -18,16 +18,17 @@ public struct RecordMacro: BodyMacro, PeerMacro {
         guard let function = declaration.as(FunctionDeclSyntax.self), let body = function.body else {
             return declaration.body.map { Array($0.statements) } ?? []
         }
-        guard let signature = RecordSignature(function), RecordSignature.problems(of: function).isEmpty,
+        guard let signature = RouteLineEntrySignature(function), RouteLineEntrySignature.problems(of: function).isEmpty,
               !(signature.parameters.count >= 2 && isInProtocolExtension(context.lexicalContext)) else {
             return Array(body.statements)
         }
 
         let tryKeyword = signature.throwsError && BodyTokens.canThrow(body) ? "try " : ""
         let returnKeyword = signature.returnsValue ? "return " : ""
+        let stableName = stableName(in: node).map { ", name: \($0.trimmedDescription)" } ?? ""
         return [
             """
-            \(raw: returnKeyword)\(raw: tryKeyword)recordCall(\(literal: signature.callName), \(raw: signature.argsExpression)) {
+            \(raw: returnKeyword)\(raw: tryKeyword)captureRouteCall(\(literal: signature.callName), \(raw: signature.argsExpression)\(raw: stableName)) {
                 \(raw: BodyText.indented(body.statements))
             }
             """
@@ -40,22 +41,23 @@ public struct RecordMacro: BodyMacro, PeerMacro {
         in context: some MacroExpansionContext
     ) throws -> [DeclSyntax] {
         guard let function = declaration.as(FunctionDeclSyntax.self) else {
-            context.diagnose(Diagnostic(node: Syntax(node), message: RecordDiagnostic.notAFunction))
+            context.diagnose(Diagnostic(node: Syntax(node), message: RouteLineEntryDiagnostic.notAFunction))
             return []
         }
 
-        let problems = RecordSignature.problems(of: function)
+        let problems = RouteLineEntrySignature.problems(of: function)
         for problem in problems {
             context.diagnose(Diagnostic(node: problem.node, message: problem.message))
         }
-        guard problems.isEmpty, let signature = RecordSignature(function) else { return [] }
+        guard problems.isEmpty, let signature = RouteLineEntrySignature(function) else { return [] }
 
         if signature.parameters.count >= 2, isInProtocolExtension(context.lexicalContext) {
-            context.diagnose(Diagnostic(node: Syntax(function.name), message: RecordDiagnostic.protocolExtensionArguments))
+            context.diagnose(Diagnostic(node: Syntax(function.name), message: RouteLineEntryDiagnostic.protocolExtensionArguments))
             return []
         }
 
         let access = signature.accessPrefix
+        let stableName = stableName(in: node).map { ", name: \($0.trimmedDescription)" } ?? ""
         var peers: [DeclSyntax] = []
 
         if let argsType = signature.argsStructName {
@@ -82,14 +84,19 @@ public struct RecordMacro: BodyMacro, PeerMacro {
         }
         peers.append(
             """
-            \(raw: access)static var \(raw: signature.routeName): RecordRoute {
-                RecordRoute(call: \(literal: signature.callName)) { (c: Self, a: \(raw: signature.argsType)) in
+            \(raw: access)static var \(raw: signature.routeName): RouteLineEntry {
+                RouteLineEntry(call: \(literal: signature.callName)\(raw: stableName)) { (c: Self, a: \(raw: signature.argsType)) in
                     \(raw: replay)
                 }
             }
             """
         )
         return peers
+    }
+
+    private static func stableName(in node: AttributeSyntax) -> ExprSyntax? {
+        guard let arguments = node.arguments, case .argumentList(let list) = arguments else { return nil }
+        return list.first { $0.label?.text == "name" }?.expression
     }
 
     private static func isInProtocolExtension(_ lexicalContext: [Syntax]) -> Bool {
@@ -115,7 +122,7 @@ public struct RecordMacro: BodyMacro, PeerMacro {
 
 // MARK: - Signature
 
-struct RecordSignature {
+struct RouteLineEntrySignature {
     struct Parameter {
         let label: String
         let innerName: String
@@ -124,7 +131,7 @@ struct RecordSignature {
         /// The saved key: the outer label, or the inner name when the label is `_`.
         var fieldName: String {
             let name = label == "_" ? innerName : label
-            return RecordSignature.isKeyword(name) ? "`\(name)`" : name
+            return RouteLineEntrySignature.isKeyword(name) ? "`\(name)`" : name
         }
     }
 
@@ -163,26 +170,26 @@ struct RecordSignature {
         ([plainName] + parameters.map(\.label)).joined(separator: "_")
     }
 
-    var routeName: String { "recordRoute_\(tail)" }
+    var routeName: String { "routeLineEntry_\(tail)" }
 
-    var argsStructName: String? { parameters.count >= 2 ? "RecordArgs_\(tail)" : nil }
+    var argsStructName: String? { parameters.count >= 2 ? "RouteLineArgs_\(tail)" : nil }
 
     var argsType: String {
         switch parameters.count {
-        case 0: return "RecordNoArgs"
+        case 0: return "RouteLineNoArgs"
         case 1: return parameters[0].type.trimmedDescription
-        default: return "RecordArgs_\(tail)"
+        default: return "RouteLineArgs_\(tail)"
         }
     }
 
-    /// The expression `recordCall` saves.
+    /// The expression `captureRouteCall` saves.
     var argsExpression: String {
         switch parameters.count {
-        case 0: return "RecordNoArgs()"
+        case 0: return "RouteLineNoArgs()"
         case 1: return parameters[0].innerName
         default:
             let fields = parameters.map { "\($0.fieldName): \($0.innerName)" }.joined(separator: ", ")
-            return "RecordArgs_\(tail)(\(fields))"
+            return "RouteLineArgs_\(tail)(\(fields))"
         }
     }
 
@@ -233,7 +240,7 @@ struct RecordSignature {
 
     struct Problem {
         let node: Syntax
-        let message: RecordDiagnostic
+        let message: RouteLineEntryDiagnostic
     }
 
     static func problems(of function: FunctionDeclSyntax) -> [Problem] {
@@ -312,7 +319,7 @@ private enum BodyText {
 }
 
 private enum BodyTokens {
-    /// Whether the body has a `throw` or a plain `try`, so the closure handed to `recordCall`
+    /// Whether the body has a `throw` or a plain `try`, so the closure handed to `captureRouteCall`
     /// throws and the call needs its own `try`. A `try` before a call that cannot throw only
     /// produces a warning, but a missing one is an error, so be generous.
     static func canThrow(_ body: CodeBlockSyntax) -> Bool {
@@ -333,7 +340,7 @@ private enum BodyTokens {
 
 // MARK: - Diagnostics
 
-enum RecordDiagnostic: DiagnosticMessage {
+enum RouteLineEntryDiagnostic: DiagnosticMessage {
     case notAFunction
     case asyncFunction
     case genericFunction
@@ -348,25 +355,25 @@ enum RecordDiagnostic: DiagnosticMessage {
     var message: String {
         switch self {
         case .notAFunction:
-            return "@Record can only be applied to a function"
+            return "@RouteLineEntry can only be applied to a function"
         case .asyncFunction:
-            return "@Record cannot wrap an async function: recordCall takes a synchronous body"
+            return "@RouteLineEntry cannot wrap an async function: captureRouteCall takes a synchronous body"
         case .genericFunction:
-            return "@Record cannot be applied to a generic function: the replay entry cannot name its argument types"
+            return "@RouteLineEntry cannot be applied to a generic function: the replay entry cannot name its argument types"
         case .typedThrows:
-            return "@Record cannot be applied to a function with typed throws: recordCall rethrows any Error"
+            return "@RouteLineEntry cannot be applied to a function with typed throws: captureRouteCall rethrows any Error"
         case .staticFunction:
-            return "@Record cannot be applied to a static or class function: recordCall is an instance method"
+            return "@RouteLineEntry cannot be applied to a static or class function: captureRouteCall is an instance method"
         case .opaqueParameter(let name):
-            return "@Record cannot save the parameter '\(name)': an opaque 'some' type has no name the replay entry can use"
+            return "@RouteLineEntry cannot save the parameter '\(name)': an opaque 'some' type has no name the replay entry can use"
         case .variadicParameter(let name):
-            return "@Record cannot save the variadic parameter '\(name)': take an array instead"
+            return "@RouteLineEntry cannot save the variadic parameter '\(name)': take an array instead"
         case .inoutParameter(let name):
-            return "@Record cannot save the inout parameter '\(name)'"
+            return "@RouteLineEntry cannot save the inout parameter '\(name)'"
         case .functionParameter(let name):
-            return "@Record cannot save the parameter '\(name)': a function type is not Codable"
+            return "@RouteLineEntry cannot save the parameter '\(name)': a function type is not Codable"
         case .protocolExtensionArguments:
-            return "@Record cannot generate an argument struct inside a protocol extension: write recordCall and a static RecordRoute by hand with a top-level Codable struct"
+            return "@RouteLineEntry cannot generate an argument struct inside a protocol extension: write captureRouteCall and a static RouteLineEntry by hand with a top-level Codable struct"
         }
     }
 
@@ -384,7 +391,7 @@ enum RecordDiagnostic: DiagnosticMessage {
         case .functionParameter: id = "functionParameter"
         case .protocolExtensionArguments: id = "protocolExtensionArguments"
         }
-        return MessageID(domain: "StinsenRecordMacros", id: id)
+        return MessageID(domain: "StinsenRouteLineMacros", id: id)
     }
 
     var severity: DiagnosticSeverity { .error }

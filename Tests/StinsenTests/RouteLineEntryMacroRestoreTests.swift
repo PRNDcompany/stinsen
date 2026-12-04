@@ -2,13 +2,13 @@ import SwiftUI
 import UIKit
 import XCTest
 @testable import Stinsen
-import StinsenRecord
+import StinsenRouteLine
 
-/// Saves and restores real screens opened through `@Record` functions: three coordinators
+/// Saves and restores real screens opened through `@RouteLineEntry` functions: three coordinators
 /// (parent, child, grandchild) with zero, one, and two arguments, a snapshot whose middle step
 /// cannot be decoded, and the hand-written form for a function in a protocol extension.
 @MainActor
-final class RecordMacroRestoreTests: XCTestCase {
+final class RouteLineEntryMacroRestoreTests: XCTestCase {
     private let parentStep = "routeToChild(name:)"
     private let childStep = "routeToGrand(id:tag:)"
     private let grandStep = "routeToDetail()"
@@ -20,7 +20,7 @@ final class RecordMacroRestoreTests: XCTestCase {
         let fixture = HostFixture(coordinator: source)
         try await openThree(source, fixture)
 
-        let steps = source.recordSnapshot().steps
+        let steps = source.captureRouteLineSnapshot().steps
         XCTAssertEqual(steps.map(\.identifier), [parentStep])
         let childSteps = try XCTUnwrap(steps.first?.children)
         XCTAssertEqual(childSteps.map(\.identifier), [childStep])
@@ -36,11 +36,11 @@ final class RecordMacroRestoreTests: XCTestCase {
         let source = RestoreParent()
         let sourceFixture = HostFixture(coordinator: source)
         try await openThree(source, sourceFixture)
-        let snapshot = source.recordSnapshot()
+        let snapshot = source.captureRouteLineSnapshot()
 
         let restored = RestoreParent()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
+        let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 3)
         await waitUntil { fixture.navigation.viewControllers.count == 4 && !restored.host.hasActiveTransition }
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
@@ -51,7 +51,7 @@ final class RecordMacroRestoreTests: XCTestCase {
         XCTAssertEqual(grand.opened, ["detail"])
 
         // A restored line is recorded again, so it can be restored once more.
-        let again = restored.recordSnapshot().steps
+        let again = restored.captureRouteLineSnapshot().steps
         XCTAssertEqual(again.map(\.identifier), [parentStep])
         XCTAssertEqual(again.first?.children.map(\.identifier), [childStep])
         XCTAssertEqual(again.first?.children.first?.children.map(\.identifier), [grandStep])
@@ -61,11 +61,11 @@ final class RecordMacroRestoreTests: XCTestCase {
         let source = RestoreParent()
         let sourceFixture = HostFixture(coordinator: source)
         try await openThree(source, sourceFixture)
-        let data = try JSONEncoder().encode(source.recordSnapshot())
+        let data = try JSONEncoder().encode(source.captureRouteLineSnapshot())
 
         let restored = RestoreParent()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(from: data)
+        let count = await restored.restoreRouteLineSnapshot(from: data)
         XCTAssertEqual(count, 3)
         await waitUntil { fixture.navigation.viewControllers.count == 4 && !restored.host.hasActiveTransition }
         XCTAssertEqual(restored.child?.grand?.opened, ["detail"])
@@ -77,7 +77,7 @@ final class RecordMacroRestoreTests: XCTestCase {
         let source = RestoreParent()
         let sourceFixture = HostFixture(coordinator: source)
         try await openThree(source, sourceFixture)
-        let data = try JSONEncoder().encode(source.recordSnapshot())
+        let data = try JSONEncoder().encode(source.captureRouteLineSnapshot())
 
         // The middle step expects an object with `id` and `tag`; give it a string.
         var json = try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? [String: Any])
@@ -91,7 +91,7 @@ final class RecordMacroRestoreTests: XCTestCase {
 
         let restored = RestoreParent()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(from: broken)
+        let count = await restored.restoreRouteLineSnapshot(from: broken)
         XCTAssertEqual(count, 1)
         await waitUntil { fixture.navigation.viewControllers.count == 2 && !restored.host.hasActiveTransition }
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
@@ -108,7 +108,7 @@ final class RecordMacroRestoreTests: XCTestCase {
         source.routeToManual(id: 5, label: "five", flag: true)
         await settleAsync(sourceFixture, source, count: 2)
 
-        let snapshot = source.recordSnapshot()
+        let snapshot = source.captureRouteLineSnapshot()
         let manualStep = "routeToManual(id:label:flag:)"
         XCTAssertEqual(snapshot.steps.map(\.identifier), [manualStep])
         XCTAssertEqual(try object(try XCTUnwrap(snapshot.steps.first).input),
@@ -116,7 +116,7 @@ final class RecordMacroRestoreTests: XCTestCase {
 
         let restored = ManualCoordinator()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
+        let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count, 1)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertEqual(restored.opened, ["manual:5:five:true"])
@@ -160,17 +160,17 @@ final class RecordMacroRestoreTests: XCTestCase {
 }
 
 @MainActor
-private final class RestoreParent: RecordRouteProviding {
+private final class RestoreParent: RouteLineProviding {
     let stack = CoordinatorStack<RestoreParent>(initial: \.root)
     @Root var root = makeRoot
     var opened: [String] = []
     var child: RestoreChild?
 
-    var recordRoutes: [RecordRoute] { [Self.recordRoute_routeToChild_name] }
+    var routeLineEntries: [RouteLineEntry] { [Self.routeLineEntry_routeToChild_name] }
 
     func makeRoot() -> some View { Text("parent root") }
 
-    @Record
+    @RouteLineEntry
     func routeToChild(name: String) {
         opened.append("child:\(name)")
         child = route(.push, to: RestoreChild())
@@ -178,17 +178,17 @@ private final class RestoreParent: RecordRouteProviding {
 }
 
 @MainActor
-private final class RestoreChild: RecordRouteProviding {
+private final class RestoreChild: RouteLineProviding {
     let stack = CoordinatorStack<RestoreChild>(initial: \.root)
     @Root var root = makeRoot
     var opened: [String] = []
     var grand: RestoreGrand?
 
-    var recordRoutes: [RecordRoute] { [Self.recordRoute_routeToGrand_id_tag] }
+    var routeLineEntries: [RouteLineEntry] { [Self.routeLineEntry_routeToGrand_id_tag] }
 
     func makeRoot() -> some View { Text("child root") }
 
-    @Record
+    @RouteLineEntry
     func routeToGrand(id: Int, tag: String) {
         opened.append("grand:\(id):\(tag)")
         grand = route(.push, to: RestoreGrand())
@@ -196,16 +196,16 @@ private final class RestoreChild: RecordRouteProviding {
 }
 
 @MainActor
-private final class RestoreGrand: RecordRouteProviding {
+private final class RestoreGrand: RouteLineProviding {
     let stack = CoordinatorStack<RestoreGrand>(initial: \.root)
     @Root var root = makeRoot
     var opened: [String] = []
 
-    var recordRoutes: [RecordRoute] { [Self.recordRoute_routeToDetail] }
+    var routeLineEntries: [RouteLineEntry] { [Self.routeLineEntry_routeToDetail] }
 
     func makeRoot() -> some View { Text("grand root") }
 
-    @Record
+    @RouteLineEntry
     func routeToDetail() {
         opened.append("detail")
         route(.push, to: Text("detail"))
@@ -213,7 +213,7 @@ private final class RestoreGrand: RecordRouteProviding {
 }
 
 // The form for a protocol extension function with two or more arguments: a top-level Codable
-// bundle, `recordCall` written by hand, and one static entry that each coordinator lists.
+// bundle, `captureRouteCall` written by hand, and one static entry that each coordinator lists.
 private struct ManualArgs: Codable {
     let id: Int
     let label: String
@@ -227,26 +227,26 @@ private protocol ManualRoutable: NavigationCoordinatable {
 
 extension ManualRoutable {
     func routeToManual(id: Int, label: String, flag: Bool) {
-        recordCall("routeToManual(id:label:flag:)", ManualArgs(id: id, label: label, flag: flag)) {
+        captureRouteCall("routeToManual(id:label:flag:)", ManualArgs(id: id, label: label, flag: flag)) {
             opened.append("manual:\(id):\(label):\(flag)")
             route(.push, to: Text(label))
         }
     }
 
-    static var recordRoute_routeToManual: RecordRoute {
-        RecordRoute(call: "routeToManual(id:label:flag:)") { (c: Self, a: ManualArgs) in
+    static var routeLineEntry_routeToManual: RouteLineEntry {
+        RouteLineEntry(call: "routeToManual(id:label:flag:)") { (c: Self, a: ManualArgs) in
             c.routeToManual(id: a.id, label: a.label, flag: a.flag)
         }
     }
 }
 
 @MainActor
-private final class ManualCoordinator: RecordRouteProviding, ManualRoutable {
+private final class ManualCoordinator: RouteLineProviding, ManualRoutable {
     let stack = CoordinatorStack<ManualCoordinator>(initial: \.root)
     @Root var root = makeRoot
     var opened: [String] = []
 
-    var recordRoutes: [RecordRoute] { [Self.recordRoute_routeToManual] }
+    var routeLineEntries: [RouteLineEntry] { [Self.routeLineEntry_routeToManual] }
 
     func makeRoot() -> some View { Text("manual root") }
 }
