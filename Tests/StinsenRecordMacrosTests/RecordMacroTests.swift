@@ -592,6 +592,69 @@ final class RecordMacroTests: XCTestCase {
         )
     }
 
+    func testBacktickedSingleNameParameterKeepsBackticksInGeneratedCode() {
+        assertMacroExpansion(
+            """
+            final class C {
+                @Record
+                func go(`default`: Int) {
+                    open()
+                }
+            }
+            """,
+            expandedSource: """
+            final class C {
+                func go(`default`: Int) {
+                    recordCall("go(default:)", `default`) {
+                        open()
+                    }
+                }
+
+                static var recordRoute_go_default: RecordRoute {
+                    RecordRoute(call: "go(default:)") { (c: Self, a: Int) in
+                        c.go(default: a)
+                    }
+                }
+            }
+            """,
+            macros: macros
+        )
+    }
+
+    func testBacktickedParametersInTwoParameterFunctionKeepBackticksInGeneratedCode() {
+        assertMacroExpansion(
+            """
+            final class C {
+                @Record
+                func go(`default`: Int, `in` y: Int) {
+                    open()
+                }
+            }
+            """,
+            expandedSource: """
+            final class C {
+                func go(`default`: Int, `in` y: Int) {
+                    recordCall("go(default:in:)", RecordArgs_go_default_in(`default`: `default`, `in`: y)) {
+                        open()
+                    }
+                }
+
+                struct RecordArgs_go_default_in: Codable {
+                    let `default`: Int
+                    let `in`: Int
+                }
+
+                static var recordRoute_go_default_in: RecordRoute {
+                    RecordRoute(call: "go(default:in:)") { (c: Self, a: RecordArgs_go_default_in) in
+                        c.go(default: a.`default`, in: a.`in`)
+                    }
+                }
+            }
+            """,
+            macros: macros
+        )
+    }
+
     func testTypedThrowsIsRejected() {
         assertMacroExpansion(
             """
