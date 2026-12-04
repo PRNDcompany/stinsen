@@ -18,7 +18,8 @@ final class RouteLineEntryStableNameRuntimeTests: XCTestCase {
         let target = StableNameCoordinator()
         let targetFixture = HostFixture(coordinator: target)
         let opened = await target.openRouteLine(steps, mode: .show)
-        XCTAssertEqual(opened, 1)
+        XCTAssertEqual(opened.opened, 1)
+        XCTAssertTrue(opened.completed)
         XCTAssertEqual(target.openedIDs, [7])
         XCTAssertEqual(targetFixture.navigation.viewControllers.count, 2)
     }

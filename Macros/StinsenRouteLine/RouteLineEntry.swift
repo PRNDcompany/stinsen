@@ -6,6 +6,8 @@ import Stinsen
 /// generated beside the function. List that entry in the coordinator's `routeLineEntries`.
 /// Pass `name:` for an app-owned stable screen name; the generated call marker and entry
 /// both use it, so renaming the Swift function does not change the saved identifier.
+/// A macro on a protocol extension cannot generate its replay argument type inside that
+/// extension. Register those routes with `captureRouteCall` and a hand-written entry.
 ///
 /// ```swift
 /// @RouteLineEntry

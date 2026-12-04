@@ -41,7 +41,8 @@ final class RouteLineEntryMacroRestoreTests: XCTestCase {
         let restored = RestoreParent()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 3)
+        XCTAssertEqual(count.opened, 3)
+        XCTAssertTrue(count.completed)
         await waitUntil { fixture.navigation.viewControllers.count == 4 && !restored.host.hasActiveTransition }
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(restored.opened, ["child:flow"])
@@ -66,7 +67,8 @@ final class RouteLineEntryMacroRestoreTests: XCTestCase {
         let restored = RestoreParent()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: data)
-        XCTAssertEqual(count, 3)
+        XCTAssertEqual(count.opened, 3)
+        XCTAssertTrue(count.completed)
         await waitUntil { fixture.navigation.viewControllers.count == 4 && !restored.host.hasActiveTransition }
         XCTAssertEqual(restored.child?.grand?.opened, ["detail"])
     }
@@ -92,7 +94,8 @@ final class RouteLineEntryMacroRestoreTests: XCTestCase {
         let restored = RestoreParent()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: broken)
-        XCTAssertEqual(count, 1)
+        XCTAssertEqual(count.opened, 1)
+        XCTAssertFalse(count.completed)
         await waitUntil { fixture.navigation.viewControllers.count == 2 && !restored.host.hasActiveTransition }
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertEqual(restored.opened, ["child:flow"])
@@ -117,7 +120,8 @@ final class RouteLineEntryMacroRestoreTests: XCTestCase {
         let restored = ManualCoordinator()
         let fixture = HostFixture(coordinator: restored)
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 1)
+        XCTAssertEqual(count.opened, 1)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertEqual(restored.opened, ["manual:5:five:true"])
     }

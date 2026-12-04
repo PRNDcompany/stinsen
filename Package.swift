@@ -33,8 +33,13 @@ let package = Package(
         ),
         .testTarget(
             name: "StinsenTests",
-            dependencies: ["Stinsen", "StinsenRouteLine"],
+            dependencies: ["Stinsen"],
             path: "Tests/StinsenTests"
+        ),
+        .testTarget(
+            name: "StinsenRouteLineRuntimeTests",
+            dependencies: ["Stinsen", "StinsenRouteLine"],
+            path: "Tests/StinsenRouteLineRuntimeTests"
         ),
         .testTarget(
             name: "StinsenRouteLineMacrosTests",
