@@ -128,7 +128,10 @@ struct RecordSignature {
         }
     }
 
+    /// As written, backticks included: the replay call needs them.
     let baseName: String
+    /// Without backticks, the text Swift's `#function` and a generated name use.
+    let plainName: String
     let parameters: [Parameter]
     let throwsError: Bool
     let returnsValue: Bool
@@ -136,13 +139,14 @@ struct RecordSignature {
 
     init?(_ function: FunctionDeclSyntax) {
         baseName = function.name.text
+        plainName = function.name.identifier?.name ?? function.name.text
         throwsError = function.signature.effectSpecifiers?.throwsClause != nil
         returnsValue = function.signature.returnClause.map { !Self.isVoid($0.type) } ?? false
         accessPrefix = Self.accessPrefix(of: function)
 
         var parameters: [Parameter] = []
         for parameter in function.signature.parameterClause.parameters {
-            let label = parameter.firstName.text
+            let label = parameter.firstName.identifier?.name ?? parameter.firstName.text
             let innerName = parameter.secondName?.text ?? label
             parameters.append(Parameter(label: label, innerName: innerName, type: parameter.type))
         }
@@ -151,12 +155,12 @@ struct RecordSignature {
 
     /// Swift's `#function` text: `name(label:_:)`.
     var callName: String {
-        "\(baseName)(\(parameters.map { "\($0.label):" }.joined()))"
+        "\(plainName)(\(parameters.map { "\($0.label):" }.joined()))"
     }
 
     /// `name_label_label`, with `_` kept for an unlabeled parameter.
     var tail: String {
-        ([baseName] + parameters.map(\.label)).joined(separator: "_")
+        ([plainName] + parameters.map(\.label)).joined(separator: "_")
     }
 
     var routeName: String { "recordRoute_\(tail)" }
@@ -245,6 +249,9 @@ struct RecordSignature {
         if let generics = function.genericParameterClause {
             found.append(Problem(node: Syntax(generics), message: .genericFunction))
         }
+        if let clause = function.signature.effectSpecifiers?.throwsClause, clause.type != nil {
+            found.append(Problem(node: Syntax(clause), message: .typedThrows))
+        }
         for parameter in function.signature.parameterClause.parameters {
             let name = parameter.secondName?.text ?? parameter.firstName.text
             if parameter.ellipsis != nil {
@@ -331,6 +338,7 @@ enum RecordDiagnostic: DiagnosticMessage {
     case asyncFunction
     case genericFunction
     case staticFunction
+    case typedThrows
     case opaqueParameter(String)
     case variadicParameter(String)
     case inoutParameter(String)
@@ -345,6 +353,8 @@ enum RecordDiagnostic: DiagnosticMessage {
             return "@Record cannot wrap an async function: recordCall takes a synchronous body"
         case .genericFunction:
             return "@Record cannot be applied to a generic function: the replay entry cannot name its argument types"
+        case .typedThrows:
+            return "@Record cannot be applied to a function with typed throws: recordCall rethrows any Error"
         case .staticFunction:
             return "@Record cannot be applied to a static or class function: recordCall is an instance method"
         case .opaqueParameter(let name):
@@ -367,6 +377,7 @@ enum RecordDiagnostic: DiagnosticMessage {
         case .asyncFunction: id = "asyncFunction"
         case .genericFunction: id = "genericFunction"
         case .staticFunction: id = "staticFunction"
+        case .typedThrows: id = "typedThrows"
         case .opaqueParameter: id = "opaqueParameter"
         case .variadicParameter: id = "variadicParameter"
         case .inoutParameter: id = "inoutParameter"
