@@ -742,3 +742,62 @@ private final class ParentlessNativeHostedCoordinator: NavigationCoordinatable {
     @Root var main = makeMain
     func makeMain() -> UIViewController { rootController }
 }
+
+// MARK: - The built-in modal lets go of its screen
+
+/// `Tests/StinsenTests/PresentationReleaseTests` asks every presentation shape whether it keeps
+/// anything alive once its screen is closed or its parent is let go. The built-in `.modal` is
+/// the one it cannot ask: a bare XCTest host never finishes a present transition, so it is
+/// asked here, in a real window, after UIKit has finished both the present and the dismiss.
+@MainActor
+final class BuiltInModalReleaseHostedTests: XCTestCase {
+
+    private func assertReleased(closing: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        weak var weakParent: TestNavigationCoordinator?
+        weak var weakChild: TestChildCoordinator?
+        weak var weakScreen: UIViewController?
+
+        autoreleasepool {
+            let parent = TestNavigationCoordinator()
+            weakParent = parent
+            let fixture = AppHostFixture(coordinator: parent)
+
+            let child = parent.route(.modal, to: TestChildCoordinator())
+            weakChild = child
+
+            var screen: UIViewController?
+            fixture.settle(until: {
+                screen = fixture.base.presentedViewController
+                guard let presented = screen else { return false }
+                return !presented.isBeingPresented && presented.viewIfLoaded?.window != nil
+            }, timeout: 5)
+            XCTAssertNotNil(screen, "the modal never arrived, so there is nothing to release", file: file, line: line)
+            weakScreen = screen
+            screen = nil
+
+            if closing {
+                parent.popLast()
+                fixture.settle(until: { fixture.base.presentedViewController == nil }, timeout: 5)
+                XCTAssertNil(fixture.base.presentedViewController,
+                             "the modal was not taken back", file: file, line: line)
+            }
+        }
+
+        let deadline = Date().addingTimeInterval(5)
+        while !(weakParent == nil && weakChild == nil && weakScreen == nil), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+
+        XCTAssertNil(weakChild, "the child coordinator is still alive", file: file, line: line)
+        XCTAssertNil(weakScreen, "the screen UIKit showed is still alive", file: file, line: line)
+        XCTAssertNil(weakParent, "the parent coordinator is still alive", file: file, line: line)
+    }
+
+    func testBuiltInModal_closed_releasesEverything() {
+        assertReleased(closing: true)
+    }
+
+    func testBuiltInModal_parentReleased_releasesEverything() {
+        assertReleased(closing: false)
+    }
+}
