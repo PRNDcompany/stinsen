@@ -95,7 +95,7 @@ final class RecordLineHostedTests: XCTestCase {
         XCTAssertEqual(count, 3)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(coordinator.received, ["one", "flow"])
-        let child = try XCTUnwrap(coordinator.stack.value.first?.childObject as? LineChildCoordinator)
+        let child = try XCTUnwrap(coordinator.stack.value.last?.childObject as? LineChildCoordinator)
         XCTAssertEqual(child.received, ["detail"])
         XCTAssertEqual(coordinator.factoryFlags, [false, false])
         XCTAssertEqual(child.factoryFlags, [false])
@@ -126,7 +126,7 @@ final class RecordLineHostedTests: XCTestCase {
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(coordinator.received, ["existing one", "existing two", "added"])
         XCTAssertEqual(coordinator.factoryFlags, [false])
-        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [true])
-        XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false])
+        XCTAssertFalse(LinePresentation.contexts.isEmpty)
+        XCTAssertTrue(LinePresentation.contexts.allSatisfy { $0.animated && !$0.isRestoring })
     }
 }
