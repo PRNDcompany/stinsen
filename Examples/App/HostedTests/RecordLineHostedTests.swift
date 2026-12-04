@@ -5,14 +5,13 @@ import XCTest
 
 @MainActor
 private enum LinePresentation {
-    static var contexts: [(animated: Bool, isRestoring: Bool, screen: ObjectIdentifier, depth: Int)] = []
+    static var contexts: [(animated: Bool, isRestoring: Bool)] = []
 
     static var push: AnyPresentationType {
         AnyPresentationType(
             make: { content, _ in UIHostingController(rootView: content) },
             push: { navigation, screen, context in
-                contexts.append((context.animated, context.isRestoring,
-                                 ObjectIdentifier(screen), navigation.viewControllers.count))
+                contexts.append((context.animated, context.isRestoring))
                 navigation.pushViewController(screen, animated: context.animated)
             },
             dismiss: { _ in }
@@ -109,13 +108,16 @@ final class RecordLineHostedTests: XCTestCase {
     func testOpenModeStartsAboveExistingTwoScreenStackAndStopsAtUnknownName() async throws {
         let coordinator = LineCoordinator()
         let fixture = AppHostFixture(coordinator: coordinator)
-        coordinator.route(to: \.first, "existing one")
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 &&
-            !coordinator.host.hasActiveTransition })
-        coordinator.route(to: \.second, "existing two")
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 3 &&
-            !coordinator.host.hasActiveTransition })
-        print("P6_LINE_SETUP depth=\(fixture.navigation.viewControllers.count) active=\(coordinator.host.hasActiveTransition) hooks=\(LinePresentation.contexts.count)")
+        // Seed the existing two-screen stack without an animated transition still in
+        // flight when the observation list is cleared for the one .show step below.
+        let seeded = await coordinator.openRouteLine([
+            .init(identifier: "first", input: try JSONEncoder().encode("existing one")),
+            .init(identifier: "second", input: try JSONEncoder().encode("existing two"))
+        ], mode: .restore)
+        XCTAssertEqual(seeded, 2)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
+        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [false, false])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [true, true])
         LinePresentation.contexts = []
         coordinator.factoryFlags = []
 
@@ -128,13 +130,7 @@ final class RecordLineHostedTests: XCTestCase {
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(coordinator.received, ["existing one", "existing two", "added"])
         XCTAssertEqual(coordinator.factoryFlags, [false])
-        for event in LinePresentation.contexts {
-            let record = coordinator.stack.value.first { record in
-                record.viewController.map(ObjectIdentifier.init) == event.screen
-            }
-            print("P6_LINE_PUSH screen=\(event.screen) route=\(record.map { String(describing: $0.route) } ?? "missing") input=\(record?.input as? String ?? "missing") depthBefore=\(event.depth) animated=\(event.animated) restoring=\(event.isRestoring)")
-        }
-        XCTAssertFalse(LinePresentation.contexts.isEmpty)
-        XCTAssertTrue(LinePresentation.contexts.allSatisfy { $0.animated && !$0.isRestoring })
+        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [true])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false])
     }
 }
