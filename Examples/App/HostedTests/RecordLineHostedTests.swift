@@ -5,13 +5,14 @@ import XCTest
 
 @MainActor
 private enum LinePresentation {
-    static var contexts: [(animated: Bool, isRestoring: Bool)] = []
+    static var contexts: [(animated: Bool, isRestoring: Bool, screen: ObjectIdentifier, depth: Int)] = []
 
     static var push: AnyPresentationType {
         AnyPresentationType(
             make: { content, _ in UIHostingController(rootView: content) },
             push: { navigation, screen, context in
-                contexts.append((context.animated, context.isRestoring))
+                contexts.append((context.animated, context.isRestoring,
+                                 ObjectIdentifier(screen), navigation.viewControllers.count))
                 navigation.pushViewController(screen, animated: context.animated)
             },
             dismiss: { _ in }
@@ -114,6 +115,7 @@ final class RecordLineHostedTests: XCTestCase {
         coordinator.route(to: \.second, "existing two")
         fixture.settle(until: { fixture.navigation.viewControllers.count == 3 &&
             !coordinator.host.hasActiveTransition })
+        print("P6_LINE_SETUP depth=\(fixture.navigation.viewControllers.count) active=\(coordinator.host.hasActiveTransition) hooks=\(LinePresentation.contexts.count)")
         LinePresentation.contexts = []
         coordinator.factoryFlags = []
 
@@ -126,6 +128,12 @@ final class RecordLineHostedTests: XCTestCase {
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(coordinator.received, ["existing one", "existing two", "added"])
         XCTAssertEqual(coordinator.factoryFlags, [false])
+        for event in LinePresentation.contexts {
+            let record = coordinator.stack.value.first { record in
+                record.viewController.map(ObjectIdentifier.init) == event.screen
+            }
+            print("P6_LINE_PUSH screen=\(event.screen) route=\(record.map { String(describing: $0.route) } ?? "missing") input=\(record?.input as? String ?? "missing") depthBefore=\(event.depth) animated=\(event.animated) restoring=\(event.isRestoring)")
+        }
         XCTAssertFalse(LinePresentation.contexts.isEmpty)
         XCTAssertTrue(LinePresentation.contexts.allSatisfy { $0.animated && !$0.isRestoring })
     }
