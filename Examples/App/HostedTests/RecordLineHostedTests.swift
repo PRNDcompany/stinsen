@@ -1,0 +1,131 @@
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Stinsen
+
+@MainActor
+private enum LinePresentation {
+    static var contexts: [(animated: Bool, isRestoring: Bool)] = []
+
+    static var push: AnyPresentationType {
+        AnyPresentationType(
+            make: { content, _ in UIHostingController(rootView: content) },
+            push: { navigation, screen, context in
+                contexts.append((context.animated, context.isRestoring))
+                navigation.pushViewController(screen, animated: context.animated)
+            },
+            dismiss: { _ in }
+        )
+    }
+}
+
+@MainActor
+private final class LineCoordinator: RecordRouteProviding {
+    let stack = CoordinatorStack<LineCoordinator>(initial: \.root)
+    @Root var root = makeRoot
+    @Route(LinePresentation.push) var first = makeFirst
+    @Route(LinePresentation.push) var second = makeSecond
+    @Route(LinePresentation.push) var child = makeChild
+    var factoryFlags: [Bool] = []
+    var received: [String] = []
+    var recordRoutes: [RecordRoute] {
+        [RecordRoute(\LineCoordinator.first), RecordRoute(\LineCoordinator.second),
+         RecordRoute(\LineCoordinator.child)]
+    }
+
+    func makeRoot() -> some View { Text("root") }
+    func makeFirst(_ input: String) -> some View {
+        factoryFlags.append(isRestoring)
+        received.append(input)
+        return Text(input)
+    }
+    func makeSecond(_ input: String) -> some View {
+        factoryFlags.append(isRestoring)
+        received.append(input)
+        return Text(input)
+    }
+    func makeChild(_ input: String) -> LineChildCoordinator {
+        factoryFlags.append(isRestoring)
+        received.append(input)
+        return LineChildCoordinator()
+    }
+}
+
+@MainActor
+private final class LineChildCoordinator: RecordRouteProviding {
+    let stack = CoordinatorStack<LineChildCoordinator>(initial: \.root)
+    @Root var root = makeRoot
+    @Route(LinePresentation.push) var leaf = makeLeaf
+    var factoryFlags: [Bool] = []
+    var received: [String] = []
+    var recordRoutes: [RecordRoute] { [RecordRoute(\LineChildCoordinator.leaf)] }
+
+    func makeRoot() -> some View { Text("child root") }
+    func makeLeaf(_ input: String) -> some View {
+        factoryFlags.append(isRestoring)
+        received.append(input)
+        return Text(input)
+    }
+}
+
+@MainActor
+final class RecordLineHostedTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        DeferredMisuseReportLifetime.begin()
+        LinePresentation.contexts = []
+    }
+
+    override func tearDown() {
+        DeferredMisuseReportLifetime.end()
+        super.tearDown()
+    }
+
+    func testOpenModeAddsTwoScreensAndChildOnCurrentStack() async throws {
+        let coordinator = LineCoordinator()
+        let fixture = AppHostFixture(coordinator: coordinator)
+        let steps: [RecordSnapshot.Step] = [
+            .init(identifier: "first", input: try JSONEncoder().encode("one")),
+            .init(identifier: "child", input: try JSONEncoder().encode("flow"), children: [
+                .init(identifier: "leaf", input: try JSONEncoder().encode("detail"))
+            ])
+        ]
+
+        let count = await coordinator.openRecordLine(steps, mode: .open)
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
+        XCTAssertEqual(coordinator.received, ["one", "flow"])
+        let child = try XCTUnwrap(coordinator.stack.value.first?.childObject as? LineChildCoordinator)
+        XCTAssertEqual(child.received, ["detail"])
+        XCTAssertEqual(coordinator.factoryFlags, [false, false])
+        XCTAssertEqual(child.factoryFlags, [false])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [true, true, true])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false, false, false])
+        XCTAssertTrue(fixture.navigation.topViewController?.viewIfLoaded?.window != nil)
+    }
+
+    func testOpenModeStartsAboveExistingTwoScreenStackAndStopsAtUnknownName() async throws {
+        let coordinator = LineCoordinator()
+        let fixture = AppHostFixture(coordinator: coordinator)
+        coordinator.route(to: \.first, "existing one")
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 &&
+            !coordinator.host.hasActiveTransition })
+        coordinator.route(to: \.second, "existing two")
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 3 &&
+            !coordinator.host.hasActiveTransition })
+        LinePresentation.contexts = []
+        coordinator.factoryFlags = []
+
+        let count = await coordinator.openRecordLine([
+            .init(identifier: "first", input: try JSONEncoder().encode("added")),
+            .init(identifier: "unknown", input: try JSONEncoder().encode("stop")),
+            .init(identifier: "second", input: try JSONEncoder().encode("unreached"))
+        ], mode: .open)
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
+        XCTAssertEqual(coordinator.received, ["existing one", "existing two", "added"])
+        XCTAssertEqual(coordinator.factoryFlags, [false])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.animated }, [true])
+        XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false])
+    }
+}

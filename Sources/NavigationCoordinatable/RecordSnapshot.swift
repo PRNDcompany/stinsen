@@ -36,10 +36,9 @@ public extension RecordRouteProviding {
     /// Reads a scene payload, then reopens its saved routes in order, waiting for each screen
     /// to arrive before the next. An unknown format or malformed payload opens no screens.
     func restoreRecordSnapshot(from data: Data) async -> Int {
-        let routes = resolvedRecordRoutes()
         guard let snapshot = try? JSONDecoder().decode(RecordSnapshot.self, from: data),
               snapshot.version == RecordSnapshot.currentVersion else { return 0 }
-        return await restoreLine(snapshot.steps, routes: routes).count
+        return await openRecordLine(snapshot.steps, mode: .restore)
     }
 
     /// True only while a saved route's factory is running, not while its screen arrives. A
@@ -88,58 +87,5 @@ private extension RecordRouteProviding {
             steps.append(.init(identifier: route.identifier, input: data, children: children))
         }
         return (steps, true)
-    }
-
-    func restoreLine(_ steps: [RecordSnapshot.Step], routes: [ResolvedRecordRoute]) async -> (count: Int, complete: Bool) {
-        var restored = 0
-        for step in steps {
-            guard let route = routes.first(where: { $0.identifier == step.identifier }),
-                  route.entry.decodeInput(step.input) != nil else { return (restored, false) }
-
-            let host = self.host
-            guard await host.waitForBase() else { return (restored, false) }
-            let before = host.storedRecordIDs
-            host.restorationContext = PresentationContext(animated: false, isRestoring: true)
-            let outcome = route.entry.reopen(self, step.input)
-            // Off as soon as reopen returns: the record already holds its context, and a route
-            // that arrives while we wait below must get the normal one.
-            host.restorationContext = nil
-            if case .failed = outcome { return (restored, false) }
-            let added = host.storedRecordIDs.subtracting(before)
-            guard let record = host.records.first(where: {
-                added.contains($0.id) && route.matches($0)
-            }) else {
-                return (restored, false)
-            }
-            // A replayed call can open its child's screens itself; those are not opened twice.
-            let childAlreadyOpened = (record.childObject as? any RecordRouteProviding)
-                .map { !$0.unboundHost.storedRecordIDs.isEmpty } ?? false
-            let arrived = await host.waitForArrival(of: record.id)
-            guard arrived else {
-                host.discardPendingRecord(with: record.id)
-                return (restored, false)
-            }
-            restored += 1
-
-            if !step.children.isEmpty {
-                // A key path route hands its child back from `reopen`; a replayed call does
-                // not, so the child is the screen's own coordinator.
-                let object: AnyObject?
-                if route.entry.callName != nil {
-                    object = record.childObject
-                    if childAlreadyOpened { return (restored, false) }
-                } else if case .child(let opened) = outcome {
-                    object = opened
-                } else {
-                    object = nil
-                }
-                guard let child = object as? any RecordRouteProviding else { return (restored, false) }
-                let childRoutes = child.resolvedRecordRoutes()
-                let result = await child.restoreLine(step.children, routes: childRoutes)
-                restored += result.count
-                if !result.complete { return (restored, false) }
-            }
-        }
-        return (restored, true)
     }
 }
