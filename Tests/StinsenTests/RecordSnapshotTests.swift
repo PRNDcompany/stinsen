@@ -14,7 +14,7 @@ final class RecordSnapshotTests: XCTestCase {
         ])
         let previous = PreviousRecordSnapshot(steps: [
             .init(identifier: "first", input: input, children: [
-                .init(identifier: "leaf", input: input)
+                .init(identifier: "leaf", input: input, children: [])
             ])
         ])
 
