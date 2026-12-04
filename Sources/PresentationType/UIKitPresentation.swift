@@ -9,6 +9,7 @@ import SwiftUI
 
 
 
+// TODO(R62): 공용 lib의 UIKitPresentation 직접 호출 11곳이 AnyPresentationType으로 옮겨 가고, 모든 앱이 이 어댑터가 들어간 Stinsen 버전 이상이면 이 파일을 지운다.
 public struct UIKitPresentation<ViewController: UIViewController>: ContextualPresentationType {
 
 
