@@ -14,7 +14,7 @@ public extension NavigationCoordinatable {
     /// The call is saved only when the body leaves exactly one new screen in this
     /// coordinator's own stack. A body that opens none, several, or opens its screen through
     /// another coordinator is not saved, and the snapshot line ends at that screen. A body that
-    /// throws is not saved either. When recorded calls nest, the outermost call is the one saved.
+    /// throws is not saved either. When captured calls nest, the outermost call is the one saved.
     /// `args` are encoded when the call returns, so later changes to a reference-type argument do
     /// not alter the saved input.
     ///
@@ -38,23 +38,23 @@ public extension NavigationCoordinatable {
         let added = host.storedRecordIDs.subtracting(before)
 
         guard added.count == 1, let id = added.first else {
-            RecordCallLog.notMarked(call, newRecords: added.count)
+            RouteLineCallLog.notMarked(call, newRecords: added.count)
             return result
         }
         guard let input = try? JSONEncoder().encode(args) else {
-            RecordCallLog.notMarked(call, newRecords: added.count)
+            RouteLineCallLog.notMarked(call, newRecords: added.count)
             return result
         }
-        host.markCall(
-            RecordedCall(identifier: name ?? call, input: input),
+        host.markRouteLineCall(
+            RouteLineCall(identifier: name ?? call, input: input),
             onRecordWith: id
         )
         return result
     }
 }
 
-private enum RecordCallLog {
-    private static let logger = Logger(subsystem: "Stinsen", category: "record-call")
+private enum RouteLineCallLog {
+    private static let logger = Logger(subsystem: "Stinsen", category: "route-line-call")
 
     /// Quiet on purpose: a call that opens no screen of its own is often legitimate, so this
     /// is a debug log and never an assertion.

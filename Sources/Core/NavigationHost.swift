@@ -479,9 +479,9 @@ final class NavigationHost {
 
     /// Notes which function call opened a stored record. `records` hands out copies, so the
     /// mark has to be written here.
-    func markCall(_ call: RecordedCall, onRecordWith id: UUID) {
+    func markRouteLineCall(_ call: RouteLineCall, onRecordWith id: UUID) {
         guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
-        routeRecords[index].recordedCall = call
+        routeRecords[index].routeLineCall = call
     }
 
     func record(with id: UUID) -> RouteRecord? {

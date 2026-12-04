@@ -72,7 +72,7 @@ final class RecordRouteSeamTests: XCTestCase {
         }
         XCTAssertTrue(coordinator.resolvedRouteLineEntries().isEmpty)
         XCTAssertEqual(messages.count, 1)
-        XCTAssertTrue(messages[0].contains("name could not be found"))
+        XCTAssertEqual(messages[0], "Stinsen: a route-line entry identifier could not be found")
     }
 
     func testContextualPresentAndPushReceiveRestoreContext() {

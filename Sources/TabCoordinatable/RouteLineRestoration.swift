@@ -25,7 +25,7 @@ public extension TabCoordinatable {
     /// Captures only the selected declared tab and its registered, visible route line.
     func captureTabbedRouteLineSnapshot() -> TabbedRouteLineSnapshot? {
         if child.allItems == nil { setupAllTabs() }
-        guard let selected = recordTab(at: child.activeTab) else { return nil }
+        guard let selected = routeLineTab(at: child.activeTab) else { return nil }
         let line = selected.provider.captureRouteLineSnapshot()
         guard !line.steps.isEmpty else { return nil }
         return TabbedRouteLineSnapshot(tabIdentifier: selected.identifier, line: line)
@@ -57,7 +57,7 @@ public extension TabCoordinatable {
         case .discard:
             return .init(opened: 0, completed: false)
         case .restoreCurrentTab:
-            guard let current = recordTab(at: child.activeTab),
+            guard let current = routeLineTab(at: child.activeTab),
                   current.identifier == saved.tabIdentifier else {
                 return .init(opened: 0, completed: false)
             }
@@ -65,7 +65,7 @@ public extension TabCoordinatable {
             line = saved.line
         case .prefix(let count):
             guard count > 0,
-                  let current = recordTab(at: child.activeTab),
+                  let current = routeLineTab(at: child.activeTab),
                   current.identifier == saved.tabIdentifier else {
                 return .init(opened: 0, completed: false)
             }
@@ -99,35 +99,35 @@ private extension RouteLineRestorationCandidate {
     }
 }
 
-private protocol RecordTabContentIdentity: AnyObject {}
-extension Content: RecordTabContentIdentity {}
+private protocol RouteLineTabContentIdentity: AnyObject {}
+extension Content: RouteLineTabContentIdentity {}
 
-private protocol RecordTabWrapperIdentity {
-    var recordContent: AnyObject { get }
+private protocol RouteLineTabWrapperIdentity {
+    var routeLineContent: AnyObject { get }
 }
-extension TabRoute: RecordTabWrapperIdentity {
-    var recordContent: AnyObject { wrappedValue }
+extension TabRoute: RouteLineTabWrapperIdentity {
+    var routeLineContent: AnyObject { wrappedValue }
 }
 
 @MainActor
 private extension TabCoordinatable {
-    func recordTab(at index: Int) -> (identifier: String, provider: any RouteLineProviding)? {
+    func routeLineTab(at index: Int) -> (identifier: String, provider: any RouteLineProviding)? {
         guard let items = child.allItems, items.indices.contains(index),
               child.startingItems.indices.contains(index),
               let route = child.startingItems[index] as? PartialKeyPath<Self>,
-              let content = self[keyPath: route] as? RecordTabContentIdentity,
-              let name = recordTabName(for: content),
-              let provider = recordProvider(items[index].presentable) else { return nil }
+              let content = self[keyPath: route] as? RouteLineTabContentIdentity,
+              let name = routeLineTabName(for: content),
+              let provider = routeLineProvider(items[index].presentable) else { return nil }
         return (name, provider)
     }
 
-    func recordTabName(for content: RecordTabContentIdentity) -> String? {
+    func routeLineTabName(for content: RouteLineTabContentIdentity) -> String? {
         var mirror: Mirror? = Mirror(reflecting: self)
         while let current = mirror {
             for child in current.children {
                 guard let label = child.label, label.hasPrefix("_"),
-                      let wrapper = child.value as? RecordTabWrapperIdentity,
-                      wrapper.recordContent === content else { continue }
+                      let wrapper = child.value as? RouteLineTabWrapperIdentity,
+                      wrapper.routeLineContent === content else { continue }
                 return String(label.dropFirst())
             }
             mirror = current.superclassMirror
@@ -135,7 +135,7 @@ private extension TabCoordinatable {
         return nil
     }
 
-    func recordProvider(_ presentable: ViewPresentable) -> (any RouteLineProviding)? {
+    func routeLineProvider(_ presentable: ViewPresentable) -> (any RouteLineProviding)? {
         if let direct = presentable as? any RouteLineProviding { return direct }
         var erased = presentable as? AnyCoordinator
         while let current = erased {

@@ -97,7 +97,7 @@ enum RouteLineOpenResult {
     case failed
 }
 
-/// Keep the recordable routes beside their coordinator instead of in a process-wide table.
+/// Keep the registered route-line entries beside their coordinator instead of in a process-wide table.
 @MainActor
 public protocol RouteLineProviding: NavigationCoordinatable {
     var routeLineEntries: [RouteLineEntry] { get }
@@ -125,7 +125,7 @@ struct ResolvedRouteLineEntry {
 
 @MainActor
 enum RouteLineEntryMisuse {
-    private static let logger = Logger(subsystem: "Stinsen", category: "record-route")
+    private static let logger = Logger(subsystem: "Stinsen", category: "route-line-entry")
     static var assertHandler: (String) -> Void = { message in
         #if DEBUG
         assertionFailure(message)
@@ -160,14 +160,14 @@ extension RouteLineProviding {
             let identifier = entry.name ?? call
             return ResolvedRouteLineEntry(
                 identifier: identifier, route: nil, entry: entry,
-                matches: { $0.recordedCall?.identifier == identifier },
-                encode: { $0.recordedCall?.input })
+                matches: { $0.routeLineCall?.identifier == identifier },
+                encode: { $0.routeLineCall?.input })
         }
         let keyPaths: [ResolvedRouteLineEntry] = routeLineEntries.compactMap { entry in
             guard let keyPath = entry.keyPath else { return nil }
             guard let identity = entry.transitionIdentity(self),
                   let name = entry.name ?? namesByIdentity[identity], !name.isEmpty else {
-                RouteLineEntryMisuse.report("Stinsen: a record route name could not be found")
+                RouteLineEntryMisuse.report("Stinsen: a route-line entry identifier could not be found")
                 return nil
             }
             let route = RouteKey.declared(keyPath)
@@ -179,7 +179,7 @@ extension RouteLineProviding {
         let candidates = calls + keyPaths
         let counts = Dictionary(grouping: candidates, by: \.identifier).mapValues(\.count)
         for (identifier, count) in counts where count > 1 {
-            RouteLineEntryMisuse.report("Stinsen: duplicate record route \(identifier)")
+            RouteLineEntryMisuse.report("Stinsen: duplicate route-line entry identifier \(identifier)")
         }
         return candidates.filter { counts[$0.identifier] == 1 }
     }

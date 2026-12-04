@@ -192,7 +192,7 @@ final class RecordCallTests: XCTestCase {
         }
         XCTAssertEqual(result, 42)
         fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
-        XCTAssertTrue(coordinator.unboundHost.records.allSatisfy { $0.recordedCall == nil })
+        XCTAssertTrue(coordinator.unboundHost.records.allSatisfy { $0.routeLineCall == nil })
     }
 
     func testRouteLineNoArgsSavesAsEmptyJSONObject() throws {
@@ -205,7 +205,7 @@ final class RecordCallTests: XCTestCase {
             coordinator.route(.push, to: Text("none"))
         }
         settle(fixture, coordinator, count: 2)
-        let input = coordinator.unboundHost.records.compactMap { $0.recordedCall?.input }.first
+        let input = coordinator.unboundHost.records.compactMap { $0.routeLineCall?.input }.first
         XCTAssertEqual(input.map { String(decoding: $0, as: UTF8.self) }, "{}")
     }
 
@@ -249,7 +249,7 @@ final class RecordCallTests: XCTestCase {
     }
 
     private func markedIdentifiers(_ coordinator: CallCoordinator) -> [String] {
-        coordinator.unboundHost.records.compactMap { $0.recordedCall?.identifier }
+        coordinator.unboundHost.records.compactMap { $0.routeLineCall?.identifier }
     }
 
     /// For async tests: pumping the run loop from inside an async body does not let the host

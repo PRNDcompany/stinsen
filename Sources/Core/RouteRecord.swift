@@ -77,7 +77,7 @@ struct RouteRecord {
 
     /// The function call that opened this screen, when the coordinator wrapped it in
     /// `captureRouteCall`. Set after the record is stored, so it is `var` and absent by default.
-    var recordedCall: RecordedCall?
+    var routeLineCall: RouteLineCall?
 
     /// The child coordinator this screen shows, already unwrapped from any erasure box.
     ///
@@ -124,7 +124,7 @@ struct RouteRecord {
 
 /// A coordinator function call saved with the screen it opened: the stored identifier
 /// (`"Type.routeToX(label:)"`) and the arguments, already encoded.
-struct RecordedCall {
+struct RouteLineCall {
     let identifier: String
     let input: Data
 }
