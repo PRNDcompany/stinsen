@@ -10,7 +10,7 @@ extension TestNavigationCoordinator: RouteLineProviding {
 }
 
 @MainActor
-final class RecordRouteSeamTests: XCTestCase {
+final class RouteLineEntrySeamTests: XCTestCase {
     func testAppNameOpensKeyPathRoute() async throws {
         let coordinator = StableRouteCoordinator()
         let fixture = HostFixture(coordinator: coordinator)

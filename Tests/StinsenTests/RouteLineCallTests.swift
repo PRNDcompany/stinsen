@@ -4,7 +4,7 @@ import XCTest
 @testable import Stinsen
 
 @MainActor
-final class RecordCallTests: XCTestCase {
+final class RouteLineCallTests: XCTestCase {
     private let first = "routeToFirst(text:)"
     private let second = "routeToSecond(item:)"
     private let third = "routeToThird(args:)"

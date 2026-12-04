@@ -4,7 +4,7 @@ import XCTest
 @testable import Stinsen
 
 @MainActor
-final class RecordRestorationPlanTests: XCTestCase {
+final class RouteLineRestorationPlanTests: XCTestCase {
     func testAppSelectedMarketRestoresItsLineAndShowsCandidate() async throws {
         let data = try await savedMarketLine()
         let tabs = RecordTestTabs(initialTab: 0)

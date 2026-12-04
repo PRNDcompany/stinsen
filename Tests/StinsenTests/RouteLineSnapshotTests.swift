@@ -5,7 +5,7 @@ import XCTest
 @testable import Stinsen
 
 @MainActor
-final class RecordSnapshotTests: XCTestCase {
+final class RouteLineSnapshotTests: XCTestCase {
     func testEncodableStepInitializerKeepsDataAndSavedJSONShape() throws {
         let data = try JSONEncoder().encode("value")
         let direct = RouteLineStep(identifier: "first", input: data)

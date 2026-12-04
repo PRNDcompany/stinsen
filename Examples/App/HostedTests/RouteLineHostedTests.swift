@@ -81,7 +81,7 @@ private final class LineChildCoordinator: RouteLineProviding {
 }
 
 @MainActor
-final class RecordLineHostedTests: XCTestCase {
+final class RouteLineHostedTests: XCTestCase {
     override func setUp() {
         super.setUp()
         DeferredMisuseReportLifetime.begin()

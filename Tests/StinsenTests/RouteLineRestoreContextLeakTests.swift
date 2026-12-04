@@ -7,7 +7,7 @@ import XCTest
 /// host. A route that another caller sends to the same host in that window must not inherit
 /// `animated: false` / `isRestoring: true`.
 @MainActor
-final class RecordRestoreContextLeakTests: XCTestCase {
+final class RouteLineRestoreContextLeakTests: XCTestCase {
     func testRouteArrivingDuringRestoreWaitDoesNotInheritRestoreContext() async throws {
         let source = LeakCoordinator()
         let sourceFixture = HostFixture(coordinator: source)
