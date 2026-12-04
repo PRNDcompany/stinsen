@@ -91,7 +91,7 @@ private final class MacroCoordinator: RecordRouteProviding {
          Self.recordRoute_routeToOne_text,
          Self.recordRoute_routeToMaybe_id,
          Self.recordRoute_routeToTwo_a_b,
-         Self.recordRoute_routeToLeftRight__with,
+         Self.recordRoute_routeToLeftRight___with,
          Self.recordRoute_routeToPick_in_for]
     }
 
