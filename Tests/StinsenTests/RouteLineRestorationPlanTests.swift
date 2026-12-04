@@ -7,8 +7,8 @@ import XCTest
 final class RouteLineRestorationPlanTests: XCTestCase {
     func testAppSelectedMarketRestoresItsLineAndShowsCandidate() async throws {
         let data = try await savedMarketLine()
-        let tabs = RecordTestTabs(initialTab: 0)
-        let fixture = RecordTabFixture(tabs: tabs)
+        let tabs = RouteLineTestTabs(initialTab: 0)
+        let fixture = RouteLineTabFixture(tabs: tabs)
         var candidate: RouteLineRestorationCandidate?
 
         let count = await tabs.restoreTabbedRouteLineSnapshot(from: data) { value in
@@ -23,15 +23,15 @@ final class RouteLineRestorationPlanTests: XCTestCase {
         XCTAssertEqual(candidate?.savedTabIdentifier, "market")
         XCTAssertEqual(candidate?.screenIdentifiers,
                        ["carList", "carDetail"])
-        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RecordMarketCoordinator)
+        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RouteLineMarketCoordinator)
         XCTAssertEqual(market.received, ["market", "car-123"])
         XCTAssertEqual(market.captureRouteLineSnapshot().steps.count, 2)
     }
 
     func testAppSelectedSellRejectsSavedMarketLineWithOnlyMarketRegistered() async throws {
         let data = try await savedMarketLine()
-        let tabs = RecordTestTabs(initialTab: 1)
-        let fixture = RecordTabFixture(tabs: tabs)
+        let tabs = RouteLineTestTabs(initialTab: 1)
+        let fixture = RouteLineTabFixture(tabs: tabs)
 
         let count = await tabs.restoreTabbedRouteLineSnapshot(from: data)
 
@@ -39,35 +39,35 @@ final class RouteLineRestorationPlanTests: XCTestCase {
         XCTAssertFalse(count.completed)
         XCTAssertEqual(tabs.child.activeTab, 1)
         XCTAssertEqual(fixture.bar.selectedIndex, 1)
-        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RecordMarketCoordinator)
+        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RouteLineMarketCoordinator)
         XCTAssertTrue(market.received.isEmpty)
     }
 
     func testPlanCanStopBeforeSecondScreenOrDiscard() async throws {
         let data = try await savedMarketLine()
 
-        let shortened = RecordTestTabs(initialTab: 0)
-        let shortenedFixture = RecordTabFixture(tabs: shortened)
+        let shortened = RouteLineTestTabs(initialTab: 0)
+        let shortenedFixture = RouteLineTabFixture(tabs: shortened)
         let shortenedCount = await shortened.restoreTabbedRouteLineSnapshot(from: data) { _ in .prefix(1) }
         XCTAssertEqual(shortenedCount.opened, 1)
         XCTAssertTrue(shortenedCount.completed)
         XCTAssertEqual(shortenedFixture.bar.selectedIndex, 0)
-        let market = try XCTUnwrap(shortened.child.allItems[0].presentable as? RecordMarketCoordinator)
+        let market = try XCTUnwrap(shortened.child.allItems[0].presentable as? RouteLineMarketCoordinator)
         XCTAssertEqual(market.received, ["market"])
 
-        let discarded = RecordTestTabs(initialTab: 0)
-        let discardedFixture = RecordTabFixture(tabs: discarded)
+        let discarded = RouteLineTestTabs(initialTab: 0)
+        let discardedFixture = RouteLineTabFixture(tabs: discarded)
         let discardedCount = await discarded.restoreTabbedRouteLineSnapshot(from: data) { _ in .discard }
         XCTAssertEqual(discardedCount.opened, 0)
         XCTAssertFalse(discardedCount.completed)
         XCTAssertEqual(discardedFixture.bar.selectedIndex, 0)
-        let untouched = try XCTUnwrap(discarded.child.allItems[0].presentable as? RecordMarketCoordinator)
+        let untouched = try XCTUnwrap(discarded.child.allItems[0].presentable as? RouteLineMarketCoordinator)
         XCTAssertTrue(untouched.received.isEmpty)
     }
 
     func testMalformedOrIncompatibleLineOpensNoScreens() async throws {
-        let tabs = RecordTestTabs(initialTab: 0)
-        let fixture = RecordTabFixture(tabs: tabs)
+        let tabs = RouteLineTestTabs(initialTab: 0)
+        let fixture = RouteLineTabFixture(tabs: tabs)
         let malformed = await tabs.restoreTabbedRouteLineSnapshot(from: Data("{".utf8))
         let incompatible = TabbedRouteLineSnapshot(
             tabIdentifier: "market",
@@ -82,40 +82,40 @@ final class RouteLineRestorationPlanTests: XCTestCase {
         XCTAssertEqual(oldVersion.opened, 0)
         XCTAssertFalse(oldVersion.completed)
         XCTAssertEqual(fixture.bar.selectedIndex, 0)
-        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RecordMarketCoordinator)
+        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RouteLineMarketCoordinator)
         XCTAssertTrue(market.received.isEmpty)
     }
 
     func testErasedMarketCoordinatorStillRecordsAndRestores() async throws {
-        let source = RecordErasedTabs()
-        let sourceFixture = RecordTabFixture(tabs: source)
+        let source = RouteLineErasedTabs()
+        let sourceFixture = RouteLineTabFixture(tabs: source)
         let sourceBox = try XCTUnwrap(source.child.allItems[0].presentable as? AnyCoordinator)
-        let sourceMarket = try XCTUnwrap(sourceBox.baseObject as? RecordMarketCoordinator)
-        sourceMarket.route(to: \RecordMarketCoordinator.carList, "market")
-        await waitForRecordedLine(sourceMarket, count: 1)
+        let sourceMarket = try XCTUnwrap(sourceBox.baseObject as? RouteLineMarketCoordinator)
+        sourceMarket.route(to: \RouteLineMarketCoordinator.carList, "market")
+        await waitForRouteLine(sourceMarket, count: 1)
         XCTAssertEqual(sourceFixture.bar.selectedIndex, 0)
         let saved = try XCTUnwrap(source.captureTabbedRouteLineSnapshot())
         XCTAssertEqual(saved.tabIdentifier, "market")
 
-        let restored = RecordErasedTabs()
-        let fixture = RecordTabFixture(tabs: restored)
+        let restored = RouteLineErasedTabs()
+        let fixture = RouteLineTabFixture(tabs: restored)
         let count = await restored.restoreTabbedRouteLineSnapshot(from: try JSONEncoder().encode(saved))
         XCTAssertEqual(count.opened, 1)
         XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.bar.selectedIndex, 0)
         let restoredBox = try XCTUnwrap(restored.child.allItems[0].presentable as? AnyCoordinator)
-        let restoredMarket = try XCTUnwrap(restoredBox.baseObject as? RecordMarketCoordinator)
+        let restoredMarket = try XCTUnwrap(restoredBox.baseObject as? RouteLineMarketCoordinator)
         XCTAssertEqual(restoredMarket.received, ["market"])
     }
 
     private func savedMarketLine() async throws -> Data {
-        let tabs = RecordTestTabs(initialTab: 0)
-        let fixture = RecordTabFixture(tabs: tabs)
-        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RecordMarketCoordinator)
-        market.route(to: \RecordMarketCoordinator.carList, "market")
-        await waitForRecordedLine(market, count: 1)
-        market.route(to: \RecordMarketCoordinator.carDetail, "car-123")
-        await waitForRecordedLine(market, count: 2)
+        let tabs = RouteLineTestTabs(initialTab: 0)
+        let fixture = RouteLineTabFixture(tabs: tabs)
+        let market = try XCTUnwrap(tabs.child.allItems[0].presentable as? RouteLineMarketCoordinator)
+        market.route(to: \RouteLineMarketCoordinator.carList, "market")
+        await waitForRouteLine(market, count: 1)
+        market.route(to: \RouteLineMarketCoordinator.carDetail, "car-123")
+        await waitForRouteLine(market, count: 2)
         XCTAssertEqual(fixture.bar.selectedIndex, 0)
         let saved = try XCTUnwrap(tabs.captureTabbedRouteLineSnapshot())
         XCTAssertEqual(saved.tabIdentifier, "market")
@@ -124,7 +124,7 @@ final class RouteLineRestorationPlanTests: XCTestCase {
         return try JSONEncoder().encode(saved)
     }
 
-    private func waitForRecordedLine(_ market: RecordMarketCoordinator, count: Int) async {
+    private func waitForRouteLine(_ market: RouteLineMarketCoordinator, count: Int) async {
         let deadline = Date().addingTimeInterval(3)
         while Date() < deadline {
             if market.captureRouteLineSnapshot().steps.count == count && !market.host.hasActiveTransition { return }
@@ -134,7 +134,7 @@ final class RouteLineRestorationPlanTests: XCTestCase {
 }
 
 @MainActor
-private final class RecordTabFixture {
+private final class RouteLineTabFixture {
     let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
     let bar: UITabBarController
 
@@ -149,42 +149,42 @@ private final class RecordTabFixture {
 }
 
 @MainActor
-private final class RecordTestTabs: TabCoordinatable {
+private final class RouteLineTestTabs: TabCoordinatable {
     let child: TabChild
     @Route(tabItem: makeTabItem, tabBarItem: makeTabBarItem) var market = makeMarket
     @Route(tabItem: makeTabItem, tabBarItem: makeTabBarItem) var sell = makeSell
 
     init(initialTab: Int) {
-        child = TabChild(startingItems: [\RecordTestTabs.market, \RecordTestTabs.sell],
+        child = TabChild(startingItems: [\RouteLineTestTabs.market, \RouteLineTestTabs.sell],
                          activeTab: initialTab)
     }
 
-    func makeMarket() -> RecordMarketCoordinator { RecordMarketCoordinator() }
-    func makeSell() -> RecordSellCoordinator { RecordSellCoordinator() }
+    func makeMarket() -> RouteLineMarketCoordinator { RouteLineMarketCoordinator() }
+    func makeSell() -> RouteLineSellCoordinator { RouteLineSellCoordinator() }
     func makeTabItem(isActive: Bool) -> some View { EmptyView() }
     func makeTabBarItem() -> UITabBarItem { UITabBarItem(title: "tab", image: nil, tag: 0) }
 }
 
 @MainActor
-private final class RecordErasedTabs: TabCoordinatable {
-    let child = TabChild(startingItems: [\RecordErasedTabs.market])
+private final class RouteLineErasedTabs: TabCoordinatable {
+    let child = TabChild(startingItems: [\RouteLineErasedTabs.market])
     @Route(tabItem: makeTabItem, tabBarItem: makeTabBarItem) var market = makeMarket
 
-    func makeMarket() -> AnyCoordinator { AnyCoordinator(RecordMarketCoordinator()) }
+    func makeMarket() -> AnyCoordinator { AnyCoordinator(RouteLineMarketCoordinator()) }
     func makeTabItem(isActive: Bool) -> some View { EmptyView() }
     func makeTabBarItem() -> UITabBarItem { UITabBarItem(title: "market", image: nil, tag: 0) }
 }
 
 @MainActor
-private final class RecordMarketCoordinator: RouteLineProviding {
-    let stack = CoordinatorStack<RecordMarketCoordinator>(initial: \RecordMarketCoordinator.start)
+private final class RouteLineMarketCoordinator: RouteLineProviding {
+    let stack = CoordinatorStack<RouteLineMarketCoordinator>(initial: \RouteLineMarketCoordinator.start)
     @Root var start = makeStart
     @Route(.push) var carList = makeCarList
     @Route(.push) var carDetail = makeCarDetail
     var received: [String] = []
     var routeLineEntries: [RouteLineEntry] {
-        [RouteLineEntry(\RecordMarketCoordinator.carList),
-         RouteLineEntry(\RecordMarketCoordinator.carDetail)]
+        [RouteLineEntry(\RouteLineMarketCoordinator.carList),
+         RouteLineEntry(\RouteLineMarketCoordinator.carDetail)]
     }
     func makeStart() -> UIViewController {
         UINavigationController(rootViewController: UIViewController())
@@ -200,8 +200,8 @@ private final class RecordMarketCoordinator: RouteLineProviding {
 }
 
 @MainActor
-private final class RecordSellCoordinator: NavigationCoordinatable {
-    let stack = CoordinatorStack<RecordSellCoordinator>(initial: \RecordSellCoordinator.start)
+private final class RouteLineSellCoordinator: NavigationCoordinatable {
+    let stack = CoordinatorStack<RouteLineSellCoordinator>(initial: \RouteLineSellCoordinator.start)
     @Root var start = makeStart
     func makeStart() -> some View { Text("sell") }
 }

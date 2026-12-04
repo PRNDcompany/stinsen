@@ -31,8 +31,8 @@ private final class LineCoordinator: RouteLineProviding {
     var routeLineEntries: [RouteLineEntry] {
         [RouteLineEntry(\LineCoordinator.first), RouteLineEntry(\LineCoordinator.second),
          RouteLineEntry(\LineCoordinator.child),
-         RouteLineEntry(call: "openRecordedChild(_:)") { (coordinator: LineCoordinator, input: String) in
-             coordinator.openRecordedChild(input, openLeaf: true)
+         RouteLineEntry(call: "openCapturedChild(_:)") { (coordinator: LineCoordinator, input: String) in
+             coordinator.openCapturedChild(input, openLeaf: true)
          }]
     }
 
@@ -53,8 +53,8 @@ private final class LineCoordinator: RouteLineProviding {
         return LineChildCoordinator()
     }
 
-    func openRecordedChild(_ input: String, openLeaf: Bool) {
-        captureRouteCall("openRecordedChild(_:)", input) {
+    func openCapturedChild(_ input: String, openLeaf: Bool) {
+        captureRouteCall("openCapturedChild(_:)", input) {
             route(to: \.child, input)
         }
         if openLeaf {
@@ -188,7 +188,7 @@ final class RouteLineHostedTests: XCTestCase {
         let coordinator = LineCoordinator()
         let fixture = AppHostFixture(coordinator: coordinator)
         let result = await coordinator.openRouteLine([
-            .init(identifier: "openRecordedChild(_:)", input: try JSONEncoder().encode("flow"),
+            .init(identifier: "openCapturedChild(_:)", input: try JSONEncoder().encode("flow"),
                   children: [.init(identifier: "leaf", input: try JSONEncoder().encode("saved"))])
         ], mode: .show)
 

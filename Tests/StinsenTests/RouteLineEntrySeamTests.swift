@@ -44,7 +44,7 @@ final class RouteLineEntrySeamTests: XCTestCase {
     }
 
     func testDuplicateRegistrationIsReportedAndSkipped() {
-        let coordinator = DuplicateRecordCoordinator()
+        let coordinator = DuplicateRouteLineCoordinator()
         var messages: [String] = []
         let oldAssert = RouteLineEntryMisuse.assertHandler
         let oldObserver = RouteLineEntryMisuse.observer
@@ -60,7 +60,7 @@ final class RouteLineEntrySeamTests: XCTestCase {
     }
 
     func testUnmatchedRegistrationIsReportedAndSkipped() {
-        let coordinator = UnmatchedRecordCoordinator()
+        let coordinator = UnmatchedRouteLineCoordinator()
         var messages: [String] = []
         let oldAssert = RouteLineEntryMisuse.assertHandler
         let oldObserver = RouteLineEntryMisuse.observer
@@ -134,21 +134,21 @@ private extension Array {
 }
 
 @MainActor
-private final class DuplicateRecordCoordinator: RouteLineProviding {
-    let stack = CoordinatorStack<DuplicateRecordCoordinator>(initial: \.root)
+private final class DuplicateRouteLineCoordinator: RouteLineProviding {
+    let stack = CoordinatorStack<DuplicateRouteLineCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(.push) var detail = makeDetail
     var routeLineEntries: [RouteLineEntry] {
-        [RouteLineEntry(\DuplicateRecordCoordinator.detail),
-         RouteLineEntry(\DuplicateRecordCoordinator.detail)]
+        [RouteLineEntry(\DuplicateRouteLineCoordinator.detail),
+         RouteLineEntry(\DuplicateRouteLineCoordinator.detail)]
     }
     func makeRoot() -> some View { Text("Root") }
     func makeDetail(_ value: String) -> some View { Text(value) }
 }
 
 @MainActor
-private final class UnmatchedRecordCoordinator: RouteLineProviding {
-    let stack = CoordinatorStack<UnmatchedRecordCoordinator>(initial: \.root)
+private final class UnmatchedRouteLineCoordinator: RouteLineProviding {
+    let stack = CoordinatorStack<UnmatchedRouteLineCoordinator>(initial: \.root)
     @Root var root = makeRoot
     var routeLineEntries: [RouteLineEntry] {
         [RouteLineEntry(\TestNavigationCoordinator.detailWithInput)]
