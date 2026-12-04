@@ -84,8 +84,8 @@ public struct RouteLineEntryMacro: BodyMacro, PeerMacro {
         }
         peers.append(
             """
-            \(raw: access)static var \(raw: signature.routeName): RouteLineEntry {
-                RouteLineEntry(call: \(literal: signature.callName)\(raw: stableName)) { (c: Self, a: \(raw: signature.argsType)) in
+            \(raw: access)static var \(raw: signature.routeName): Stinsen.RouteLineEntry {
+                Stinsen.RouteLineEntry(call: \(literal: signature.callName)\(raw: stableName)) { (c: Self, a: \(raw: signature.argsType)) in
                     \(raw: replay)
                 }
             }
@@ -176,7 +176,7 @@ struct RouteLineEntrySignature {
 
     var argsType: String {
         switch parameters.count {
-        case 0: return "RouteLineNoArgs"
+        case 0: return "Stinsen.RouteLineNoArgs"
         case 1: return parameters[0].type.trimmedDescription
         default: return "RouteLineArgs_\(tail)"
         }
@@ -185,7 +185,7 @@ struct RouteLineEntrySignature {
     /// The expression `captureRouteCall` saves.
     var argsExpression: String {
         switch parameters.count {
-        case 0: return "RouteLineNoArgs()"
+        case 0: return "Stinsen.RouteLineNoArgs()"
         case 1: return parameters[0].innerName
         default:
             let fields = parameters.map { "\($0.fieldName): \($0.innerName)" }.joined(separator: ", ")

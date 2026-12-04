@@ -23,8 +23,8 @@ final class RouteLineEntryStableNameTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToDetail_id: RouteLineEntry {
-                    RouteLineEntry(call: "routeToDetail(id:)", name: "app.detail") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToDetail_id: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToDetail(id:)", name: "app.detail") { (c: Self, a: Int) in
                         c.routeToDetail(id: a)
                     }
                 }

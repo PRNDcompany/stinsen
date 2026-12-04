@@ -22,13 +22,13 @@ final class RouteLineEntryMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToHome() {
-                    captureRouteCall("routeToHome()", RouteLineNoArgs()) {
+                    captureRouteCall("routeToHome()", Stinsen.RouteLineNoArgs()) {
                         route(to: \\.home)
                     }
                 }
 
-                static var routeLineEntry_routeToHome: RouteLineEntry {
-                    RouteLineEntry(call: "routeToHome()") { (c: Self, a: RouteLineNoArgs) in
+                static var routeLineEntry_routeToHome: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToHome()") { (c: Self, a: Stinsen.RouteLineNoArgs) in
                         c.routeToHome()
                     }
                 }
@@ -56,8 +56,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToFirst_text: RouteLineEntry {
-                    RouteLineEntry(call: "routeToFirst(text:)") { (c: Self, a: String) in
+                static var routeLineEntry_routeToFirst_text: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToFirst(text:)") { (c: Self, a: String) in
                         c.routeToFirst(text: a)
                     }
                 }
@@ -91,8 +91,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     let visitSpec: VisitSpec
                 }
 
-                static var routeLineEntry_routeToCarDetail_carHashId_referrer_visitSpec: RouteLineEntry {
-                    RouteLineEntry(call: "routeToCarDetail(carHashId:referrer:visitSpec:)") { (c: Self, a: RouteLineArgs_routeToCarDetail_carHashId_referrer_visitSpec) in
+                static var routeLineEntry_routeToCarDetail_carHashId_referrer_visitSpec: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToCarDetail(carHashId:referrer:visitSpec:)") { (c: Self, a: RouteLineArgs_routeToCarDetail_carHashId_referrer_visitSpec) in
                         c.routeToCarDetail(carHashId: a.carHashId, referrer: a.referrer, visitSpec: a.visitSpec)
                     }
                 }
@@ -125,8 +125,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     let second: [String]?
                 }
 
-                static var routeLineEntry_routeToPair_first_second: RouteLineEntry {
-                    RouteLineEntry(call: "routeToPair(first:second:)") { (c: Self, a: RouteLineArgs_routeToPair_first_second) in
+                static var routeLineEntry_routeToPair_first_second: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToPair(first:second:)") { (c: Self, a: RouteLineArgs_routeToPair_first_second) in
                         c.routeToPair(first: a.first, second: a.second)
                     }
                 }
@@ -154,8 +154,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToMaybe_id: RouteLineEntry {
-                    RouteLineEntry(call: "routeToMaybe(id:)") { (c: Self, a: Int?) in
+                static var routeLineEntry_routeToMaybe_id: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToMaybe(id:)") { (c: Self, a: Int?) in
                         c.routeToMaybe(id: a)
                     }
                 }
@@ -185,8 +185,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToItem__: RouteLineEntry {
-                    RouteLineEntry(call: "routeToItem(_:)") { (c: Self, a: Item) in
+                static var routeLineEntry_routeToItem__: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToItem(_:)") { (c: Self, a: Item) in
                         c.routeToItem(a)
                     }
                 }
@@ -219,8 +219,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     let with: Int
                 }
 
-                static var routeLineEntry_routeToPair___with: RouteLineEntry {
-                    RouteLineEntry(call: "routeToPair(_:with:)") { (c: Self, a: RouteLineArgs_routeToPair___with) in
+                static var routeLineEntry_routeToPair___with: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToPair(_:with:)") { (c: Self, a: RouteLineArgs_routeToPair___with) in
                         c.routeToPair(a.left, with: a.with)
                     }
                 }
@@ -253,8 +253,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     let to: Int
                 }
 
-                static var routeLineEntry_routeToRange_from_to: RouteLineEntry {
-                    RouteLineEntry(call: "routeToRange(from:to:)") { (c: Self, a: RouteLineArgs_routeToRange_from_to) in
+                static var routeLineEntry_routeToRange_from_to: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToRange(from:to:)") { (c: Self, a: RouteLineArgs_routeToRange_from_to) in
                         c.routeToRange(from: a.from, to: a.to)
                     }
                 }
@@ -287,8 +287,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     let `default`: Int
                 }
 
-                static var routeLineEntry_routeToPick_in_default: RouteLineEntry {
-                    RouteLineEntry(call: "routeToPick(in:default:)") { (c: Self, a: RouteLineArgs_routeToPick_in_default) in
+                static var routeLineEntry_routeToPick_in_default: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToPick(in:default:)") { (c: Self, a: RouteLineArgs_routeToPick_in_default) in
                         c.routeToPick(in: a.`in`, default: a.`default`)
                     }
                 }
@@ -318,8 +318,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToChild_id: RouteLineEntry {
-                    RouteLineEntry(call: "routeToChild(id:)") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToChild_id: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToChild(id:)") { (c: Self, a: Int) in
                         _ = c.routeToChild(id: a)
                     }
                 }
@@ -349,8 +349,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToLoaded_id: RouteLineEntry {
-                    RouteLineEntry(call: "routeToLoaded(id:)") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToLoaded_id: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToLoaded(id:)") { (c: Self, a: Int) in
                         _ = try? c.routeToLoaded(id: a)
                     }
                 }
@@ -382,8 +382,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToLoaded_id: RouteLineEntry {
-                    RouteLineEntry(call: "routeToLoaded(id:)") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToLoaded_id: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToLoaded(id:)") { (c: Self, a: Int) in
                         _ = try? c.routeToLoaded(id: a)
                     }
                 }
@@ -406,13 +406,13 @@ final class RouteLineEntryMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func routeToQuiet() throws {
-                    captureRouteCall("routeToQuiet()", RouteLineNoArgs()) {
+                    captureRouteCall("routeToQuiet()", Stinsen.RouteLineNoArgs()) {
                         open()
                     }
                 }
 
-                static var routeLineEntry_routeToQuiet: RouteLineEntry {
-                    RouteLineEntry(call: "routeToQuiet()") { (c: Self, a: RouteLineNoArgs) in
+                static var routeLineEntry_routeToQuiet: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToQuiet()") { (c: Self, a: Stinsen.RouteLineNoArgs) in
                         _ = try? c.routeToQuiet()
                     }
                 }
@@ -447,8 +447,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToB_text: RouteLineEntry {
-                    RouteLineEntry(call: "routeToB(text:)") { (c: Self, a: String) in
+                static var routeLineEntry_routeToB_text: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToB(text:)") { (c: Self, a: String) in
                         c.routeToB(text: a)
                     }
                 }
@@ -458,8 +458,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToB_item: RouteLineEntry {
-                    RouteLineEntry(call: "routeToB(item:)") { (c: Self, a: Item) in
+                static var routeLineEntry_routeToB_item: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToB(item:)") { (c: Self, a: Item) in
                         c.routeToB(item: a)
                     }
                 }
@@ -492,8 +492,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     public let right: Int
                 }
 
-                public static var routeLineEntry_routeToPair_left_right: RouteLineEntry {
-                    RouteLineEntry(call: "routeToPair(left:right:)") { (c: Self, a: RouteLineArgs_routeToPair_left_right) in
+                public static var routeLineEntry_routeToPair_left_right: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToPair(left:right:)") { (c: Self, a: RouteLineArgs_routeToPair_left_right) in
                         c.routeToPair(left: a.left, right: a.right)
                     }
                 }
@@ -521,8 +521,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_routeToDetail_id: RouteLineEntry {
-                    RouteLineEntry(call: "routeToDetail(id:)") { (c: Self, a: Int) in
+                static var routeLineEntry_routeToDetail_id: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "routeToDetail(id:)") { (c: Self, a: Int) in
                         c.routeToDetail(id: a)
                     }
                 }
@@ -547,13 +547,13 @@ final class RouteLineEntryMacroTests: XCTestCase {
             expandedSource: """
             final class C {
                 func `default`() {
-                    captureRouteCall("default()", RouteLineNoArgs()) {
+                    captureRouteCall("default()", Stinsen.RouteLineNoArgs()) {
                         open()
                     }
                 }
 
-                static var routeLineEntry_default: RouteLineEntry {
-                    RouteLineEntry(call: "default()") { (c: Self, a: RouteLineNoArgs) in
+                static var routeLineEntry_default: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "default()") { (c: Self, a: Stinsen.RouteLineNoArgs) in
                         c.`default`()
                     }
                 }
@@ -581,8 +581,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_in_x: RouteLineEntry {
-                    RouteLineEntry(call: "in(x:)") { (c: Self, a: Int) in
+                static var routeLineEntry_in_x: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "in(x:)") { (c: Self, a: Int) in
                         c.`in`(x: a)
                     }
                 }
@@ -610,8 +610,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     }
                 }
 
-                static var routeLineEntry_go_default: RouteLineEntry {
-                    RouteLineEntry(call: "go(default:)") { (c: Self, a: Int) in
+                static var routeLineEntry_go_default: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "go(default:)") { (c: Self, a: Int) in
                         c.go(default: a)
                     }
                 }
@@ -644,8 +644,8 @@ final class RouteLineEntryMacroTests: XCTestCase {
                     let `in`: Int
                 }
 
-                static var routeLineEntry_go_default_in: RouteLineEntry {
-                    RouteLineEntry(call: "go(default:in:)") { (c: Self, a: RouteLineArgs_go_default_in) in
+                static var routeLineEntry_go_default_in: Stinsen.RouteLineEntry {
+                    Stinsen.RouteLineEntry(call: "go(default:in:)") { (c: Self, a: RouteLineArgs_go_default_in) in
                         c.go(default: a.`default`, in: a.`in`)
                     }
                 }
