@@ -147,7 +147,7 @@ struct RecordSignature {
         var parameters: [Parameter] = []
         for parameter in function.signature.parameterClause.parameters {
             let label = parameter.firstName.identifier?.name ?? parameter.firstName.text
-            let innerName = parameter.secondName?.text ?? label
+            let innerName = parameter.secondName?.text ?? parameter.firstName.text
             parameters.append(Parameter(label: label, innerName: innerName, type: parameter.type))
         }
         self.parameters = parameters
