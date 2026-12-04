@@ -1,0 +1,366 @@
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Stinsen
+
+@MainActor
+final class RecordCallTests: XCTestCase {
+    private let first = "routeToFirst(text:)"
+    private let second = "routeToSecond(item:)"
+    private let third = "routeToThird(args:)"
+
+    // MARK: - Line of calls
+
+    func testThreeCallsRecordNamedStepsWithArgumentJSON() throws {
+        let coordinator = CallCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        openThree(coordinator, fixture)
+
+        let snapshot = coordinator.recordSnapshot()
+        XCTAssertEqual(snapshot.steps.map(\.identifier), [first, second, third])
+        guard snapshot.steps.count == 3 else { return }
+        XCTAssertEqual(try JSONDecoder().decode(String.self, from: snapshot.steps[0].input), "one")
+        XCTAssertEqual(try JSONDecoder().decode(CallItem.self, from: snapshot.steps[1].input),
+                       CallItem(id: 2, title: "two"))
+        XCTAssertEqual(try JSONDecoder().decode(CallThirdArgs.self, from: snapshot.steps[2].input),
+                       CallThirdArgs(count: 3, flag: true))
+    }
+
+    func testSavedIdentifiersCarryNoCoordinatorTypeName() {
+        let coordinator = CallCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        coordinator.routeToFirst(text: "one")
+        settle(fixture, coordinator, count: 2)
+        coordinator.route(to: \.keyPathScreen, "kp")
+        settle(fixture, coordinator, count: 3)
+
+        let identifiers = coordinator.recordSnapshot().steps.map(\.identifier)
+        XCTAssertEqual(identifiers, ["routeToFirst(text:)", "keyPathScreen"])
+        XCTAssertFalse(identifiers.contains { $0.contains("CallCoordinator") || $0.contains(".") })
+    }
+
+    func testSnapshotRestoresSameThreeScreensInNewTree() async throws {
+        let source = CallCoordinator()
+        let sourceFixture = HostFixture(coordinator: source)
+        await openThreeAsync(source, sourceFixture)
+        let snapshot = source.recordSnapshot()
+        XCTAssertEqual(snapshot.steps.count, 3)
+
+        let restored = CallCoordinator()
+        let fixture = HostFixture(coordinator: restored)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
+        XCTAssertEqual(count, 3)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
+        XCTAssertEqual(restored.opened, ["first:one", "second:2:two", "third:3:true"])
+
+        // A restored line is recorded again, so it can be restored once more.
+        await waitUntil { !restored.host.hasActiveTransition }
+        let again = restored.recordSnapshot()
+        XCTAssertEqual(again.steps.map(\.identifier), [first, second, third])
+        guard again.steps.count == 3 else { return }
+        XCTAssertEqual(try JSONDecoder().decode(String.self, from: again.steps[0].input), "one")
+        XCTAssertEqual(try JSONDecoder().decode(CallItem.self, from: again.steps[1].input),
+                       CallItem(id: 2, title: "two"))
+        XCTAssertEqual(try JSONDecoder().decode(CallThirdArgs.self, from: again.steps[2].input),
+                       CallThirdArgs(count: 3, flag: true))
+    }
+
+    func testUnwrappedRouteInTheMiddleEndsSnapshotThere() {
+        let coordinator = CallCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        coordinator.routeToFirst(text: "one")
+        settle(fixture, coordinator, count: 2)
+        coordinator.route(.push, to: Text("plain"))
+        settle(fixture, coordinator, count: 3)
+        coordinator.routeToThird(args: CallThirdArgs(count: 3, flag: true))
+        settle(fixture, coordinator, count: 4)
+
+        XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier), [first])
+    }
+
+    func testClosedTopScreenLeavesSnapshot() {
+        let coordinator = CallCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        openThree(coordinator, fixture)
+        let popped = fixture.navigation.popViewController(animated: false)
+        fixture.window.layoutIfNeeded()
+        // The snapshot judges a screen alive while it is attached to anything, so wait for
+        // UIKit to let go of the popped one.
+        fixture.settle(until: { popped?.isAttachedToHierarchy != true })
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
+
+        XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier), [first, second])
+    }
+
+    // MARK: - Mixed with KeyPath routes and children
+
+    func testCallAndKeyPathStepsMixInOneLineWithChildren() async throws {
+        let source = CallCoordinator()
+        let sourceFixture = HostFixture(coordinator: source)
+        source.routeToFirst(text: "one")
+        await settleAsync(sourceFixture, source, count: 2)
+        source.route(to: \.keyPathScreen, "kp")
+        await settleAsync(sourceFixture, source, count: 3)
+        source.routeToFlow(name: "flow")
+        await settleAsync(sourceFixture, source, count: 4)
+        let sourceChild = try XCTUnwrap(source.flowChild)
+        sourceChild.route(to: \.leaf, "leaf")
+        await settleAsync(sourceFixture, sourceChild, count: 5)
+
+        let snapshot = source.recordSnapshot()
+        XCTAssertEqual(snapshot.steps.map(\.identifier),
+                       [first, "keyPathScreen", "routeToFlow(name:)"])
+        XCTAssertEqual(snapshot.steps.last?.children.map(\.identifier), ["leaf"])
+
+        let restored = CallCoordinator()
+        let fixture = HostFixture(coordinator: restored)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
+        XCTAssertEqual(count, 4)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 5)
+        XCTAssertEqual(restored.opened, ["first:one", "kp:kp", "flow:flow"])
+        XCTAssertEqual(restored.flowChild?.received, ["leaf"])
+    }
+
+    // MARK: - Marking rules
+
+    func testCallThatOpensZeroOrTwoRecordsLeavesNoMark() {
+        let coordinator = CallCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        coordinator.routeToFirst(text: "one")
+        settle(fixture, coordinator, count: 2)
+
+        coordinator.routeToNothing(text: "none")
+        XCTAssertEqual(markedIdentifiers(coordinator), [first])
+
+        coordinator.routeToTwo(text: "two")
+        settle(fixture, coordinator, count: 4)
+        XCTAssertEqual(markedIdentifiers(coordinator), [first])
+        XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier), [first])
+    }
+
+    func testNestedCallsKeepTheOuterMark() async throws {
+        let source = CallCoordinator()
+        let sourceFixture = HostFixture(coordinator: source)
+        source.routeToOuter(text: "nested")
+        await settleAsync(sourceFixture, source, count: 2)
+        let outer = "routeToOuter(text:)"
+        XCTAssertEqual(markedIdentifiers(source), [outer])
+        let snapshot = source.recordSnapshot()
+        XCTAssertEqual(snapshot.steps.map(\.identifier), [outer])
+
+        let restored = CallCoordinator()
+        let fixture = HostFixture(coordinator: restored)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
+        XCTAssertEqual(count, 1)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
+        XCTAssertEqual(restored.opened, ["first:nested"])
+        XCTAssertEqual(markedIdentifiers(restored), [outer])
+    }
+
+    func testReplayThatOpensChildScreenEarlyDoesNotFollowChildren() async throws {
+        let source = CallCoordinator()
+        let sourceFixture = HostFixture(coordinator: source)
+        source.routeToFlow(name: "flow")
+        await settleAsync(sourceFixture, source, count: 2)
+        let sourceChild = try XCTUnwrap(source.flowChild)
+        sourceChild.route(to: \.leaf, "leaf")
+        await settleAsync(sourceFixture, sourceChild, count: 3)
+        let snapshot = source.recordSnapshot()
+        XCTAssertEqual(snapshot.steps.first?.children.count, 1)
+
+        let restored = CallCoordinator()
+        restored.replayOpensChildEarly = true
+        let fixture = HostFixture(coordinator: restored)
+        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
+        XCTAssertEqual(count, 1)
+        // The replay itself pushed the child's "early" leaf; the saved leaf was not pushed again.
+        await waitUntil { fixture.navigation.viewControllers.count == 3 && !restored.host.hasActiveTransition }
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
+        XCTAssertEqual(restored.flowChild?.received, ["early"])
+    }
+
+    func testUnregisteredCoordinatorOnlyPerformsAndLeavesNoMark() {
+        let coordinator = PlainCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let result: Int = coordinator.recordCall("routeToPlain(text:)", "plain") {
+            coordinator.route(.push, to: Text("plain"))
+            return 42
+        }
+        XCTAssertEqual(result, 42)
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
+        XCTAssertTrue(coordinator.unboundHost.records.allSatisfy { $0.recordedCall == nil })
+    }
+
+    func testRecordNoArgsSavesAsEmptyJSONObject() throws {
+        XCTAssertEqual(String(decoding: try JSONEncoder().encode(RecordNoArgs()), as: UTF8.self), "{}")
+        XCTAssertEqual(try JSONDecoder().decode(RecordNoArgs.self, from: Data("{}".utf8)), RecordNoArgs())
+
+        let coordinator = CallCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        coordinator.recordCall("routeToNone()", RecordNoArgs()) {
+            coordinator.route(.push, to: Text("none"))
+        }
+        settle(fixture, coordinator, count: 2)
+        let input = coordinator.unboundHost.records.compactMap { $0.recordedCall?.input }.first
+        XCTAssertEqual(input.map { String(decoding: $0, as: UTF8.self) }, "{}")
+    }
+
+    // MARK: - Helpers
+
+    private func openThree(_ coordinator: CallCoordinator, _ fixture: HostFixture) {
+        coordinator.routeToFirst(text: "one")
+        settle(fixture, coordinator, count: 2)
+        coordinator.routeToSecond(item: CallItem(id: 2, title: "two"))
+        settle(fixture, coordinator, count: 3)
+        coordinator.routeToThird(args: CallThirdArgs(count: 3, flag: true))
+        settle(fixture, coordinator, count: 4)
+    }
+
+    private func openThreeAsync(_ coordinator: CallCoordinator, _ fixture: HostFixture) async {
+        coordinator.routeToFirst(text: "one")
+        await settleAsync(fixture, coordinator, count: 2)
+        coordinator.routeToSecond(item: CallItem(id: 2, title: "two"))
+        await settleAsync(fixture, coordinator, count: 3)
+        coordinator.routeToThird(args: CallThirdArgs(count: 3, flag: true))
+        await settleAsync(fixture, coordinator, count: 4)
+    }
+
+    private func markedIdentifiers(_ coordinator: CallCoordinator) -> [String] {
+        coordinator.unboundHost.records.compactMap { $0.recordedCall?.identifier }
+    }
+
+    /// For async tests: pumping the run loop from inside an async body does not let the host
+    /// finish its transition, so wait by suspending instead.
+    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline {
+            try? await Task.sleep(nanoseconds: 20_000_000)
+        }
+    }
+
+    private func settleAsync<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) async {
+        await waitUntil {
+            fixture.navigation.viewControllers.count == count &&
+                !coordinator.host.hasActiveTransition &&
+                fixture.navigation.transitionCoordinator == nil &&
+                fixture.navigation.topViewController?.viewIfLoaded?.window != nil
+        }
+        XCTAssertEqual(fixture.navigation.viewControllers.count, count)
+    }
+
+    private func settle<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) {
+        fixture.settle(until: { fixture.navigation.viewControllers.count == count &&
+            !coordinator.host.hasActiveTransition &&
+            fixture.navigation.transitionCoordinator == nil &&
+            fixture.navigation.topViewController?.viewIfLoaded?.window != nil })
+        XCTAssertEqual(fixture.navigation.viewControllers.count, count)
+    }
+}
+
+private struct CallItem: Codable, Equatable {
+    let id: Int
+    let title: String
+}
+
+private struct CallThirdArgs: Codable, Equatable {
+    let count: Int
+    let flag: Bool
+}
+
+@MainActor
+private final class CallCoordinator: RecordRouteProviding {
+    let stack = CoordinatorStack<CallCoordinator>(initial: \.root)
+    @Root var root = makeRoot
+    @Route(.push) var keyPathScreen = makeKeyPathScreen
+    var opened: [String] = []
+    var flowChild: CallChildCoordinator?
+    var replayOpensChildEarly = false
+
+    var recordRoutes: [RecordRoute] {
+        [RecordRoute(\CallCoordinator.keyPathScreen),
+         RecordRoute(call: "routeToFirst(text:)") { (coordinator: CallCoordinator, text: String) in
+             coordinator.routeToFirst(text: text)
+         },
+         RecordRoute(call: "routeToSecond(item:)") { (coordinator: CallCoordinator, item: CallItem) in
+             coordinator.routeToSecond(item: item)
+         },
+         RecordRoute(call: "routeToThird(args:)") { (coordinator: CallCoordinator, args: CallThirdArgs) in
+             coordinator.routeToThird(args: args)
+         },
+         RecordRoute(call: "routeToOuter(text:)") { (coordinator: CallCoordinator, text: String) in
+             coordinator.routeToOuter(text: text)
+         },
+         RecordRoute(call: "routeToFlow(name:)") { (coordinator: CallCoordinator, name: String) in
+             coordinator.routeToFlow(name: name)
+             if coordinator.replayOpensChildEarly {
+                 coordinator.flowChild?.route(to: \.leaf, "early")
+             }
+         }]
+    }
+
+    func makeRoot() -> some View { Text("root") }
+    func makeKeyPathScreen(_ input: String) -> some View { opened.append("kp:\(input)"); return Text(input) }
+
+    func routeToFirst(text: String) {
+        recordCall("routeToFirst(text:)", text) {
+            opened.append("first:\(text)")
+            route(.push, to: Text(text))
+        }
+    }
+
+    func routeToSecond(item: CallItem) {
+        recordCall("routeToSecond(item:)", item) {
+            opened.append("second:\(item.id):\(item.title)")
+            route(.push, to: Text(item.title))
+        }
+    }
+
+    func routeToThird(args: CallThirdArgs) {
+        recordCall("routeToThird(args:)", args) {
+            opened.append("third:\(args.count):\(args.flag)")
+            route(.push, to: Text("third"))
+        }
+    }
+
+    func routeToOuter(text: String) {
+        recordCall("routeToOuter(text:)", text) {
+            routeToFirst(text: text)
+        }
+    }
+
+    func routeToFlow(name: String) {
+        recordCall("routeToFlow(name:)", name) {
+            opened.append("flow:\(name)")
+            flowChild = route(.push, to: CallChildCoordinator())
+        }
+    }
+
+    func routeToNothing(text: String) {
+        recordCall("routeToNothing(text:)", text) {}
+    }
+
+    func routeToTwo(text: String) {
+        recordCall("routeToTwo(text:)", text) {
+            route(.push, to: Text(text))
+            route(.push, to: Text(text))
+        }
+    }
+}
+
+@MainActor
+private final class CallChildCoordinator: RecordRouteProviding {
+    let stack = CoordinatorStack<CallChildCoordinator>(initial: \.root)
+    @Root var root = makeRoot
+    @Route(.push) var leaf = makeLeaf
+    var received: [String] = []
+    var recordRoutes: [RecordRoute] { [RecordRoute(\CallChildCoordinator.leaf)] }
+    func makeRoot() -> some View { Text("child root") }
+    func makeLeaf(_ input: String) -> some View { received.append(input); return Text(input) }
+}
+
+@MainActor
+private final class PlainCoordinator: NavigationCoordinatable {
+    let stack = CoordinatorStack<PlainCoordinator>(initial: \.root)
+    @Root var root = makeRoot
+    func makeRoot() -> some View { Text("root") }
+}

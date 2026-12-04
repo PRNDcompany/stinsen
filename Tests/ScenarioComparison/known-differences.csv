@@ -1,0 +1,4 @@
+key,scope,legacy_2_1_1,u_v1_core,source,assessment
+U1-FOREIGN-MODAL,extra,"parent! crash before a usable event record","embedded coordinator may close the outer UIKit modal",garage/reports/2026-11-28-r62-uv1.md,known U-V1 debt; compare as a crash outcome
+L8,extra,empty-stack popLast completion differs,completion contract fixed,Tests/StinsenTests/LegacyBehaviorOracleTests.swift,preclassified app change unless app reliance is found
+L4,extra,dismissing another coordinator may close it,foreign coordinator remains open,Tests/StinsenTests/LegacyBehaviorOracleTests.swift,preclassified app change unless app reliance is found

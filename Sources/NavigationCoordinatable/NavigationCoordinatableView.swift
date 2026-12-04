@@ -1,75 +1,63 @@
 import Foundation
 import SwiftUI
 import Combine
+import UIKit
 
 
+/// A coordinator's root screen, and the anchor its later screens hang off.
+///
+/// There is one of these per coordinator now, not one per stack level. Levels used to
+/// recurse — each presented screen was wrapped in another `NavigationCoordinatableView`
+/// carrying the next depth index — because in the SwiftUI implementation each level
+/// genuinely was a separate view value with no identity of its own. Over UIKit the
+/// presented view controllers *are* the levels, so the recursion (and the index it
+/// existed to carry) is gone.
 struct NavigationCoordinatableView<T: NavigationCoordinatable>: View {
     var coordinator: T
-    private let id: Int
-    @StateObject var presentationHelper: PresentationHelper<T>
     @ObservedObject var root: NavigationRoot
 
-    var start: AnyView?
-
     var body: some View {
-        commonView
+        coordinator
+            .customize(AnyView(
+                NavigationRootView(
+                    root: root,
+                    coordinator: coordinator
+                )
+                // The introspection view controller *is* the anchor — it is not used to
+                // go looking for someone else's — and it lives *inside* `customize(_:)`
+                // rather than outside it (while staying out of `NavigationRootView`,
+                // which `CoordinatorNavigationViewController` also renders with itself
+                // as the anchor).
+                //
+                // Placing it inside `customize(_:)` puts the anchor inside whatever
+                // container `customize(_:)` wraps around the root (`HiddenNavigationView`,
+                // `NavigationView`, `FloatingPanelRoot`, …), so `navigationController`
+                // resolves naturally through UIKit containment instead of landing
+                // alongside the container on the outer hosting controller.
+                //
+                // Keeping a representable per coordinator also keeps siblings isolated:
+                //
+                //     VStack { Text("…"); ChildCoordinator().view() }
+                //
+                // Walking up to an enclosing controller would give each child the *same*
+                // anchor as its parent, and with it the parent's probe and idea of what
+                // is in front. Here each representable gets a view controller of its own,
+                // through which `navigationController`, `present` and
+                // `navigationStackEntry` resolve via containment.
+                .background(UIKitIntrospectionViewController(selector: { $0 }) {
+                    coordinator.host.bind(base: $0)
+                })
+            ))
     }
 
-
-    @ViewBuilder
-    var rootView: some View {
-        if id == -1 {
-            coordinator
-                .customize(AnyView(
-                    NavigationRootView(
-                        root: root,
-                        coordinator: coordinator
-                    )
-                ))
-        } else if let start = self.start {
-            start
-        } else {
-            EmptyView()
-        }
-    }
-
-    @ViewBuilder
-    var commonView: some View {
-        rootView
-            .background(UIKitIntrospectionViewController(
-                selector: { FindControllerUtil.findParentController(of: $0) }
-            ) {
-                presentationHelper.setupViewController($0)
-            })
-    }
-
-    init(id: Int, coordinator: T) {
-        self.id = id
+    init(coordinator: T) {
         self.coordinator = coordinator
-        self._presentationHelper = StateObject(wrappedValue: {
-            PresentationHelper(
-                id: id,
-                coordinator: coordinator
-            )
-        }())
 
         if coordinator.stack.root == nil {
             coordinator.setupRoot()
         }
 
         self.root = coordinator.stack.root
-
-        if let presentation = coordinator.stack.value[safe: id] {
-            if case .view(let view) = presentation.content {
-                self.start = view
-            } else {
-                fatalError("Can only show views")
-            }
-        } else if id == -1 {
-            self.start = nil
-        } else {
-            fatalError()
-        }
     }
 }
 
@@ -83,7 +71,7 @@ struct NavigationCoordinatableView<T: NavigationCoordinatable>: View {
 /// .id()-based approach causes. The onChange two-phase commit ensures
 /// SwiftUI applies the removal transition on the visible slot before
 /// swapping activeSlot.
-private struct NavigationRootView<T: NavigationCoordinatable>: View {
+struct NavigationRootView<T: NavigationCoordinatable>: View {
     @ObservedObject var root: NavigationRoot
     @StateObject var context = Context()
 
@@ -98,6 +86,10 @@ private struct NavigationRootView<T: NavigationCoordinatable>: View {
         .onAppear {
             guard coordinator.stack.parent == nil else { return }
             context.dismissProxy.dismissAction = dismissAction
+            // `host`는 지금(onAppear 시점)이 아니라 나중에 실제로 dismiss가 호출되는
+            // 시점에 base를 읽는다 — introspection VC의 바인딩이 이 onAppear보다
+            // 늦게 끝날 수 있어서, 참조 그 자체(host)를 넘기고 base는 lazy하게 조회한다.
+            context.dismissProxy.host = coordinator.host
             coordinator.stack.parent = context.dismissProxy
         }
     }
@@ -121,13 +113,94 @@ private struct NavigationRootView<T: NavigationCoordinatable>: View {
 
 /// Lightweight ChildDismissable that wraps SwiftUI's DismissAction.
 /// Used as fallback parent when a coordinator has no real parent (e.g., root modal).
+///
+/// SwiftUI's `DismissAction` only understands two things: its own declarative
+/// presentation graph (`.sheet`, `NavigationStack`, …), and one hop into raw UIKit —
+/// "was my own hosting controller itself presented?" It cannot see through an extra
+/// UIKit layer, such as being installed as the *root* of a `UINavigationController`
+/// that was itself presented rather than pushed. In that shape, `self` was never
+/// pushed (nothing to pop to) and was never presented (the nav was), so `dismiss()`
+/// finds nothing to act on and silently does nothing.
+///
+/// `host` gives this a UIKit-native path for the coordinator's bound navigation entry
+/// or presentation. It works before SwiftUI installs this proxy and for UIKit's
+/// `viewController()` entry, which never installs one. When there is no bound UIKit
+/// target, the proxy still uses `dismissAction` for SwiftUI presentations.
 @MainActor
 final class DismissProxy: ChildDismissable {
     var dismissAction: DismissAction?
-
+    weak var host: NavigationHost?
 
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)?) {
+        if let host, Self.dismissFromBoundHost(host, action: action) {
+            return
+        }
         dismissAction?()
         action?()
+    }
+
+    /// Uses the bound anchor before SwiftUI's `onAppear` installs a proxy, including
+    /// `viewController()`, which has no SwiftUI lifecycle callback. A coordinator embedded
+    /// inside an app-owned presented hosting controller shares that controller's boundary;
+    /// the caller cannot yet distinguish it from owning the whole presentation.
+    static func dismissFromBoundHost(_ host: NavigationHost, action: (() -> Void)?) -> Bool {
+        guard let base = host.base else { return false }
+
+        if let navigationController = base.navigationController {
+            guard let entry = base.navigationStackEntry,
+                  let index = navigationController.viewControllers.firstIndex(of: entry) else {
+                return false
+            }
+            if index > 0 {
+                navigationController.popToViewController(
+                    navigationController.viewControllers[index - 1], animated: true
+                )
+                action?()
+                return true
+            }
+            if let (outerNav, previous) = enclosingNavigationPopTarget(for: navigationController) {
+                outerNav.popToViewController(previous, animated: true)
+                action?()
+                return true
+            }
+            if let presenting = navigationController.presentingViewController {
+                presenting.dismiss(animated: true, completion: action)
+                return true
+            }
+            return false
+        }
+
+        // The SwiftUI `view()` path can put the anchor inside a hosting controller that
+        // was presented directly. Follow only containment ancestors of that anchor.
+        var current: UIViewController? = base
+        while let controller = current {
+            if let presenting = controller.presentingViewController {
+                presenting.dismiss(animated: true, completion: action)
+                return true
+            }
+            current = controller.parent
+        }
+        return false
+    }
+
+    /// Returns the enclosing navigation controller and preceding stack entry when
+    /// `navigationController` sits inside a pushed (non-root) entry of an outer navigation
+    /// controller. Popping there closes only the pushed coordinator instead of letting
+    /// `presentingViewController` dismiss a modal that hosts the outer navigation controller,
+    /// or letting SwiftUI's `dismissAction` stop at the inner navigation boundary.
+    private static func enclosingNavigationPopTarget(
+        for navigationController: UINavigationController
+    ) -> (UINavigationController, UIViewController)? {
+        var current = navigationController.parent
+        while let ancestor = current {
+            if let outerNav = ancestor.navigationController,
+               let entry = ancestor.navigationStackEntry,
+               let index = outerNav.viewControllers.firstIndex(of: entry),
+               index > 0 {
+                return (outerNav, outerNav.viewControllers[index - 1])
+            }
+            current = ancestor.parent
+        }
+        return nil
     }
 }

@@ -90,12 +90,14 @@ final class TabCoordinatableTests: XCTestCase {
                 presentable: AnyView(Text("A")),
                 keyPathIsEqual: { _ in false },
                 tabItem: { _ in AnyView(EmptyView()) },
+                tabBarItem: { nil },
                 onTapped: { _ in tappedCount += 1 }
             ),
             TabChildItem(
                 presentable: AnyView(Text("B")),
                 keyPathIsEqual: { _ in false },
                 tabItem: { _ in AnyView(EmptyView()) },
+                tabBarItem: { nil },
                 onTapped: { _ in tappedCount += 1 }
             )
         ]
@@ -129,6 +131,94 @@ final class TabCoordinatableTests: XCTestCase {
 
         XCTAssertNil(weakCoordinator)
     }
+
+    // The test above has a tab that is a view. The cases below have tabs that are
+    // coordinators, which is where a tab coordinator can be kept alive by what it holds,
+    // or keep what it holds alive: each tab is its own object with its own closures.
+
+    func testTabCoordinatorAndItsCoordinatorTabsAreReleasedTogether() {
+        var weakCoordinator: WeakObject!
+        var weakTabs: [WeakObject] = []
+
+        autoreleasepool {
+            let coordinator = CoordinatorTabsTestCoordinator()
+            coordinator.setupAllTabs()
+            weakCoordinator = WeakObject(coordinator)
+            weakTabs = coordinator.tabbedCoordinators.map { WeakObject($0) }
+
+            XCTAssertEqual(weakTabs.count, 2, "the test must start with both tabs alive, or it proves nothing")
+        }
+
+        XCTAssertNil(weakCoordinator.object, "the tab coordinator outlived its owner")
+        XCTAssertEqual(weakTabs.map { $0.object == nil }, [true, true], "a tab outlived the tab coordinator that held it")
+    }
+
+    func testTabCoordinatorAndItsCoordinatorTabsAreReleasedAfterTabsWereTapped() {
+        var weakCoordinator: WeakObject!
+        var weakTabs: [WeakObject] = []
+
+        autoreleasepool {
+            let coordinator = CoordinatorTabsTestCoordinator()
+            coordinator.setupAllTabs()
+            weakCoordinator = WeakObject(coordinator)
+            weakTabs = coordinator.tabbedCoordinators.map { WeakObject($0) }
+
+            coordinator.selectTab(1)
+            coordinator.selectTab(0)
+            coordinator.selectTab(0)
+
+            // Guards against a test that taps nothing and passes for the wrong reason.
+            XCTAssertEqual(coordinator.taps, [false, false, true])
+        }
+
+        XCTAssertNil(weakCoordinator.object, "tapping a tab left the tab coordinator retained")
+        XCTAssertEqual(weakTabs.map { $0.object == nil }, [true, true], "tapping a tab left a tab retained")
+    }
+
+    /// The other cases are owned by the test's own scope. Here a real parent coordinator
+    /// holds the tab coordinator, which is the direction the weak back-references exist for:
+    /// the tab coordinator's `parent` points at the navigation coordinator, and a tab's
+    /// ownership must not run back up through it.
+    func testTabCoordinatorAndItsTabsAreReleasedWhenTheParentCoordinatorLetsGo() {
+        var weakParent: WeakObject!
+        var weakCoordinator: WeakObject!
+        var weakTabs: [WeakObject] = []
+
+        autoreleasepool {
+            let parent = TestNavigationCoordinator()
+            let coordinator = parent.route(.push, to: CoordinatorTabsTestCoordinator())
+            coordinator.setupAllTabs()
+            coordinator.selectTab(1)
+            weakParent = WeakObject(parent)
+            weakCoordinator = WeakObject(coordinator)
+            weakTabs = coordinator.tabbedCoordinators.map { WeakObject($0) }
+
+            XCTAssertTrue(coordinator.parent === parent, "the test must really have a parent to let go")
+            XCTAssertEqual(weakTabs.count, 2)
+        }
+
+        XCTAssertNil(weakParent.object)
+        XCTAssertNil(weakCoordinator.object, "the tab coordinator outlived the coordinator that held it")
+        XCTAssertEqual(weakTabs.map { $0.object == nil }, [true, true], "a tab outlived its grandparent")
+    }
+
+    func testImperativeCoordinatorTabIsReleasedWithTabCoordinator() {
+        var weakCoordinator: WeakObject!
+        var weakTab: WeakObject!
+
+        autoreleasepool {
+            let coordinator = ImperativeTabCoordinator()
+            let tab = coordinator.addTab(CoordinatorTabLeaf(), tabItem: { _ in EmptyView() })
+            weakCoordinator = WeakObject(coordinator)
+            weakTab = WeakObject(tab)
+
+            coordinator.selectTab(0)
+            XCTAssertNotNil(weakTab.object)
+        }
+
+        XCTAssertNil(weakCoordinator.object)
+        XCTAssertNil(weakTab.object)
+    }
 }
 
 // MARK: - Test Helpers
@@ -153,4 +243,43 @@ private final class ReleaseTestTabCoordinator: TabCoordinatable {
     }
 
     func onTappedFirst(_ isRepeat: Bool, view: AnyView) {}
+}
+
+/// A weak reference that can sit in an array, so a test can ask "is it gone?" of several
+/// objects after the strong ones went out of scope.
+@MainActor
+private struct WeakObject {
+    weak var object: AnyObject?
+    init(_ object: AnyObject) { self.object = object }
+}
+
+@MainActor
+private final class CoordinatorTabLeaf: NavigationCoordinatable {
+    let stack = CoordinatorStack<CoordinatorTabLeaf>(initial: \.start)
+    @Root var start = makeStart
+    @ViewBuilder func makeStart() -> some View { EmptyView() }
+}
+
+/// Two tabs, both coordinators — the other release test's coordinator has a view tab.
+@MainActor
+private final class CoordinatorTabsTestCoordinator: TabCoordinatable {
+    var child = TabChild(startingItems: [
+        \CoordinatorTabsTestCoordinator.first,
+        \CoordinatorTabsTestCoordinator.second
+    ])
+
+    /// What `didTap` reported, in order: whether each tap was a re-tap.
+    private(set) var taps: [Bool] = []
+
+    @Route(tabItem: makeTabItem, onTapped: didTap) var first = makeFirst
+    @Route(tabItem: makeTabItem, onTapped: didTap) var second = makeSecond
+
+    func makeFirst() -> CoordinatorTabLeaf { CoordinatorTabLeaf() }
+    func makeSecond() -> CoordinatorTabLeaf { CoordinatorTabLeaf() }
+
+    @ViewBuilder func makeTabItem(isActive: Bool) -> some View { EmptyView() }
+
+    func didTap(_ isRepeat: Bool, tab: CoordinatorTabLeaf) {
+        taps.append(isRepeat)
+    }
 }
