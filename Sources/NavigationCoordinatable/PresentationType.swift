@@ -7,7 +7,7 @@ public protocol PresentationType {
     ///
     /// Lives here rather than on `AnyPresentationType` because it describes the
     /// presentation itself: putting it on the erasing wrapper would mean every consumer
-    /// had to downcast to recover it, and a bare `UIKitPresentation` that pushes would
+    /// had to downcast to recover it, and a bare presentation that pushes would
     /// be misreported as `.custom`.
     var kind: PresentationKind { get }
 

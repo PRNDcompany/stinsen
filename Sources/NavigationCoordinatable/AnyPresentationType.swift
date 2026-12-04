@@ -136,24 +136,22 @@ public struct AnyPresentationType: PresentationType {
 
 extension AnyPresentationType {
     /// Create an AnyPresentationType directly with closures.
-    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
         dismiss: @escaping (UIViewController) -> Void,
         kind: PresentationKind = .custom
     ) {
-        self.init(UIKitPresentation(stinsenMake: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: kind))
     }
 
     /// Create an AnyPresentationType with closures (default dismiss behavior).
-    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
         kind: PresentationKind = .custom
     ) {
-        self.init(UIKitPresentation(stinsenMake: make, present: present, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, kind: kind))
     }
 
     public init<VC: UIViewController>(
@@ -162,7 +160,7 @@ extension AnyPresentationType {
         dismiss: @escaping (UIViewController) -> Void,
         kind: PresentationKind = .custom
     ) {
-        self.init(UIKitPresentation(stinsenMake: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: kind))
     }
 
     public init<VC: UIViewController>(
@@ -170,7 +168,7 @@ extension AnyPresentationType {
         present: @escaping (UIViewController, VC, PresentationContext) -> Void,
         kind: PresentationKind = .custom
     ) {
-        self.init(UIKitPresentation(stinsenMake: make, present: present, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, kind: kind))
     }
 
     /// Create an AnyPresentationType that pushes onto a navigation container the core
@@ -191,8 +189,8 @@ extension AnyPresentationType {
         // The inner `present` is a trap, not a fallback. It is only reachable by calling
         // the public `presented(parent:content:onAppeared:onDismissed:)` directly, which
         // bypasses the core branch that hands `push` its navigation controller.
-        self.init(UIKitPresentation(
-            stinsenMake: make,
+        self.init(ClosurePresentation(
+            make: make,
             present: { _, viewController in
                 PresentationMisuse.report("""
                     Stinsen: a push-shaped presentation (kind: \(PresentationKind.push)) was asked to \
@@ -225,8 +223,8 @@ extension AnyPresentationType {
         push: @escaping (_ navigationController: UINavigationController, _ viewController: VC, _ context: PresentationContext) -> Void,
         dismiss: @escaping (UIViewController) -> Void
     ) {
-        self.init(UIKitPresentation(
-            stinsenMake: make,
+        self.init(ClosurePresentation(
+            make: make,
             present: { _, _, _ in
                 PresentationMisuse.report("Stinsen: a push-shaped presentation was asked to present")
             },
@@ -254,7 +252,7 @@ extension AnyPresentationType {
 // The built-in presentations are typed to `UIViewController`, not to the
 // `UIHostingController` their `make` closure happens to return.
 //
-// `UIKitPresentation` casts the content down to its `ViewController` parameter before
+// `ClosurePresentation` casts the content down to its `ViewController` parameter before
 // handing it to `present`, so a presentation typed to `UIHostingController<AnyView>` can
 // only ever present SwiftUI content the library built itself — a view controller the app
 // supplied fails the cast and hits an assertion. Widening the parameter is what lets
