@@ -1,10 +1,110 @@
+import Foundation
 import SwiftUI
 import UIKit
 import XCTest
 @testable import Stinsen
 
 @MainActor
-final class RecordSnapshotTests: XCTestCase {
+final class RouteLineSnapshotTests: XCTestCase {
+    func testEncodableStepInitializerKeepsDataAndSavedJSONShape() throws {
+        let data = try JSONEncoder().encode("value")
+        let direct = RouteLineStep(identifier: "first", input: data)
+        let encoded = try RouteLineStep(identifier: "first", input: "value")
+        XCTAssertEqual(encoded.input, direct.input)
+        let sorted = JSONEncoder()
+        sorted.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try sorted.encode(encoded), try sorted.encode(direct))
+    }
+
+    func testEmptyLineCompletesWithoutOpeningScreen() async throws {
+        let coordinator = SnapshotCoordinator()
+        let opened = await coordinator.openRouteLine([], mode: .show)
+        let restored = await coordinator.restoreRouteLineSnapshot(from:
+            try JSONEncoder().encode(RouteLineSnapshot(steps: [])))
+        XCTAssertEqual(opened.opened, 0)
+        XCTAssertTrue(opened.completed)
+        XCTAssertEqual(restored.opened, 0)
+        XCTAssertTrue(restored.completed)
+    }
+
+    func testRouteAndTabSnapshotJSONMatchPreviousShape() throws {
+        let input = try JSONEncoder().encode("value")
+        let current = RouteLineSnapshot(steps: [
+            RouteLineStep(identifier: "first", input: input, children: [
+                RouteLineStep(identifier: "leaf", input: input)
+            ])
+        ])
+        let previous = PreviousRecordSnapshot(steps: [
+            .init(identifier: "first", input: input, children: [
+                .init(identifier: "leaf", input: input, children: [])
+            ])
+        ])
+
+        let currentData = try JSONEncoder().encode(current)
+        let previousData = try JSONEncoder().encode(previous)
+        print("ROUTE_JSON_CURRENT \(String(decoding: currentData, as: UTF8.self))")
+        print("ROUTE_JSON_PREVIOUS \(String(decoding: previousData, as: UTF8.self))")
+        let currentTree = try XCTUnwrap(JSONSerialization.jsonObject(with: currentData) as? NSDictionary)
+        let previousTree = try XCTUnwrap(JSONSerialization.jsonObject(with: previousData) as? NSDictionary)
+        guard currentTree.isEqual(previousTree) else {
+            XCTFail("Route JSON trees differ")
+            return
+        }
+
+        let sortedEncoder = JSONEncoder()
+        sortedEncoder.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try sortedEncoder.encode(current), try sortedEncoder.encode(previous))
+
+        let currentTab = TabbedRouteLineSnapshot(tabIdentifier: "market", line: current)
+        let previousTab = PreviousRecordTabbedSnapshot(tabIdentifier: "market", line: previous)
+        let currentTabData = try JSONEncoder().encode(currentTab)
+        let previousTabData = try JSONEncoder().encode(previousTab)
+        print("TAB_JSON_CURRENT \(String(decoding: currentTabData, as: UTF8.self))")
+        print("TAB_JSON_PREVIOUS \(String(decoding: previousTabData, as: UTF8.self))")
+        let currentTabTree = try XCTUnwrap(JSONSerialization.jsonObject(with: currentTabData) as? NSDictionary)
+        let previousTabTree = try XCTUnwrap(JSONSerialization.jsonObject(with: previousTabData) as? NSDictionary)
+        guard currentTabTree.isEqual(previousTabTree) else {
+            XCTFail("Tab JSON trees differ")
+            return
+        }
+        XCTAssertEqual(try sortedEncoder.encode(currentTab), try sortedEncoder.encode(previousTab))
+    }
+
+    func testPreviousRouteAndTabJSONDecodeIntoRouteLineSnapshots() throws {
+        let routeJSON = #"{"steps":[{"children":[{"children":[],"identifier":"leaf","input":"InZhbHVlIg=="}],"identifier":"first","input":"InZhbHVlIg=="}],"version":1}"#
+        let tabJSON = #"{"line":{"steps":[{"children":[{"children":[],"identifier":"leaf","input":"InZhbHVlIg=="}],"identifier":"first","input":"InZhbHVlIg=="}],"version":1},"tabIdentifier":"market"}"#
+        let routeData = Data(routeJSON.utf8)
+        let tabData = Data(tabJSON.utf8)
+        let input = try JSONEncoder().encode("value")
+        let previous = PreviousRecordSnapshot(steps: [
+            .init(identifier: "first", input: input, children: [
+                .init(identifier: "leaf", input: input, children: [])
+            ])
+        ])
+        let previousTab = PreviousRecordTabbedSnapshot(tabIdentifier: "market", line: previous)
+        let sortedEncoder = JSONEncoder()
+        sortedEncoder.outputFormatting = [.sortedKeys]
+        XCTAssertEqual(try sortedEncoder.encode(previous), routeData)
+        XCTAssertEqual(try sortedEncoder.encode(previousTab), tabData)
+
+        let decodedRoute = try JSONDecoder().decode(RouteLineSnapshot.self, from: routeData)
+        let decodedTab = try JSONDecoder().decode(TabbedRouteLineSnapshot.self, from: tabData)
+        XCTAssertEqual(decodedRoute.version, previous.version)
+        XCTAssertEqual(decodedRoute.steps.count, previous.steps.count)
+        let first = try XCTUnwrap(decodedRoute.steps.first)
+        let previousFirst = try XCTUnwrap(previous.steps.first)
+        XCTAssertEqual(first.identifier, previousFirst.identifier)
+        XCTAssertEqual(first.input, previousFirst.input)
+        XCTAssertEqual(first.children.count, previousFirst.children.count)
+        let leaf = try XCTUnwrap(first.children.first)
+        let previousLeaf = try XCTUnwrap(previousFirst.children.first)
+        XCTAssertEqual(leaf.identifier, previousLeaf.identifier)
+        XCTAssertEqual(leaf.input, previousLeaf.input)
+        XCTAssertEqual(leaf.children.count, previousLeaf.children.count)
+        XCTAssertEqual(decodedTab.tabIdentifier, previousTab.tabIdentifier)
+        XCTAssertEqual(try sortedEncoder.encode(decodedTab.line), routeData)
+    }
+
     func testCoveredRootKeepsNavigationContainerWindow() {
         let coordinator = SnapshotCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
@@ -24,7 +124,7 @@ final class RecordSnapshotTests: XCTestCase {
         coordinator.route(to: \.b, "B")
         await waitForArrival(coordinator)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
-        XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier),
+        XCTAssertEqual(coordinator.captureRouteLineSnapshot().steps.map(\.identifier),
                        ["a", "b"])
     }
 
@@ -40,7 +140,7 @@ final class RecordSnapshotTests: XCTestCase {
         coordinator.route(to: \.d, "D")
         settle(fixture, coordinator: coordinator, count: 5)
 
-        XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier),
+        XCTAssertEqual(coordinator.captureRouteLineSnapshot().steps.map(\.identifier),
                        ["a", "b"])
 
         fixture.navigation.popViewController(animated: false)
@@ -48,7 +148,7 @@ final class RecordSnapshotTests: XCTestCase {
         fixture.settle(until: { fixture.navigation.viewControllers.count == 3 })
         coordinator.route(to: \.d, "D")
         settle(fixture, coordinator: coordinator, count: 4)
-        XCTAssertEqual(coordinator.recordSnapshot().steps.map(\.identifier),
+        XCTAssertEqual(coordinator.captureRouteLineSnapshot().steps.map(\.identifier),
                        ["a", "b", "d"])
     }
 
@@ -64,7 +164,7 @@ final class RecordSnapshotTests: XCTestCase {
         grandchild.route(to: \.leaf, "leaf")
         settle(fixture, coordinator: grandchild, count: 4)
 
-        let snapshot = coordinator.recordSnapshot()
+        let snapshot = coordinator.captureRouteLineSnapshot()
         XCTAssertEqual(snapshot.steps.map(\.identifier), ["child"])
         guard snapshot.steps.count == 1 else { return }
         XCTAssertEqual(snapshot.steps[0].children.map(\.identifier), ["grandchild"])
@@ -82,7 +182,7 @@ final class RecordSnapshotTests: XCTestCase {
         settle(voidFixture, coordinator: voidCoordinator, count: 3)
         voidCoordinator.route(to: \.d, "D")
         settle(voidFixture, coordinator: voidCoordinator, count: 4)
-        XCTAssertEqual(voidCoordinator.recordSnapshot().steps.map(\.identifier), ["a"])
+        XCTAssertEqual(voidCoordinator.captureRouteLineSnapshot().steps.map(\.identifier), ["a"])
 
         let imperativeCoordinator = SnapshotCoordinator()
         let imperativeFixture = HostFixture(coordinator: imperativeCoordinator)
@@ -92,7 +192,7 @@ final class RecordSnapshotTests: XCTestCase {
         settle(imperativeFixture, coordinator: imperativeCoordinator, count: 3)
         imperativeCoordinator.route(to: \.d, "D")
         settle(imperativeFixture, coordinator: imperativeCoordinator, count: 4)
-        XCTAssertEqual(imperativeCoordinator.recordSnapshot().steps.map(\.identifier),
+        XCTAssertEqual(imperativeCoordinator.captureRouteLineSnapshot().steps.map(\.identifier),
                        ["a"])
 
         let externalCoordinator = SnapshotCoordinator()
@@ -101,7 +201,7 @@ final class RecordSnapshotTests: XCTestCase {
         settle(externalFixture, coordinator: externalCoordinator, count: 2)
         externalFixture.navigation.pushViewController(UIViewController(), animated: false)
         externalFixture.settle(until: { externalFixture.navigation.viewControllers.count == 3 })
-        XCTAssertEqual(externalCoordinator.recordSnapshot().steps.map(\.identifier),
+        XCTAssertEqual(externalCoordinator.captureRouteLineSnapshot().steps.map(\.identifier),
                        ["a"])
     }
 
@@ -116,7 +216,7 @@ final class RecordSnapshotTests: XCTestCase {
         coordinator.route(to: \.d, "after child")
         settle(fixture, coordinator: coordinator, count: 4)
 
-        let snapshot = coordinator.recordSnapshot()
+        let snapshot = coordinator.captureRouteLineSnapshot()
         XCTAssertEqual(snapshot.steps.map(\.identifier), ["child"])
         XCTAssertEqual(snapshot.steps.first?.children.count, 0)
     }
@@ -130,72 +230,79 @@ final class RecordSnapshotTests: XCTestCase {
         source.route(to: \.b, "second")
         await waitForArrival(source)
         XCTAssertEqual(sourceFixture.navigation.viewControllers.count, 3)
-        let snapshot = source.recordSnapshot()
+        let snapshot = source.captureRouteLineSnapshot()
         XCTAssertEqual(snapshot.steps.count, 2)
         guard snapshot.steps.count == 2 else { return }
 
         let restored = SnapshotCoordinator()
         let restoredFixture = HostFixture(coordinator: restored)
-        let restoredCount = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(restoredCount, 2)
+        let restoredCount = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
+        XCTAssertEqual(restoredCount.opened, 2)
+        XCTAssertTrue(restoredCount.completed)
         XCTAssertEqual(restoredFixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(restored.received, ["saved input", "second"])
         XCTAssertTrue(restored.stack.isInStack(\SnapshotCoordinator.b))
         XCTAssertEqual(restored.stack.currentRouteKey, .declared(\SnapshotCoordinator.b))
 
-        let missing = RecordSnapshot(steps: [snapshot.steps[0],
+        let missing = RouteLineSnapshot(steps: [snapshot.steps[0],
             .init(identifier: "renamed", input: snapshot.steps[1].input)])
         let partial = SnapshotCoordinator()
         let partialFixture = HostFixture(coordinator: partial)
-        let partialCount = await partial.restoreRecordSnapshot(from: try JSONEncoder().encode(missing))
-        XCTAssertEqual(partialCount, 1)
+        let partialCount = await partial.restoreRouteLineSnapshot(from: try JSONEncoder().encode(missing))
+        XCTAssertEqual(partialCount.opened, 1)
+        XCTAssertFalse(partialCount.completed)
         XCTAssertEqual(partialFixture.navigation.viewControllers.count, 2)
 
-        let bad = RecordSnapshot(steps: [snapshot.steps[0],
+        let bad = RouteLineSnapshot(steps: [snapshot.steps[0],
             .init(identifier: snapshot.steps[1].identifier, input: Data("wrong".utf8))])
         let decoded = SnapshotCoordinator()
         let decodedFixture = HostFixture(coordinator: decoded)
-        let decodedCount = await decoded.restoreRecordSnapshot(from: try JSONEncoder().encode(bad))
-        XCTAssertEqual(decodedCount, 1)
+        let decodedCount = await decoded.restoreRouteLineSnapshot(from: try JSONEncoder().encode(bad))
+        XCTAssertEqual(decodedCount.opened, 1)
+        XCTAssertFalse(decodedCount.completed)
         XCTAssertEqual(decodedFixture.navigation.viewControllers.count, 2)
     }
 
     func testRejectsVersionAndMalformedPayloadBeforeOpening() async throws {
-        let entry = RecordSnapshot.Step(identifier: "a",
+        let entry = RouteLineStep(identifier: "a",
                                         input: try JSONEncoder().encode("A"))
         let coordinator = SnapshotCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
-        let wrongVersionCount = await coordinator.restoreRecordSnapshot(from: try JSONEncoder().encode(RecordSnapshot(version: 99, steps: [entry])))
-        let malformedCount = await coordinator.restoreRecordSnapshot(from: Data("{".utf8))
-        XCTAssertEqual(wrongVersionCount, 0)
-        XCTAssertEqual(malformedCount, 0)
+        let wrongVersionCount = await coordinator.restoreRouteLineSnapshot(from: try JSONEncoder().encode(RouteLineSnapshot(version: 99, steps: [entry])))
+        let malformedCount = await coordinator.restoreRouteLineSnapshot(from: Data("{".utf8))
+        XCTAssertEqual(wrongVersionCount.opened, 0)
+        XCTAssertFalse(wrongVersionCount.completed)
+        XCTAssertEqual(malformedCount.opened, 0)
+        XCTAssertFalse(malformedCount.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
     }
 
     func testUnboundRestoreEndsWithoutLeavingPendingScreen() async throws {
         let coordinator = SnapshotCoordinator()
         coordinator.host.transitionTimeoutForTesting = 0.05
-        let entry = RecordSnapshot.Step(identifier: "a",
+        let entry = RouteLineStep(identifier: "a",
                                         input: try JSONEncoder().encode("A"))
-        let count = await coordinator.restoreRecordSnapshot(from: try JSONEncoder().encode(RecordSnapshot(steps: [entry])))
-        XCTAssertEqual(count, 0)
+        let count = await coordinator.restoreRouteLineSnapshot(from: try JSONEncoder().encode(RouteLineSnapshot(steps: [entry])))
+        XCTAssertEqual(count.opened, 0)
+        XCTAssertFalse(count.completed)
         XCTAssertTrue(coordinator.stack.value.isEmpty)
     }
 
     func testRestoreStartedBeforeWindowAttachResumesAfterAnchorAppears() async throws {
         let coordinator = SnapshotCoordinator()
-        let snapshot = RecordSnapshot(steps: [
+        let snapshot = RouteLineSnapshot(steps: [
             .init(identifier: "a", input: try JSONEncoder().encode("A")),
             .init(identifier: "b", input: try JSONEncoder().encode("B"))
         ])
         let data = try JSONEncoder().encode(snapshot)
-        let task = Task { await coordinator.restoreRecordSnapshot(from: data) }
+        let task = Task { await coordinator.restoreRouteLineSnapshot(from: data) }
         try? await Task.sleep(nanoseconds: 20_000_000)
         XCTAssertTrue(coordinator.stack.value.isEmpty)
 
         let fixture = HostFixture(coordinator: coordinator)
         let count = await task.value
-        XCTAssertEqual(count, 2)
+        XCTAssertEqual(count.opened, 2)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(coordinator.received, ["A", "B"])
     }
@@ -210,14 +317,15 @@ final class RecordSnapshotTests: XCTestCase {
         child.route(to: \.leaf, "leaf input")
         await waitForArrival(child)
         XCTAssertTrue(child.stack.value.first?.viewController?.isAttachedToHierarchy == true)
-        let snapshot = source.recordSnapshot()
+        let snapshot = source.captureRouteLineSnapshot()
         XCTAssertEqual(snapshot.steps.map(\.identifier), ["child"])
         XCTAssertEqual(snapshot.steps.first?.children.map(\.identifier), ["leaf"])
 
         let restored = SnapshotCoordinator()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 2)
+        let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
+        XCTAssertEqual(count.opened, 2)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         let restoredChild = try XCTUnwrap(restored.stack.value.first?.childObject as? SnapshotChildCoordinator)
         XCTAssertEqual(restoredChild.received, ["leaf input"])
@@ -232,14 +340,15 @@ final class RecordSnapshotTests: XCTestCase {
         source.route(to: \.legacy, "second")
         await waitForArrival(source)
         XCTAssertEqual(sourceFixture.navigation.viewControllers.count, 3)
-        let snapshot = source.recordSnapshot()
+        let snapshot = source.captureRouteLineSnapshot()
         XCTAssertEqual(snapshot.steps.count, 2)
 
         SnapshotTransitionLog.events = []
         let restored = SnapshotTransitionCoordinator()
         let fixture = HostFixture(coordinator: restored)
-        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 2)
+        let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
+        XCTAssertEqual(count.opened, 2)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(SnapshotTransitionLog.events, ["contextual:false:1", "legacy:2"])
         XCTAssertEqual(restored.factoryFlags, [true, true])
@@ -260,7 +369,7 @@ final class RecordSnapshotTests: XCTestCase {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         await waitForArrival(source)
-        let snapshot = source.recordSnapshot()
+        let snapshot = source.captureRouteLineSnapshot()
         XCTAssertEqual(sourceModal?.viewControllers.count, 2)
         XCTAssertEqual(snapshot.steps.map(\.identifier),
                        ["modal", "pushed"])
@@ -270,8 +379,9 @@ final class RecordSnapshotTests: XCTestCase {
         let fixture = SnapshotAppearingFixture(coordinator: restored)
         await waitForAppearance(fixture.base)
         XCTAssertTrue(fixture.base.didArrive)
-        let count = await restored.restoreRecordSnapshot(from: try JSONEncoder().encode(snapshot))
-        XCTAssertEqual(count, 2)
+        let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
+        XCTAssertEqual(count.opened, 2)
+        XCTAssertTrue(count.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
         let modalNavigation = restored.stack.value.first?.viewController as? UINavigationController
         XCTAssertEqual(modalNavigation?.viewControllers.count, 2)
@@ -301,8 +411,31 @@ final class RecordSnapshotTests: XCTestCase {
     }
 }
 
+private struct PreviousRecordSnapshot: Codable {
+    static let currentVersion = 1
+
+    struct Step: Codable {
+        let identifier: String
+        let input: Data
+        let children: [Step]
+    }
+
+    let version: Int
+    let steps: [Step]
+
+    init(version: Int = currentVersion, steps: [Step]) {
+        self.version = version
+        self.steps = steps
+    }
+}
+
+private struct PreviousRecordTabbedSnapshot: Codable {
+    let tabIdentifier: String
+    let line: PreviousRecordSnapshot
+}
+
 @MainActor
-private final class SnapshotCoordinator: RecordRouteProviding {
+private final class SnapshotCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<SnapshotCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(.push) var a = makeA
@@ -312,9 +445,9 @@ private final class SnapshotCoordinator: RecordRouteProviding {
     @Route(.push) var child = makeChild
     @Route(.push) var withoutInput = makeWithoutInput
     var received: [String] = []
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\SnapshotCoordinator.a), RecordRoute(\SnapshotCoordinator.b),
-         RecordRoute(\SnapshotCoordinator.d), RecordRoute(\SnapshotCoordinator.child)]
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\SnapshotCoordinator.a), RouteLineEntry(\SnapshotCoordinator.b),
+         RouteLineEntry(\SnapshotCoordinator.d), RouteLineEntry(\SnapshotCoordinator.child)]
     }
     func makeRoot() -> some View { Text("root") }
     func makeA(_ input: String) -> some View { received.append(input); return Text(input) }
@@ -326,16 +459,16 @@ private final class SnapshotCoordinator: RecordRouteProviding {
 }
 
 @MainActor
-private final class SnapshotChildCoordinator: RecordRouteProviding {
+private final class SnapshotChildCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<SnapshotChildCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(.push) var leaf = makeLeaf
     @Route(.push) var grandchild = makeGrandchild
     @Route(.push) var unrecorded = makeUnrecorded
     var received: [String] = []
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\SnapshotChildCoordinator.leaf),
-         RecordRoute(\SnapshotChildCoordinator.grandchild)]
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\SnapshotChildCoordinator.leaf),
+         RouteLineEntry(\SnapshotChildCoordinator.grandchild)]
     }
     func makeRoot() -> some View { Text("child root") }
     func makeLeaf(_ input: String) -> some View { received.append(input); return Text(input) }
@@ -346,11 +479,11 @@ private final class SnapshotChildCoordinator: RecordRouteProviding {
 }
 
 @MainActor
-private final class SnapshotGrandchildCoordinator: RecordRouteProviding {
+private final class SnapshotGrandchildCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<SnapshotGrandchildCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(.push) var leaf = makeLeaf
-    var recordRoutes: [RecordRoute] { [RecordRoute(\SnapshotGrandchildCoordinator.leaf)] }
+    var routeLineEntries: [RouteLineEntry] { [RouteLineEntry(\SnapshotGrandchildCoordinator.leaf)] }
     func makeRoot() -> some View { Text("grandchild root") }
     func makeLeaf(_ input: String) -> some View { Text(input) }
 }
@@ -381,15 +514,15 @@ private enum SnapshotTransitionLog {
 }
 
 @MainActor
-private final class SnapshotTransitionCoordinator: RecordRouteProviding {
+private final class SnapshotTransitionCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<SnapshotTransitionCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(SnapshotTransitionLog.contextual) var contextual = makeContextual
     @Route(SnapshotTransitionLog.legacy) var legacy = makeLegacy
     var factoryFlags: [Bool] = []
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\SnapshotTransitionCoordinator.contextual),
-         RecordRoute(\SnapshotTransitionCoordinator.legacy)]
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\SnapshotTransitionCoordinator.contextual),
+         RouteLineEntry(\SnapshotTransitionCoordinator.legacy)]
     }
     func makeRoot() -> some View { Text("root") }
     func makeContextual(_ input: String) -> some View {
@@ -480,15 +613,15 @@ private final class SnapshotAppearingFixture {
 }
 
 @MainActor
-private final class SnapshotModalCoordinator: RecordRouteProviding {
+private final class SnapshotModalCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<SnapshotModalCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(SnapshotModalPresentation.navigation) var modal = makeModal
     @Route(.push) var pushed = makePushed
     var pushSawModalArrived: [Bool] = []
-    var recordRoutes: [RecordRoute] {
-        [RecordRoute(\SnapshotModalCoordinator.modal),
-         RecordRoute(\SnapshotModalCoordinator.pushed)]
+    var routeLineEntries: [RouteLineEntry] {
+        [RouteLineEntry(\SnapshotModalCoordinator.modal),
+         RouteLineEntry(\SnapshotModalCoordinator.pushed)]
     }
     func makeRoot() -> some View { Text("root") }
     func makeModal(_ input: String) -> some View { Text(input) }

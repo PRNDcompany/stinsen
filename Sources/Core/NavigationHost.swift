@@ -45,6 +45,27 @@ final class NavigationHost {
     /// Set only while a saved route's factory runs. The record keeps the resulting context.
     var restorationContext: PresentationContext?
 
+    /// A line holds its turn across arrival waits, so another line on this host cannot
+    /// insert screens between its steps.
+    private var routeLineOpenInProgress = false
+    private var routeLineOpenWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func beginRouteLineOpen() async {
+        if !routeLineOpenInProgress {
+            routeLineOpenInProgress = true
+            return
+        }
+        await withCheckedContinuation { routeLineOpenWaiters.append($0) }
+    }
+
+    func endRouteLineOpen() {
+        if routeLineOpenWaiters.isEmpty {
+            routeLineOpenInProgress = false
+        } else {
+            routeLineOpenWaiters.removeFirst().resume()
+        }
+    }
+
     /// This coordinator's screens in the order UIKit holds them, back-most first.
     ///
     /// The order is read from the view controller hierarchy (`ScreenChain`) on every call,
@@ -458,9 +479,9 @@ final class NavigationHost {
 
     /// Notes which function call opened a stored record. `records` hands out copies, so the
     /// mark has to be written here.
-    func markCall(_ call: RecordedCall, onRecordWith id: UUID) {
+    func markRouteLineCall(_ call: RouteLineCall, onRecordWith id: UUID) {
         guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
-        routeRecords[index].recordedCall = call
+        routeRecords[index].routeLineCall = call
     }
 
     func record(with id: UUID) -> RouteRecord? {

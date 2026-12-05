@@ -7,21 +7,21 @@ import XCTest
 /// host. A route that another caller sends to the same host in that window must not inherit
 /// `animated: false` / `isRestoring: true`.
 @MainActor
-final class RecordRestoreContextLeakTests: XCTestCase {
+final class RouteLineRestoreContextLeakTests: XCTestCase {
     func testRouteArrivingDuringRestoreWaitDoesNotInheritRestoreContext() async throws {
         let source = LeakCoordinator()
         let sourceFixture = HostFixture(coordinator: source)
         source.route(to: \.saved, "saved")
         await waitForQuiet(source)
         XCTAssertEqual(sourceFixture.navigation.viewControllers.count, 2)
-        let data = try JSONEncoder().encode(source.recordSnapshot())
+        let data = try JSONEncoder().encode(source.captureRouteLineSnapshot())
 
         LeakLog.events = []
         let restored = LeakCoordinator()
         let fixture = HostFixture(coordinator: restored)
         var restoreFinished = false
-        let task = Task { () -> Int in
-            let count = await restored.restoreRecordSnapshot(from: data)
+        let task = Task { () -> RouteLineOpenOutcome in
+            let count = await restored.restoreRouteLineSnapshot(from: data)
             restoreFinished = true
             return count
         }
@@ -43,7 +43,8 @@ final class RecordRestoreContextLeakTests: XCTestCase {
         }
 
         XCTAssertTrue(restoreWasInFlight, "the other route must be sent while the restore is waiting")
-        XCTAssertEqual(restoredCount, 1)
+        XCTAssertEqual(restoredCount.opened, 1)
+        XCTAssertTrue(restoredCount.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         // The restored screen keeps the restore context; the other route gets the normal one.
         XCTAssertTrue(LeakLog.events.contains("saved:animated=false:restoring=true"), "\(LeakLog.events)")
@@ -75,12 +76,12 @@ private enum LeakLog {
 }
 
 @MainActor
-private final class LeakCoordinator: RecordRouteProviding {
+private final class LeakCoordinator: RouteLineProviding {
     let stack = CoordinatorStack<LeakCoordinator>(initial: \.root)
     @Root var root = makeRoot
     @Route(LeakLog.presentation("saved")) var saved = makeSaved
     @Route(LeakLog.presentation("other")) var other = makeOther
-    var recordRoutes: [RecordRoute] { [RecordRoute(\LeakCoordinator.saved)] }
+    var routeLineEntries: [RouteLineEntry] { [RouteLineEntry(\LeakCoordinator.saved)] }
     func makeRoot() -> some View { Text("root") }
     func makeSaved(_ input: String) -> some View { Text(input) }
     func makeOther(_ input: String) -> some View { Text(input) }
