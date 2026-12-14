@@ -143,7 +143,11 @@ final class DismissProxy: ChildDismissable {
     /// `viewController()`, which has no SwiftUI lifecycle callback. A coordinator embedded
     /// inside an app-owned presented hosting controller shares that controller's boundary;
     /// the caller cannot yet distinguish it from owning the whole presentation.
-    static func dismissFromBoundHost(_ host: NavigationHost, action: (() -> Void)?) -> Bool {
+    static func dismissFromBoundHost(
+        _ host: NavigationHost,
+        context: PresentationContext = PresentationContext(),
+        action: (() -> Void)?
+    ) -> Bool {
         guard let base = host.base else { return false }
 
         if let navigationController = base.navigationController {
@@ -153,18 +157,18 @@ final class DismissProxy: ChildDismissable {
             }
             if index > 0 {
                 navigationController.popToViewController(
-                    navigationController.viewControllers[index - 1], animated: true
+                    navigationController.viewControllers[index - 1], animated: context.animated
                 )
                 action?()
                 return true
             }
             if let (outerNav, previous) = enclosingNavigationPopTarget(for: navigationController) {
-                outerNav.popToViewController(previous, animated: true)
+                outerNav.popToViewController(previous, animated: context.animated)
                 action?()
                 return true
             }
             if let presenting = navigationController.presentingViewController {
-                presenting.dismiss(animated: true, completion: action)
+                presenting.dismiss(animated: context.animated, completion: action)
                 return true
             }
             return false
@@ -175,7 +179,7 @@ final class DismissProxy: ChildDismissable {
         var current: UIViewController? = base
         while let controller = current {
             if let presenting = controller.presentingViewController {
-                presenting.dismiss(animated: true, completion: action)
+                presenting.dismiss(animated: context.animated, completion: action)
                 return true
             }
             current = controller.parent

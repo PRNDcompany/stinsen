@@ -15,6 +15,7 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
 
     public typealias MakeUIViewControllerHandler = (_ content: AnyView, _ dismissHandler: @escaping () -> Void) -> ViewController
     public typealias DismissHandler = (_ viewController: UIViewController) -> Void
+    public typealias ContextualDismissHandler = (_ viewController: UIViewController, _ context: PresentationContext) -> Void
     public typealias PresentHandler = (_ parent: UIViewController, _ viewController: ViewController) -> Void
     public typealias ContextualPresentHandler = (_ parent: UIViewController, _ viewController: ViewController, _ context: PresentationContext) -> Void
 
@@ -57,6 +58,26 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
 
     @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping PresentHandler,
+                dismiss dismissHandler: @escaping ContextualDismissHandler,
+                kind: PresentationKind = .custom) {
+        self.presentation = ClosurePresentation(make: makeUIViewController, present: presentHandler,
+                                                dismiss: dismissHandler, kind: kind)
+        self.kind = kind
+    }
+
+    @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping ContextualPresentHandler,
+                dismiss dismissHandler: @escaping ContextualDismissHandler,
+                kind: PresentationKind = .custom) {
+        self.presentation = ClosurePresentation(make: makeUIViewController, present: presentHandler,
+                                                dismiss: dismissHandler, kind: kind)
+        self.kind = kind
+    }
+
+    @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping ContextualPresentHandler,
                 kind: PresentationKind = .custom) {
         self.presentation = ClosurePresentation(make: makeUIViewController, present: presentHandler, kind: kind)
@@ -85,6 +106,10 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
 
     public func dismissed(viewController: UIViewController) {
         presentation.dismissed(viewController: viewController)
+    }
+
+    func dismissed(viewController: UIViewController, context: PresentationContext) {
+        presentation.dismissed(viewController: viewController, context: context)
     }
 
 }

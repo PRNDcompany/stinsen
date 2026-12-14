@@ -325,6 +325,22 @@ static let overlay = AnyPresentationType(
 coordinator.route(Self.overlay, to: ProductView(id: 42))
 ```
 
+To match the coordinator's transition when a screen closes, accept
+`PresentationContext` in the dismiss closure:
+
+```swift
+static let overlay = AnyPresentationType(
+    make: { content, dismiss in HeroViewController(rootView: content, onDismiss: dismiss) },
+    present: { parent, vc in parent.addChild(vc); /* ... */ },
+    dismiss: { vc, context in
+        // Close with context.animated, then remove the view controller.
+    }
+)
+```
+
+For example, replacing the root passes `context.animated == false`; a normal
+`popLast` passes `true`. Existing one-argument dismiss closures continue to work.
+
 A presentation that pushes says so with `push:` instead of `present:`. The closure is handed
 the navigation controller to push onto, so there is nothing to look up, and when there is
 none it is not called:
@@ -333,7 +349,7 @@ none it is not called:
 static let slide = AnyPresentationType(
     make: { content, dismiss in SlideViewController(rootView: content, onDismiss: dismiss) },
     push: { navigation, vc in navigation.pushViewController(vc, animated: true) },
-    dismiss: { vc in vc.navigationController?.popViewController(animated: true) }
+    dismiss: { vc, context in vc.navigationController?.popViewController(animated: context.animated) }
 )
 ```
 
