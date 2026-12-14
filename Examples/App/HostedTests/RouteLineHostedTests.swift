@@ -201,3 +201,126 @@ final class RouteLineHostedTests: XCTestCase {
         XCTAssertEqual(LinePresentation.contexts.map { $0.isRestoring }, [false, false])
     }
 }
+
+/// A conformer written before contextual dismissal remains usable through the eraser.
+@MainActor
+private final class LegacyDismissPresentation: PresentationType {
+    let onDismiss: (UIViewController) -> Void
+
+    init(onDismiss: @escaping (UIViewController) -> Void) {
+        self.onDismiss = onDismiss
+    }
+
+    func makePresented<T: NavigationCoordinatable>(
+        content: StackItemContent, nextId: Int, coordinator: T
+    ) -> ViewControllerPresented? { nil }
+
+    func makeViewController<Content: View>(content: Content) -> UIViewController {
+        UIHostingController(rootView: content)
+    }
+
+    func presented(
+        parent: UIViewController, content: UIViewController,
+        onAppeared: @escaping () -> Void, onDismissed: @escaping () -> Void
+    ) {
+        parent.navigationController?.pushViewController(content, animated: false)
+    }
+
+    func dismissed(viewController: UIViewController) {
+        onDismiss(viewController)
+        viewController.navigationController?.popViewController(animated: false)
+    }
+}
+
+@MainActor
+final class DismissContextHostedTests: XCTestCase {
+    override func setUp() {
+        super.setUp()
+        DeferredMisuseReportLifetime.begin()
+    }
+
+    override func tearDown() {
+        DeferredMisuseReportLifetime.end()
+        super.tearDown()
+    }
+
+    private func contextualPresentation(
+        onDismiss: @escaping (UIViewController, PresentationContext) -> Void
+    ) -> AnyPresentationType {
+        AnyPresentationType(
+            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+            push: { navigation, screen, _ in
+                navigation.pushViewController(screen, animated: false)
+            },
+            dismiss: { screen, context in
+                onDismiss(screen, context)
+                screen.navigationController?.popViewController(animated: context.animated)
+            }
+        )
+    }
+
+    private func awaitScreen(_ fixture: AppHostFixture, _ screen: UIViewController) {
+        fixture.settle(until: {
+            fixture.navigation.topViewController === screen
+                && screen.viewIfLoaded?.window != nil
+                && fixture.navigation.transitionCoordinator == nil
+        })
+        XCTAssertTrue(fixture.navigation.topViewController === screen)
+    }
+
+    func testRootSwitchPassesFalseToCustomDismiss() {
+        let coordinator = TestNavigationCoordinator()
+        let fixture = AppHostFixture(coordinator: coordinator)
+        var received: [(UIViewController, Bool, Bool)] = []
+        let screen = UIViewController()
+        coordinator.route(contextualPresentation { dismissed, context in
+            received.append((dismissed, context.animated, context.isRestoring))
+        }, to: screen)
+        awaitScreen(fixture, screen)
+
+        coordinator.root(\.alternativeRoot)
+
+        XCTAssertEqual(received.count, 1)
+        XCTAssertTrue(received.first?.0 === screen)
+        XCTAssertEqual(received.map { $0.1 }, [false])
+        XCTAssertEqual(received.map { $0.2 }, [false])
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
+    }
+
+    func testPopLastPassesTrueToCustomDismiss() {
+        let coordinator = TestNavigationCoordinator()
+        let fixture = AppHostFixture(coordinator: coordinator)
+        var received: [(UIViewController, Bool, Bool)] = []
+        let screen = UIViewController()
+        coordinator.route(contextualPresentation { dismissed, context in
+            received.append((dismissed, context.animated, context.isRestoring))
+        }, to: screen)
+        awaitScreen(fixture, screen)
+
+        coordinator.popLast()
+        fixture.settle(until: { fixture.navigation.viewControllers.count == 1 })
+
+        XCTAssertEqual(received.count, 1)
+        XCTAssertTrue(received.first?.0 === screen)
+        XCTAssertEqual(received.map { $0.1 }, [true])
+        XCTAssertEqual(received.map { $0.2 }, [false])
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
+    }
+
+    func testLegacyDismissOnlyConformerIsStillInvoked() {
+        let coordinator = TestNavigationCoordinator()
+        let fixture = AppHostFixture(coordinator: coordinator)
+        var dismissed: [UIViewController] = []
+        let screen = UIViewController()
+        coordinator.route(AnyPresentationType(LegacyDismissPresentation {
+            dismissed.append($0)
+        }), to: screen)
+        awaitScreen(fixture, screen)
+
+        coordinator.root(\.alternativeRoot)
+
+        XCTAssertEqual(dismissed.count, 1)
+        XCTAssertTrue(dismissed.first === screen)
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
+    }
+}

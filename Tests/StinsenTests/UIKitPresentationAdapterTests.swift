@@ -122,6 +122,41 @@ final class UIKitPresentationAdapterTests: XCTestCase {
         XCTAssertTrue(fromDirect.dismissedIsTheScreen)
     }
 
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testContextualDismissClosureReceivesTheSameContextThroughDirectAndAdapterBuilds() {
+        let screen = UIViewController()
+        let context = PresentationContext(animated: false, isRestoring: true)
+        var directReceived: [(UIViewController, Bool, Bool)] = []
+        var adapterReceived: [(UIViewController, Bool, Bool)] = []
+
+        let direct = AnyPresentationType(
+            make: self.makeScreen,
+            present: { _, _ in },
+            dismiss: { dismissed, passed in
+                directReceived.append((dismissed, passed.animated, passed.isRestoring))
+            }
+        )
+        let adapter = AnyPresentationType(UIKitPresentation(
+            make: self.makeScreen,
+            present: { _, _, _ in },
+            dismiss: { dismissed, passed in
+                adapterReceived.append((dismissed, passed.animated, passed.isRestoring))
+            }
+        ))
+
+        direct.dismissed(viewController: screen, context: context)
+        adapter.dismissed(viewController: screen, context: context)
+
+        XCTAssertEqual(directReceived.count, 1)
+        XCTAssertTrue(directReceived.first?.0 === screen)
+        XCTAssertEqual(directReceived.map { $0.1 }, [false])
+        XCTAssertEqual(directReceived.map { $0.2 }, [true])
+        XCTAssertEqual(adapterReceived.count, 1)
+        XCTAssertTrue(adapterReceived.first?.0 === screen)
+        XCTAssertEqual(adapterReceived.map { $0.1 }, [false])
+        XCTAssertEqual(adapterReceived.map { $0.2 }, [true])
+    }
+
     // MARK: - Present closure without a context
 
     @available(*, deprecated, message: "builds a UIKitPresentation on purpose")

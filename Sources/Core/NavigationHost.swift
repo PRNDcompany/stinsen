@@ -1173,7 +1173,10 @@ final class NavigationHost {
         while index >= 0 {
             if !removed[index].isBuiltIn {
                 if let viewController = removed[index].viewController {
-                    removed[index].presentation.dismissed(viewController: viewController)
+                    removed[index].presentation.dismissed(
+                        viewController: viewController,
+                        context: PresentationContext(animated: animated, isRestoring: false)
+                    )
                 }
                 index -= 1
                 continue
