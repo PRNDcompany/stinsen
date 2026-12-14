@@ -210,7 +210,6 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     ) -> Self
 }
 
-@MainActor
 public extension NavigationCoordinatable {
     weak var parent: ChildDismissable? {
         get {
