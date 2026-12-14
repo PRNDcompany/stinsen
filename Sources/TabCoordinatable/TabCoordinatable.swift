@@ -2,6 +2,7 @@ import Foundation
 import SwiftUI
 
 /// The TabCoordinatable is used to represent a coordinator with a TabView
+@preconcurrency
 @MainActor
 public protocol TabCoordinatable: Coordinatable, ChildCoordinatorExposing {
     typealias Route = TabRoute

@@ -98,6 +98,7 @@ enum RouteLineOpenResult {
 }
 
 /// Keep the registered route-line entries beside their coordinator instead of in a process-wide table.
+@preconcurrency
 @MainActor
 public protocol RouteLineProviding: NavigationCoordinatable {
     var routeLineEntries: [RouteLineEntry] { get }

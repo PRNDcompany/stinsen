@@ -3,6 +3,7 @@ import SwiftUI
 import Combine
 import UIKit
 
+@preconcurrency
 @MainActor
 public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing {
     typealias Route = NavigationRoute

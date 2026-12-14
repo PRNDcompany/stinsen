@@ -78,6 +78,7 @@ public enum ScreenPresentationFailure: Hashable, Sendable {
 /// path removed the screen, because the coordinator runs it itself when it drops the
 /// record rather than waiting to be told. Use `onDismiss` for work that has to happen and
 /// `screenDidDisappear` for work that follows from what the user did.
+@preconcurrency
 @MainActor
 public protocol CoordinatorLifecycleAware: AnyObject {
     func screenWillAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool)

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 
+@preconcurrency
 @MainActor
 public protocol PresentationType {
     /// How this presentation puts a screen on screen.

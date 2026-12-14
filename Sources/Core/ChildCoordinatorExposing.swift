@@ -23,6 +23,7 @@ import Foundation
 /// already, with a default implementation for the first two. `AnyCoordinator` is not
 /// adopted on purpose: a box hides its contents from `as?`, so ask the instance inside it
 /// (`AnyCoordinator.baseObject`) instead.
+@preconcurrency
 @MainActor
 public protocol ChildCoordinatorExposing: AnyObject {
 
