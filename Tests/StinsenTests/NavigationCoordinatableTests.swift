@@ -25,6 +25,18 @@ final class NavigationCoordinatableTests: XCTestCase {
         super.tearDown()
     }
 
+    func testConcreteRootSwitchOutputKeepsCoordinatorTypeWithoutAmbiguousInference() {
+        let concrete = ConcreteRootOutputCoordinator()
+        concrete.setupRoot()
+        let child: ConcreteRootChildCoordinator = concrete.root(\.root.wrappedValue)
+        let activeChild = concrete.stack.root.activeSlot?.item.child as? ConcreteRootChildCoordinator
+        XCTAssertTrue(child === activeChild)
+
+        let inferred = ConcreteRootOutputCoordinator()
+        let inferredOutput = inferred.inferredRoot.using(coordinator: inferred, input: ())
+        XCTAssertTrue(inferredOutput is AnyCoordinator)
+    }
+
     // MARK: - Stack Management Tests
 
     func testInitialStackIsEmpty() {

@@ -194,6 +194,40 @@ extension NavigationRoute where T: NavigationCoordinatable, Output == AnyCoordin
     }
 }
 
+// MARK: - Coordinator overloads (RootSwitch, preserving concrete output type)
+
+extension NavigationRoute where T: NavigationCoordinatable, Input == Void, Output: Coordinatable, U == RootSwitch {
+    @_disfavoredOverload
+    public convenience init(wrappedValue: @escaping ((T) -> (() -> Output))) {
+        self.init(standard: Transition(type: RootSwitch(), closure: { coordinator in
+            { _ in wrappedValue(coordinator)() }
+        }))
+    }
+
+    @_disfavoredOverload
+    public convenience init(wrappedValue: @escaping ((T) -> (() -> Output)), _ transition: AnyTransition, zOrder: RootLayer = .front) {
+        self.init(standard: Transition(type: RootSwitch(transition, zOrder: zOrder), closure: { coordinator in
+            { _ in wrappedValue(coordinator)() }
+        }))
+    }
+}
+
+extension NavigationRoute where T: NavigationCoordinatable, Output: Coordinatable, U == RootSwitch {
+    @_disfavoredOverload
+    public convenience init(wrappedValue: @escaping ((T) -> ((Input) -> Output))) {
+        self.init(standard: Transition(type: RootSwitch(), closure: { coordinator in
+            { input in wrappedValue(coordinator)(input) }
+        }))
+    }
+
+    @_disfavoredOverload
+    public convenience init(wrappedValue: @escaping ((T) -> ((Input) -> Output)), _ transition: AnyTransition, zOrder: RootLayer = .front) {
+        self.init(standard: Transition(type: RootSwitch(transition, zOrder: zOrder), closure: { coordinator in
+            { input in wrappedValue(coordinator)(input) }
+        }))
+    }
+}
+
 // MARK: - AnyPresentationType overloads (enables .push(), .modal() dot syntax)
 
 extension NavigationRoute where T: NavigationCoordinatable, Input == Void, Output == AnyView, U == Presentation {

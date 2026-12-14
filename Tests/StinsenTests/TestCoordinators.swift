@@ -67,3 +67,26 @@ final class TestChildCoordinator: NavigationCoordinatable {
         Text("Child Main")
     }
 }
+
+@MainActor
+final class ConcreteRootOutputCoordinator: NavigationCoordinatable {
+    let stack: CoordinatorStack<ConcreteRootOutputCoordinator>
+    var root: NavigationRoute<ConcreteRootOutputCoordinator, RootSwitch, Void, ConcreteRootChildCoordinator>
+
+    @Root var inferredRoot = makeInferredRoot
+
+    init() {
+        root = NavigationRoute(wrappedValue: { _ in { ConcreteRootChildCoordinator() } })
+        stack = NavigationStack(initial: \.root.wrappedValue)
+    }
+
+    func makeRoot() -> ConcreteRootChildCoordinator { ConcreteRootChildCoordinator() }
+    func makeInferredRoot() -> TestChildCoordinator { TestChildCoordinator() }
+}
+
+@MainActor
+final class ConcreteRootChildCoordinator: NavigationCoordinatable {
+    let stack = CoordinatorStack<ConcreteRootChildCoordinator>(initial: \.root)
+    @Root var root = makeRoot
+    func makeRoot() -> some View { Text("Concrete root") }
+}
