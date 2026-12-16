@@ -250,7 +250,7 @@ final class NavigationHost {
     /// normal thing to do and discarding it would break exactly that case.
     func bind(base newBase: UIViewController) {
         guard base !== newBase else {
-            presentPendingRecords()
+            wake(.rebound)
             return
         }
         base = newBase
@@ -259,7 +259,7 @@ final class NavigationHost {
         // whose appearance tells a host with nowhere to present that it now has
         // somewhere.
         ScreenLifecycleAttachment.attach(to: newBase, route: rootRoute, receiver: self)
-        presentPendingRecords()
+        wake(.bound)
     }
 
     // MARK: - Reading
@@ -318,7 +318,7 @@ final class NavigationHost {
         let survivorIDs = Set(survivors.map(\.id))
         let removed = routeRecords.filter { !survivorIDs.contains($0.id) }
         guard !removed.isEmpty else {
-            presentPendingRecords()
+            wake(.reconciledNothingRemoved)
             return
         }
 
@@ -328,7 +328,7 @@ final class NavigationHost {
         release(removed)
         // Something going away frees the context, so this is also a wake-up: a screen
         // recorded while a transition was in flight gets its turn here.
-        presentPendingRecords()
+        wake(.reconciledRemoved)
     }
 
     /// Hands a custom presentation over to UIKit's authority once it has actually attached.
@@ -516,7 +516,7 @@ final class NavigationHost {
     /// the very next line sees the screen that was just asked for.
     func append(_ record: RouteRecord) {
         routeRecords.append(record)
-        presentPendingRecords()
+        wake(.recordAdded)
     }
 
     /// Ids of the records this host stores, in no order. Unlike `records` this never
@@ -564,6 +564,52 @@ final class NavigationHost {
             try? await Task.sleep(nanoseconds: 20_000_000)
         }
         return false
+    }
+
+    /// What asked the queue to be looked at again. Every caller that used to run the pending
+    /// pass directly says why through `wake(_:)`.
+    enum WakeReason: String, CaseIterable {
+        /// `bind(base:)` with the anchor it already has.
+        case rebound
+        /// `bind(base:)` with a new anchor.
+        case bound
+        /// `reconcile()` found nothing to remove.
+        case reconciledNothingRemoved
+        /// `reconcile()` removed records, which frees the context.
+        case reconciledRemoved
+        /// `append(_:)` recorded a screen.
+        case recordAdded
+        /// The retry clock set by `scheduleRetry()` ran out.
+        case retryTimer
+        /// `endTransition(_:)` closed the transition in flight.
+        case transitionEnded
+        /// `unwind` finished tearing down screens this host does not observe.
+        case unwindFinished
+        /// A screen of this host (the anchor included) finished appearing.
+        case screenAppeared
+    }
+
+    #if DEBUG
+    /// Per reason: how many times `wake` ran, and how many of those brought at least one record
+    /// up (`progressed`). Counted and read only; nothing in the host looks at it.
+    static var wakeStats: [WakeReason: (wakes: Int, progressed: Int)] = [:]
+
+    static func resetWakeStats() { wakeStats = [:] }
+    #endif
+
+    /// The one place the pending pass is asked to run again. Runs it right away, in the
+    /// caller's turn, exactly as the direct calls did.
+    private func wake(_ reason: WakeReason) {
+        #if DEBUG
+        let presentedBefore = presentedRecordCount
+        defer {
+            var entry = Self.wakeStats[reason, default: (wakes: 0, progressed: 0)]
+            entry.wakes += 1
+            if presentedRecordCount > presentedBefore { entry.progressed += 1 }
+            Self.wakeStats[reason] = entry
+        }
+        #endif
+        presentPendingRecords()
     }
 
     private func presentPendingRecords() {
@@ -646,7 +692,7 @@ final class NavigationHost {
             #if DEBUG
             let presentedBefore = self.presentedRecordCount
             #endif
-            self.presentPendingRecords()
+            self.wake(.retryTimer)
             #if DEBUG
             if self.presentedRecordCount > presentedBefore {
                 Self.pollingStats[site, default: (scheduled: 0, progressed: 0)].progressed += 1
@@ -1061,7 +1107,7 @@ final class NavigationHost {
         idleWaiters = []
         waiters.forEach { $0() }
 
-        presentPendingRecords()
+        wake(.transitionEnded)
     }
 
     /// Runs `action` when this host has no transition in flight: now if it has none, from
@@ -1281,7 +1327,7 @@ final class NavigationHost {
             } else {
                 completion?()
             }
-            presentPendingRecords()
+            wake(.unwindFinished)
             // Nothing here will be told when the screens that are left finish settling, and a
             // route the completion recorded is waiting for exactly that: right after a pop
             // the screen it goes onto is often not in a window yet, which reads as "nowhere
@@ -1532,7 +1578,7 @@ extension NavigationHost: ScreenLifecycleReceiver {
             // way — including the anchor itself, which is how routing before the first
             // render eventually renders.
             endTransitionOnArrival(of: viewController)
-            presentPendingRecords()
+            wake(.screenAppeared)
             lifecycleAware?.screenDidAppear(route, viewController: viewController, animated: animated)
         case .willDisappear:
             lifecycleAware?.screenWillDisappear(route, viewController: viewController, animated: animated)
