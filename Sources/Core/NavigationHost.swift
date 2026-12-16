@@ -25,7 +25,7 @@ final class NavigationHost {
     /// Weak: UIKit owns it, and the host is owned by the coordinator. Not cached beyond
     /// this — `navigationController`, the presentation context and the screen chain are
     /// all re-read from it, because each of them can change without anyone telling us.
-    private(set) weak var base: UIViewController?
+    private(set) weak var base: UIViewController? { didSet { resolveWaitersSoon() } }
 
     /// The coordinator these screens belong to. Used for lifecycle reporting only.
     weak var owner: AnyObject?
@@ -40,7 +40,7 @@ final class NavigationHost {
     /// (`presentPendingRecords`) and no more than that: UIKit decides what order the screens
     /// are in, and anything outside this coordinator can change it. Every question about
     /// order goes through `records`.
-    private var routeRecords: [RouteRecord] = []
+    private var routeRecords: [RouteRecord] = [] { didSet { resolveWaitersSoon() } }
 
     /// Set only while a saved route's factory runs. The record keeps the resulting context.
     var restorationContext: PresentationContext?
@@ -175,7 +175,7 @@ final class NavigationHost {
     /// one. By identity rather than through `transitionScreen`, because the screen is the
     /// one thing that may no longer exist: a presentation that dropped it leaves a record
     /// behind and nothing to find it by.
-    private var transitionRecordID: UUID?
+    private var transitionRecordID: UUID? { didSet { resolveWaitersSoon() } }
 
     /// What to run when the current transition finishes.
     ///
@@ -207,7 +207,6 @@ final class NavigationHost {
     /// How many records `present(at:)` has handed to a presentation, ever. A wake progressed
     /// when this moved across its pending pass.
     private var presentedRecordCount = 0
-    var waitTicks = 0 // wait loop sleeps; tests only
 
     /// What `resolveContext()` says now, as a word a test can read.
     var debugContextState: String {
@@ -541,33 +540,65 @@ final class NavigationHost {
     }
 
     func waitForBase() async -> Bool {
-        let deadline = Date().addingTimeInterval(transitionTimeoutForTesting * 2)
-        while !Task.isCancelled && Date() < deadline {
-            // A push removes the covered root's view from the window while its
-            // navigation container remains visible and can present the next route.
-            if base?.viewIfLoaded?.window != nil ||
-                base?.navigationController?.viewIfLoaded?.window != nil ||
-                base?.parent?.viewIfLoaded?.window != nil { return true }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-            #if DEBUG
-            waitTicks += 1
-            #endif
-        }
-        return false
+        // A push removes the covered root's view from the window while its
+        // navigation container remains visible and can present the next route.
+        await wait(until: { [weak self] in
+            guard let base = self?.base else { return nil }
+            return base.viewIfLoaded?.window != nil ||
+                base.navigationController?.viewIfLoaded?.window != nil ||
+                base.parent?.viewIfLoaded?.window != nil ? true : nil
+        })
     }
 
     func waitForArrival(of id: UUID) async -> Bool {
-        let deadline = Date().addingTimeInterval(transitionTimeoutForTesting * 2)
-        while !Task.isCancelled && Date() < deadline {
-            guard let record = record(with: id) else { return false }
-            if record.state == .live, record.viewController?.isAttachedToHierarchy == true,
-               transitionRecordID != id { return true }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-            #if DEBUG
-            waitTicks += 1
-            #endif
+        await wait(until: { [weak self] in
+            guard let record = self?.record(with: id) else { return false }
+            return record.state == .live && record.viewController?.isAttachedToHierarchy == true &&
+                self?.transitionRecordID != id ? true : nil
+        })
+    }
+
+    private var waiters: [UUID: (check: () -> Bool?, k: CheckedContinuation<Bool, Never>)] = [:]
+
+    /// Suspends until `check` answers (nil: not yet). It is asked once up front, again at the end of
+    /// every `wake`, again after the records, the base or the transition's record change (what the
+    /// conditions read, so no write of theirs can go unseen), and once more when the wait has lasted
+    /// twice the transition timeout, where a condition that has come true without a signal still
+    /// counts as success.
+    private func wait(until check: @escaping () -> Bool?) async -> Bool {
+        if let answer = check() { return answer }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { k in
+                guard !Task.isCancelled else { return k.resume(returning: false) }
+                waiters[id] = (check, k)
+                DispatchQueue.main.asyncAfter(deadline: .now() + transitionTimeoutForTesting * 2) { [weak self] in
+                    guard let waiter = self?.waiters.removeValue(forKey: id) else { return }
+                    waiter.k.resume(returning: waiter.check() ?? false)
+                }
+            }
+        } onCancel: {
+            DispatchQueue.main.async { [weak self] in self?.waiters.removeValue(forKey: id)?.k.resume(returning: false) }
         }
-        return false
+    }
+
+    private var resolveScheduled = false
+
+    /// What the waits read has changed. Looked at once the call that changed it is over, not in the
+    /// middle of it, where a record can be live a line before its transition is recorded.
+    private func resolveWaitersSoon() {
+        guard !waiters.isEmpty, !resolveScheduled else { return }
+        resolveScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.resolveScheduled = false
+            self?.resolveWaiters()
+        }
+    }
+
+    private func resolveWaiters() {
+        for (id, waiter) in waiters {
+            if let answer = waiter.check(), waiters.removeValue(forKey: id) != nil { waiter.k.resume(returning: answer) }
+        }
     }
 
     /// What asked the queue to be looked at again. Every caller that used to run the pending
@@ -636,6 +667,7 @@ final class NavigationHost {
             Self.wakeStats[reason] = entry
         }
         #endif
+        defer { resolveWaiters() }
         presentPendingRecords()
     }
 
