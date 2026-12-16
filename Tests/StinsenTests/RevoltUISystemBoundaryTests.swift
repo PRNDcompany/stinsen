@@ -58,8 +58,9 @@
 //  to `Examples/App/HostedTests/RevoltUISystemBoundaryTests.swift`, which runs inside the example
 //  app. What stays here is the pushed shapes and the ones that never present.
 //
-//  Waits are conditions (`settle(until:)`), never durations, except where a test asserts that
-//  nothing further happens; that can only be "nothing happened for a while", and says so.
+//  Waits end on their event (`awaitArrival`, `awaitHostIdle`, `awaitObserved`), never on a duration.
+//  "Nothing further happens" is a route sent behind the rest (`awaitSentinel`): once it has arrived,
+//  what the earlier calls set off has been handled, and the counts are read after it.
 //
 //  These were written without being built or run (the measurement queue). A test that fails
 //  when it is first run is to be read for what it asserts, not bent to the implementation.
@@ -237,22 +238,19 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
     /// A coordinator inside the navigation controller it made itself.
     private func makeStinsen() {
         rig = StinsenRig()
-        settle(until: { self.rig?.base.viewIfLoaded?.window != nil })
+        awaitObserved("self.rig?.base.viewIfLoaded?.window != nil", timeout: 3, until: { self.rig?.base.viewIfLoaded?.window != nil })
         XCTAssertNotNil(rig?.base.viewIfLoaded?.window, "the rig never reached a window")
     }
 
-    /// Pumps the run loop until `condition` holds, then stops.
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    /// A route behind everything already queued. Once it has arrived, whatever the calls before it set off
+    /// has been handled, so a count read after it is final: this is "nothing more happens" without a window.
+    private func awaitSentinel(file: StaticString = #filePath, line: UInt = #line) {
+        coordinator.route(.push(), to: Text("sentinel"), id: "sentinel")
+        guard let sentinel = record("sentinel") else {
+            return XCTFail("the sentinel route was not recorded", file: file, line: line)
         }
-    }
-
-    /// Pumps for `duration` regardless. Only for asserting that something does *not*
-    /// happen, which can never be waited for as a condition.
-    private func settle(for duration: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(duration))
+        awaitArrival(of: sentinel.id, on: coordinator.host, "the sentinel route arrives after everything queued before it",
+                     timeout: 3, file: file, line: line)
     }
 
     private func record(_ id: String) -> RouteRecord? {
@@ -275,11 +273,17 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
     }
 
     private func waitUntilUp(_ screen: UIViewController, as shape: Shape) {
-        settle(until: { self.isUp(screen, as: shape) })
+        if shape == .pushed {
+            awaitHostIdle(of: [coordinator.host], "the pushed screen is up and UIKit has finished the push", until: { self.isUp(screen, as: shape) }, timeout: 3)
+        } else {
+            awaitObserved("the presented screen is up", timeout: 3, until: { self.isUp(screen, as: shape) })
+        }
         if shape == .presented {
             // Asked, not asserted: a presentation in a bare test host may be slow to report
             // that it is over, and what is under test is what happens next.
-            settle(until: { !screen.isBeingPresented }, timeout: 2)
+            // In a bare test host the present transition may never end, so this wait may use its whole
+            // ceiling; it is the one wait here that does not fail the test when it does.
+            awaitObserved("the presented screen reports its presentation over", timeout: 2, failsOnTimeout: false, until: { !screen.isBeingPresented })
         }
     }
 
@@ -293,7 +297,11 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
     }
 
     private func waitUntilGone(_ screen: UIViewController, as shape: Shape) {
-        settle(until: { self.isGone(screen, as: shape) })
+        if shape == .pushed {
+            awaitHostIdle(of: [coordinator.host], "the pushed screen is gone and UIKit has finished the pop", until: { self.isGone(screen, as: shape) }, timeout: 3)
+        } else {
+            awaitObserved("the presented screen is gone", timeout: 3, until: { self.isGone(screen, as: shape) })
+        }
     }
 
     /// Routes `content` through the copied presentation and waits until it is what the user
@@ -311,7 +319,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         line: UInt = #line
     ) -> UIViewController? {
         coordinator.route(presentation, to: content ?? AnyView(Text(id)), id: id, onDismiss: onDismiss)
-        settle(until: { self.record(id)?.viewController != nil })
+        awaitObserved("self.record(id)?.viewController != nil", timeout: 3, until: { self.record(id)?.viewController != nil })
         guard let screen = record(id)?.viewController else {
             XCTFail("\(id) was never handed to UIKit. Reported: \(observed)", file: file, line: line)
             return nil
@@ -332,7 +340,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
             return nil
         }
         window.layoutIfNeeded()
-        settle(until: { !popped.isAttachedToHierarchy })
+        awaitObserved("!popped.isAttachedToHierarchy", timeout: 3, until: { !popped.isAttachedToHierarchy })
         XCTAssertFalse(popped.isAttachedToHierarchy, "the popped screen is still attached", file: file, line: line)
         return popped
     }
@@ -343,10 +351,10 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "self.navigation.viewControllers.elementsEqual(expected, by: ===) ...", until: {
             self.navigation.viewControllers.elementsEqual(expected, by: ===)
                 && self.navigation.transitionCoordinator == nil
-        })
+        }, timeout: 3)
         XCTAssertTrue(
             navigation.viewControllers.elementsEqual(expected, by: ===),
             "\(message): expected \(expected.count) screens, got [\(titles)]",
@@ -429,7 +437,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         stranger.title = "stranger"
         navigation.pushViewController(stranger, animated: false)
         window.layoutIfNeeded()
-        settle(until: { self.navigation.topViewController === stranger && self.navigation.transitionCoordinator == nil })
+        awaitHostIdle(of: [coordinator.host], "self.navigation.topViewController === stranger && self.navigatio ...", until: { self.navigation.topViewController === stranger && self.navigation.transitionCoordinator == nil }, timeout: 3)
         showScreen(.push(), as: .pushed, id: "b", onDismiss: { bDismissed += 1 })
 
         XCTAssertTrue(coordinator.popTo(id: "a"))
@@ -446,7 +454,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         let stranger = UIViewController()
         navigation.pushViewController(stranger, animated: false)
         window.layoutIfNeeded()
-        settle(until: { self.navigation.topViewController === stranger && self.navigation.transitionCoordinator == nil })
+        awaitHostIdle(of: [coordinator.host], "self.navigation.topViewController === stranger && self.navigatio ...", until: { self.navigation.topViewController === stranger && self.navigation.transitionCoordinator == nil }, timeout: 3)
         showScreen(.push(), as: .pushed, id: "b")
 
         coordinator.popToRoot()
@@ -466,8 +474,9 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
     ) {
         makePlain()
         var fired = 0
-        let child = coordinator.route(presentation, to: TestChildCoordinator(), id: "child", onDismiss: { fired += 1 })
-        settle(until: { self.record("child")?.viewController != nil })
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
+        let child = coordinator.route(presentation, to: TestChildCoordinator(), id: "child", onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } })
+        awaitObserved("self.record(\"child\")?.viewController != nil", timeout: 3, until: { self.record("child")?.viewController != nil })
         guard let screen = record("child")?.viewController else {
             return XCTFail("the coordinator was never shown. Reported: \(observed)", file: file, line: line)
         }
@@ -475,7 +484,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
 
         child.dismissCoordinator()
         waitUntilGone(screen, as: shape)
-        settle(until: { fired > 0 })
+        wait(for: [firedRan], timeout: 3)
         XCTAssertEqual(fired, 1, "closed from the coordinator: onDismiss once", file: file, line: line)
         XCTAssertEqual(coordinator.stack.value.count, 0, file: file, line: line)
 
@@ -484,7 +493,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         coordinator.popLast()
         coordinator.host.reconcile()
         coordinator.host.reconcile()
-        settle(for: 0.3)   // asserting that nothing further happens
+        awaitSentinel(file: file, line: line)
         XCTAssertEqual(fired, 1, "closing twice did not run onDismiss again", file: file, line: line)
         XCTAssertTrue(asserted.isEmpty, "closing twice asserted: \(asserted)", file: file, line: line)
     }
@@ -508,7 +517,8 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
     ) {
         if shape == .pushed && !inPlainContainer { makeStinsen() } else { makePlain() }
         var fired = 0
-        guard let screen = showScreen(presentation, as: shape, id: "outside", onDismiss: { fired += 1 }) else { return }
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
+        guard let screen = showScreen(presentation, as: shape, id: "outside", onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } }) else { return }
 
         switch shape {
         case .pushed:
@@ -521,16 +531,16 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
             // Nothing told the coordinator. The next navigation call brings it up to date.
             coordinator.popToRoot()
         }
-        settle(until: { fired > 0 })
+        wait(for: [firedRan], timeout: 3)
         XCTAssertEqual(fired, 1, "closed from outside: onDismiss once", file: file, line: line)
 
         // Whichever path comes along next does not report it again.
         coordinator.host.reconcile()
         coordinator.host.reconcile()
         coordinator.popToRoot()
-        settle(for: 0.3)   // asserting that nothing further happens
-        XCTAssertEqual(fired, 1, "later calls did not run onDismiss again", file: file, line: line)
         XCTAssertEqual(coordinator.stack.value.count, 0, file: file, line: line)
+        awaitSentinel(file: file, line: line)
+        XCTAssertEqual(fired, 1, "later calls did not run onDismiss again", file: file, line: line)
         XCTAssertTrue(observed.isEmpty, "closing from outside was reported as a failure: \(observed)", file: file, line: line)
     }
 
@@ -558,15 +568,16 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
     ) {
         if shape == .pushed && !inPlainContainer { makeStinsen() } else { makePlain() }
         var fired = 0
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
         let handoff = DismissHandoff()
         guard let screen = showScreen(
             presentation,
             as: shape,
             id: "button",
             content: AnyView(DismissModeScreen(handoff: handoff)),
-            onDismiss: { fired += 1 }
+            onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } }
         ) else { return }
-        settle(until: { handoff.dismiss != nil })
+        awaitObserved("handoff.dismiss != nil", timeout: 3, until: { handoff.dismiss != nil })
         guard let dismiss = handoff.dismiss else {
             return XCTFail("the screen never handed out its dismissMode", file: file, line: line)
         }
@@ -578,13 +589,13 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
             // Nothing told the coordinator. The next navigation call brings it up to date.
             coordinator.popToRoot()
         }
-        settle(until: { fired > 0 })
+        wait(for: [firedRan], timeout: 3)
         XCTAssertEqual(fired, 1, "closed twice through dismissMode: onDismiss once", file: file, line: line)
 
         coordinator.host.reconcile()
-        settle(for: 0.3)   // asserting that nothing further happens
-        XCTAssertEqual(fired, 1, file: file, line: line)
         XCTAssertEqual(coordinator.stack.value.count, 0, file: file, line: line)
+        awaitSentinel(file: file, line: line)
+        XCTAssertEqual(fired, 1, file: file, line: line)
     }
 
     func testClosingThroughDismissMode_push_firesOnDismissOnce_revoltCopy() {
@@ -607,7 +618,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         makePlain()
         guard showScreen(presentation, as: shape, id: "arrive", file: file, line: line) != nil else { return }
 
-        settle(until: { self.record("arrive")?.state == .live })
+        awaitHostIdle(of: [coordinator.host], "the arrived record is live", until: { self.record("arrive")?.state == .live }, timeout: 3)
         XCTAssertTrue(record("arrive")?.state == .live, "the screen is on screen, so it is live", file: file, line: line)
         assertNothingReported(file: file, line: line)
     }
@@ -644,10 +655,13 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.map(\.state), [.live, .pending],
                        "the first arrived on return; the second is waiting its turn")
 
-        settle(until: { self.navigation.viewControllers.count == 3 })
+        if let second = record("second") {
+            awaitArrival(of: second.id, on: coordinator.host, "the second push arrives after the first is over", timeout: 3)
+        } else {
+            XCTFail("the second push was not recorded")
+        }
 
         XCTAssertEqual(navigation.viewControllers.count, 3, "and the second follows")
-        settle(until: { self.coordinator.stack.value.map(\.state) == [.live, .live] })
         XCTAssertEqual(coordinator.stack.value.map(\.state), [.live, .live])
         assertNothingReported()
     }
@@ -663,7 +677,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         XCTAssertEqual(navigation.viewControllers.count, 2, "the push was handed to UIKit")
         XCTAssertNil(presentedNow, "the sheet was not handed over while the push was starting")
 
-        settle(until: { self.presentedNow != nil })
+        awaitObserved("self.presentedNow != nil", timeout: 3, until: { self.presentedNow != nil })
 
         XCTAssertNotNil(presentedNow, "and follows once the push is over")
         XCTAssertEqual(navigation.viewControllers.count, 2)
@@ -693,10 +707,11 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
     func testStinsenContainer_externalPop_ofACopyPush_isNoticedAtOnce_revoltCopy() {
         makeStinsen()
         var fired = 0
-        showScreen(.push(), as: .pushed, id: "a", onDismiss: { fired += 1 })
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
+        showScreen(.push(), as: .pushed, id: "a", onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } })
 
         popOutsideTheCoordinator()
-        settle(until: { fired > 0 })
+        wait(for: [firedRan], timeout: 3)
 
         XCTAssertEqual(fired, 1, "noticed at the pop, with no coordinator call in between")
         XCTAssertTrue(coordinator.stack.value.isEmpty, "the stack is already right")
@@ -705,7 +720,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         coordinator.host.reconcile()
         coordinator.host.reconcile()
         coordinator.popToRoot()
-        settle(for: 0.3)   // asserting that nothing further happens
+        awaitSentinel()
         XCTAssertEqual(fired, 1, "and not reported again")
     }
 
@@ -725,6 +740,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
 
         let transition = ImmediateTransition()
         var animatedDismissed = 0
+        let animatedDismissedRan = expectation(description: "animatedDismissed: the route's onDismiss ran")
         weak var weakScreen: UIViewController?
 
         autoreleasepool {
@@ -732,7 +748,7 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
                 .animator(AnimatorTransition(transition: transition)),
                 as: .pushed,
                 id: "animated",
-                onDismiss: { animatedDismissed += 1 }
+                onDismiss: { animatedDismissed += 1; if animatedDismissed == 1 { animatedDismissedRan.fulfill() } }
             )
             weakScreen = screen
 
@@ -743,12 +759,12 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
                                         "the animator is the delegate that picked the transition")
 
             popOutsideTheCoordinator()
-            settle(until: { animatedDismissed > 0 })
+            wait(for: [animatedDismissedRan], timeout: 3)
             XCTAssertEqual(animatedDismissed, 1, "noticed while the animator held the slot")
         }
 
         // The animator is given back when the screen it hangs on is released.
-        settle(until: { weakScreen == nil })
+        awaitObserved("weakScreen == nil", timeout: 3, until: { weakScreen == nil })
         XCTAssertNil(weakScreen, "the popped screen was never released, so the animator never gave the slot back")
 
         XCTAssertTrue(navigation.delegate is NavigationDelegateProxy, "the proxy is in the slot after the hand-back")
@@ -757,14 +773,15 @@ final class RevoltUISystemBoundaryTests: XCTestCase {
         let didShowBefore = app.didShowCount
         let queriesBefore = app.animationQueries
         var nextDismissed = 0
-        showScreen(.push(), as: .pushed, id: "next", onDismiss: { nextDismissed += 1 })
-        settle(until: { app.didShowCount > didShowBefore })
+        let nextDismissedRan = expectation(description: "nextDismissed: the route's onDismiss ran")
+        showScreen(.push(), as: .pushed, id: "next", onDismiss: { nextDismissed += 1; if nextDismissed == 1 { nextDismissedRan.fulfill() } })
+        awaitObserved("app.didShowCount > didShowBefore", timeout: 3, until: { app.didShowCount > didShowBefore })
         XCTAssertGreaterThan(app.didShowCount, didShowBefore, "the app's delegate hears didShow again")
         XCTAssertGreaterThan(app.animationQueries, queriesBefore, "and is asked for the transition again")
 
         // And Stinsen still notices.
         popOutsideTheCoordinator()
-        settle(until: { nextDismissed > 0 })
+        wait(for: [nextDismissedRan], timeout: 3)
         XCTAssertEqual(nextDismissed, 1, "noticed after the slot was handed back")
     }
 

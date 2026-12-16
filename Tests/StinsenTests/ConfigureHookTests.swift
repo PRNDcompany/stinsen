@@ -26,14 +26,14 @@ final class ConfigureHookTests: XCTestCase {
         super.tearDown()
     }
 
-    /// Puts a view controller on screen and pumps the run loop, so SwiftUI actually renders.
-    private func show(_ viewController: UIViewController) {
+    /// Puts a view controller on screen and waits until `rendered` holds, so SwiftUI actually renders.
+    private func show(_ viewController: UIViewController, until rendered: @escaping () -> Bool) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = viewController
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         self.window = window
-        RunLoop.current.run(until: Date().addingTimeInterval(0.4))
+        awaitObserved("SwiftUI rendered the root", timeout: 3, until: rendered)
     }
 
     // MARK: - The controller the coordinator is handed
@@ -58,7 +58,7 @@ final class ConfigureHookTests: XCTestCase {
     func testUIKitEntryPreservesCustomizeForASwiftUIRoot() {
         let coordinator = ConfiguringCoordinator()
 
-        show(coordinator.viewController())
+        show(coordinator.viewController(), until: { coordinator.customizeCalls > 0 })
 
         XCTAssertGreaterThan(coordinator.customizeCalls, 0, "the SwiftUI root kept its modifiers")
         XCTAssertEqual(coordinator.configured.count, 1, "the UIKit hook ran once")
@@ -70,7 +70,7 @@ final class ConfigureHookTests: XCTestCase {
     func testTheSwiftUIPathDoesNotCallConfigure() {
         let coordinator = ConfiguringCoordinator()
 
-        show(UIHostingController(rootView: coordinator.view()))
+        show(UIHostingController(rootView: coordinator.view()), until: { coordinator.customizeCalls > 0 })
 
         XCTAssertGreaterThan(coordinator.customizeCalls, 0, "the SwiftUI hook ran")
         XCTAssertTrue(coordinator.configured.isEmpty, "the UIKit hook did not")
@@ -109,7 +109,7 @@ final class ConfigureHookTests: XCTestCase {
         let child = ConfiguringCoordinator()
 
         parent.route(.modal, to: child)
-        fixture.settle(until: { parent.stack.value.first?.viewController != nil })
+        fixture.awaitHostIdle(of: [parent.host], "parent.stack.value.first?.viewController != nil", until: { parent.stack.value.first?.viewController != nil }, timeout: 3)
 
         XCTAssertEqual(child.configured.count, 1)
         XCTAssertTrue(child.configured.first === parent.stack.value.first?.viewController,
@@ -137,7 +137,7 @@ final class ConfigureHookTests: XCTestCase {
         )
 
         parent.route(containment, to: child)
-        fixture.settle(until: { parent.stack.value.first?.state == .live })
+        fixture.awaitHostIdle(of: [parent.host], "parent.stack.value.first?.state == .live", until: { parent.stack.value.first?.state == .live }, timeout: 3)
 
         XCTAssertTrue(child.configured.isEmpty,
             "the container is the app's, not the coordinator's")

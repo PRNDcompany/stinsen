@@ -11,8 +11,8 @@
 //  app's own back button, a `NavigationLink` or a library's push does to a coordinator in
 //  practice.
 //
-//  Waits are conditions (`settle(until:)`), never durations: a fixed wait is a bet on how
-//  busy the machine is, and it loses when the whole suite runs.
+//  Waits end on their event (`awaitHostIdle`, `awaitObserved`), never on a duration: a fixed wait is
+//  a bet on how busy the machine is, and it loses when the whole suite runs.
 //
 
 import XCTest
@@ -49,22 +49,22 @@ final class ExternalNavigationOrderTests: XCTestCase {
     }
 
     /// Waits until `controller` is what the user is looking at and nothing is moving.
-    private func settle(onTop controller: UIViewController) {
-        fixture.settle(until: {
+    private func awaitOnTop(_ controller: UIViewController) {
+        fixture.awaitHostIdle(of: [coordinator.host], "\(controller.title ?? "screen") is on top and UIKit has finished moving", until: {
             self.navigation.topViewController === controller
                 && self.navigation.transitionCoordinator == nil
                 && controller.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         XCTAssertTrue(navigation.topViewController === controller,
             "\(controller.title ?? "screen") never reached the top: \(titles)")
     }
 
     /// Waits until the navigation controller holds exactly `expected` and nothing is moving.
-    private func settle(toHold expected: [UIViewController]) {
-        fixture.settle(until: {
+    private func awaitHolding(_ expected: [UIViewController]) {
+        fixture.awaitHostIdle(of: [coordinator.host], "the navigation controller holds the expected screens and UIKit has finished moving", until: {
             self.navigation.viewControllers.elementsEqual(expected, by: ===)
                 && self.navigation.transitionCoordinator == nil
-        })
+        }, timeout: 3)
     }
 
     private var titles: String {
@@ -76,7 +76,7 @@ final class ExternalNavigationOrderTests: XCTestCase {
     private func push(_ title: String, onDismiss: (() -> Void)? = nil) -> UIViewController {
         let controller = screen(title)
         coordinator.route(.push, to: controller, id: title, onDismiss: onDismiss)
-        settle(onTop: controller)
+        awaitOnTop(controller)
         return controller
     }
 
@@ -87,7 +87,7 @@ final class ExternalNavigationOrderTests: XCTestCase {
         let stranger = screen(title)
         navigation.pushViewController(stranger, animated: false)
         fixture.window.layoutIfNeeded()
-        settle(onTop: stranger)
+        awaitOnTop(stranger)
         return stranger
     }
 
@@ -101,7 +101,7 @@ final class ExternalNavigationOrderTests: XCTestCase {
         controller.title = title
         navigation.pushViewController(controller, animated: false)
         fixture.window.layoutIfNeeded()
-        settle(onTop: controller)
+        awaitOnTop(controller)
         return controller
     }
 
@@ -113,20 +113,20 @@ final class ExternalNavigationOrderTests: XCTestCase {
             return XCTFail("nothing to pop")
         }
         fixture.window.layoutIfNeeded()
-        fixture.settle(until: { !popped.isAttachedToHierarchy })
+        fixture.awaitObserved("the popped screen is no longer attached", timeout: 3, until: { !popped.isAttachedToHierarchy })
         XCTAssertFalse(popped.isAttachedToHierarchy, "\(popped.title ?? "screen") is still attached after the pop")
     }
 
     /// Waits for a screen the coordinator was asked to open to reach the top, when the
     /// test was not the one holding its view controller.
     @discardableResult
-    private func settleOnNewTop(depth: Int) -> UIViewController? {
-        fixture.settle(until: { self.navigation.viewControllers.count == depth })
+    private func awaitNewTop(depth: Int) -> UIViewController? {
+        fixture.awaitHostIdle(of: [coordinator.host], "the stack holds \(depth) screens", until: { self.navigation.viewControllers.count == depth }, timeout: 3)
         guard let top = navigation.topViewController, navigation.viewControllers.count == depth else {
             XCTFail("the stack never reached \(depth) screens: \(titles)")
             return nil
         }
-        settle(onTop: top)
+        awaitOnTop(top)
         return top
     }
 
@@ -136,7 +136,7 @@ final class ExternalNavigationOrderTests: XCTestCase {
         file: StaticString = #filePath,
         line: UInt = #line
     ) {
-        settle(toHold: expected)
+        awaitHolding(expected)
         XCTAssertTrue(
             navigation.viewControllers.elementsEqual(expected, by: ===),
             "\(message) — expected [\(expected.map { $0.title ?? "?" }.joined(separator: ", "))], got [\(titles)]",
@@ -223,10 +223,10 @@ final class ExternalNavigationOrderTests: XCTestCase {
 
     func testStrangerAboveARoute_thenPushAndFocusFirst_closesTheStrangerToo() throws {
         coordinator.route(to: \.detailView)
-        let detail = try XCTUnwrap(settleOnNewTop(depth: 2))
+        let detail = try XCTUnwrap(awaitNewTop(depth: 2))
         pushStranger()
         coordinator.route(to: \.secondDetailView)
-        _ = try XCTUnwrap(settleOnNewTop(depth: 4))
+        _ = try XCTUnwrap(awaitNewTop(depth: 4))
 
         try coordinator.focusFirst(\.detailView)
 
@@ -305,9 +305,9 @@ final class ExternalNavigationOrderTests: XCTestCase {
     /// screens the child coordinator has pushed inside it.
     func testAChildCoordinatorsScreens_areStillOnePlace() throws {
         let child = try XCTUnwrap(coordinator.route(to: \.childCoordinator).unwrap(TestChildCoordinator.self))
-        _ = try XCTUnwrap(settleOnNewTop(depth: 2))
+        _ = try XCTUnwrap(awaitNewTop(depth: 2))
         child.route(.push, to: UIViewController())
-        _ = try XCTUnwrap(settleOnNewTop(depth: 3))
+        _ = try XCTUnwrap(awaitNewTop(depth: 3))
 
         XCTAssertEqual(coordinator.stack.value.count, 1, "the flow is one place, however deep it is")
 

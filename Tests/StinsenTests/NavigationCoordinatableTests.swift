@@ -127,13 +127,17 @@ final class NavigationCoordinatableTests: XCTestCase {
 
         // When
         var completed = false
-        coordinator.popToRoot { completed = true }
+        let completedOnce = expectation(description: "popToRoot's completion ran")
+        coordinator.popToRoot {
+            completed = true
+            completedOnce.fulfill()
+        }
 
         // Then — the completion runs when the rewind is done, rather than being filed
         // under an index for some later dismissal callback to look up.
         XCTAssertEqual(coordinator.stack.value.count, 0)
         XCTAssertFalse(completed, "the action runs after the call has returned")
-        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+        wait(for: [completedOnce], timeout: 3)
         XCTAssertTrue(completed)
     }
 
@@ -263,7 +267,7 @@ final class NavigationCoordinatableTests: XCTestCase {
     // asking UIKit rather than by arithmetic, so these drive a real navigation
     // controller and close screens behind the coordinator's back.
 
-    /// Routes `count` screens onto a live navigation controller, one settled transition
+    /// Routes `count` screens onto a live navigation controller, one finished transition
     /// at a time.
     private func pushSettled(
         _ routes: [KeyPath<TestNavigationCoordinator, Stinsen.Transition<TestNavigationCoordinator, Presentation, Void, AnyView>>],
@@ -271,7 +275,10 @@ final class NavigationCoordinatableTests: XCTestCase {
     ) {
         for route in routes {
             coordinator.route(to: route)
-            fixture.settle()
+            guard let arriving = coordinator.stack.value.last else {
+                return XCTFail("the route was not recorded")
+            }
+            fixture.awaitArrival(of: arriving.id, on: coordinator.host, "the screen routed to arrives and its transition ends", timeout: 3)
         }
     }
 
@@ -280,8 +287,8 @@ final class NavigationCoordinatableTests: XCTestCase {
         pushSettled([\.detailView, \.secondDetailView], on: fixture)  // A, B
         XCTAssertEqual(coordinator.stack.value.count, 2)
 
-        fixture.navigation.popViewController(animated: false)
-        fixture.settle()
+        let popped = fixture.navigation.popViewController(animated: false)
+        fixture.awaitHostIdle(of: [coordinator.host], "UIKit has let go of the popped screen", until: { popped?.isAttachedToHierarchy != true }, timeout: 3)
         coordinator.host.reconcile()
 
         XCTAssertEqual(coordinator.stack.value.count, 1,
@@ -293,8 +300,8 @@ final class NavigationCoordinatableTests: XCTestCase {
         pushSettled([\.detailView], on: fixture)
         XCTAssertEqual(coordinator.stack.value.count, 1)
 
-        fixture.navigation.popViewController(animated: false)
-        fixture.settle()
+        let popped = fixture.navigation.popViewController(animated: false)
+        fixture.awaitHostIdle(of: [coordinator.host], "UIKit has let go of the popped screen", until: { popped?.isAttachedToHierarchy != true }, timeout: 3)
         coordinator.host.reconcile()
 
         XCTAssertEqual(coordinator.stack.value.count, 0)
@@ -306,7 +313,9 @@ final class NavigationCoordinatableTests: XCTestCase {
         let fixture = HostFixture(coordinator: coordinator)
         pushSettled([\.detailView, \.secondDetailView], on: fixture)
         coordinator.popLast()
-        fixture.settle()
+        fixture.awaitHostIdle(of: [coordinator.host], "the pop is over", until: {
+            fixture.navigation.viewControllers.count == 2 && fixture.navigation.transitionCoordinator == nil
+        }, timeout: 3)
         XCTAssertEqual(coordinator.stack.value.count, 1)
 
         coordinator.host.reconcile()
@@ -320,8 +329,8 @@ final class NavigationCoordinatableTests: XCTestCase {
         pushSettled([\.detailView, \.secondDetailView, \.detailView], on: fixture)
         XCTAssertEqual(coordinator.stack.value.count, 3)
 
-        fixture.navigation.popViewController(animated: false)
-        fixture.settle()
+        let popped = fixture.navigation.popViewController(animated: false)
+        fixture.awaitHostIdle(of: [coordinator.host], "UIKit has let go of the popped screen", until: { popped?.isAttachedToHierarchy != true }, timeout: 3)
         coordinator.host.reconcile()
 
         XCTAssertEqual(coordinator.stack.value.count, 2)
@@ -332,10 +341,14 @@ final class NavigationCoordinatableTests: XCTestCase {
         let fixture = HostFixture(coordinator: coordinator)
         var fired = 0
         coordinator.route(.push, to: Text("detail"), onDismiss: { fired += 1 })
-        fixture.settle()
+        if let arriving = coordinator.stack.value.last {
+            fixture.awaitArrival(of: arriving.id, on: coordinator.host, "the screen arrives and its transition ends", timeout: 3)
+        } else {
+            XCTFail("the route was not recorded")
+        }
 
-        fixture.navigation.popViewController(animated: false)
-        fixture.settle()
+        let popped = fixture.navigation.popViewController(animated: false)
+        fixture.awaitHostIdle(of: [coordinator.host], "UIKit has let go of the popped screen", until: { popped?.isAttachedToHierarchy != true }, timeout: 3)
         coordinator.host.reconcile()
         coordinator.host.reconcile()
 
@@ -366,7 +379,7 @@ final class NavigationCoordinatableTests: XCTestCase {
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2,
             "only the first goes up: base + first")
 
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 3 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 3", until: { fixture.navigation.viewControllers.count == 3 }, timeout: 3)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3,
             "the second follows once the first transition finishes")
     }
@@ -390,6 +403,7 @@ final class NavigationCoordinatableTests: XCTestCase {
         let deferredContainment = AnyPresentationType(
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
             present: { parent, viewController in
+                // A delayed producer: the late attachment is what this test is about, so the delay is the condition.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                     parent.addChild(viewController)
                     parent.view.addSubview(viewController.view)
@@ -408,13 +422,17 @@ final class NavigationCoordinatableTests: XCTestCase {
         // Long enough for the `onAppeared` hop to have happened, short enough that the
         // presentation has not attached yet. That is the window this is about, and a
         // reconcile lands in it whenever anything else navigates or reports lifecycle.
-        fixture.settle(0.05)
+        // The window is the condition (the producer above attaches at 0.2 s), so it stays a window: the
+        // record must neither be closed nor dropped for as long as it lasts.
+        awaitNothingMoreObserved("the record was closed or dropped before the presentation attached", for: 0.05) {
+            dismissed != 0 || self.coordinator.stack.value.count != 1
+        }
         coordinator.host.reconcile()
 
         XCTAssertEqual(coordinator.stack.value.count, 1, "still ours while it is on its way")
         XCTAssertEqual(dismissed, 0, "nothing closed — nothing had opened yet")
 
-        fixture.settle(until: { coordinator.stack.value.first?.state == .live })
+        fixture.awaitHostIdle(of: [coordinator.host], "coordinator.stack.value.first?.state == .live", until: { self.coordinator.stack.value.first?.state == .live }, timeout: 3)
 
         XCTAssertEqual(coordinator.stack.value.count, 1, "and it is up")
         XCTAssertTrue(coordinator.stack.value.first?.state == .live,
@@ -446,6 +464,7 @@ final class NavigationCoordinatableTests: XCTestCase {
                 container.didMove(toParent: parent)
                 // Deferred as well as silent: attaching synchronously would be noticed by
                 // the `onAppeared` hop, which is the path this one is meant to do without.
+                // (A delayed producer: the delay is the condition.)
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
                     container.addChild(viewController)
                     container.view.addSubview(viewController.view)
@@ -456,7 +475,7 @@ final class NavigationCoordinatableTests: XCTestCase {
         )
 
         coordinator.route(deferredSilentContainment, to: Text("overlay"), onDismiss: { dismissed += 1 })
-        fixture.settle(until: { presented?.parent != nil })
+        fixture.awaitObserved("presented?.parent != nil", timeout: 3, until: { presented?.parent != nil })
         coordinator.host.reconcile()
 
         XCTAssertEqual(coordinator.stack.value.count, 1, "up, and nothing said so")
@@ -485,6 +504,7 @@ final class NavigationCoordinatableTests: XCTestCase {
     func testAppPresentationClaimingPushIsStillTornDownByItsOwnClosure() {
         let fixture = HostFixture(coordinator: coordinator)
         var dismissCalls = 0
+        let tornDown = expectation(description: "the presentation's own dismiss closure ran")
 
         let containmentClaimingPush = AnyPresentationType(
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
@@ -495,6 +515,7 @@ final class NavigationCoordinatableTests: XCTestCase {
             },
             dismiss: { viewController in
                 dismissCalls += 1
+                if dismissCalls == 1 { tornDown.fulfill() }
                 viewController.willMove(toParent: nil)
                 viewController.view.removeFromSuperview()
                 viewController.removeFromParent()
@@ -503,11 +524,11 @@ final class NavigationCoordinatableTests: XCTestCase {
         )
 
         coordinator.route(containmentClaimingPush, to: Text("overlay"))
-        fixture.settle(until: { coordinator.stack.value.first?.state == .live })
+        fixture.awaitHostIdle(of: [coordinator.host], "coordinator.stack.value.first?.state == .live", until: { self.coordinator.stack.value.first?.state == .live }, timeout: 3)
         XCTAssertEqual(coordinator.stack.value.count, 1)
 
         coordinator.popLast()
-        fixture.settle(until: { dismissCalls > 0 })
+        wait(for: [tornDown], timeout: 3)
 
         XCTAssertEqual(dismissCalls, 1, "the app's teardown ran, whatever the kind claimed")
         XCTAssertEqual(coordinator.stack.value.count, 0)
@@ -528,7 +549,7 @@ final class NavigationCoordinatableTests: XCTestCase {
         tabs.addTab(Text("one"), tabItem: { _ in Text("one") })
 
         coordinator.route(.modal, to: tabs)
-        fixture.settle(until: { coordinator.stack.value.first?.viewController != nil })
+        fixture.awaitHostIdle(of: [coordinator.host], "coordinator.stack.value.first?.viewController != nil", until: { self.coordinator.stack.value.first?.viewController != nil }, timeout: 3)
 
         let presented = coordinator.stack.value.first?.viewController
         XCTAssertTrue(presented is UITabBarController,
@@ -553,7 +574,7 @@ final class NavigationCoordinatableTests: XCTestCase {
         fixture.navigation.pushViewController(foreign, animated: true)
         coordinator.route(.push, to: Text("ours"))
 
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 3 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 3", until: { fixture.navigation.viewControllers.count == 3 }, timeout: 3)
 
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3,
             "base, their screen, then ours")
@@ -592,7 +613,7 @@ final class NavigationCoordinatableTests: XCTestCase {
         let screen = NavigationAwareScreen()
 
         coordinator.route(.push, to: screen)
-        fixture.settle(until: { screen.didLoad })
+        fixture.awaitObserved("screen.didLoad", timeout: 3, until: { screen.didLoad })
 
         XCTAssertTrue(screen.didLoad, "the screen was pushed, so its view was loaded")
         XCTAssertNotNil(screen.navigationControllerAtLoad,
@@ -750,7 +771,11 @@ final class BackToBackNavigationTests: XCTestCase {
         coordinator.route(.push, to: Text("first"))
         coordinator.route(.push, to: Text("second"))
 
-        fixture.settle(2)
+        if let second = coordinator.stack.value.last {
+            fixture.awaitArrival(of: second.id, on: coordinator.host, "the second push arrives after the first is over", timeout: 3)
+        } else {
+            XCTFail("the second push was not recorded")
+        }
 
         XCTAssertEqual(coordinator.stack.value.count, 2)
         XCTAssertEqual(coordinator.stack.value.compactMap(\.viewController).count, 2,

@@ -341,19 +341,6 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         self.window = window
     }
 
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
-    /// Only for asserting that something does *not* happen, which can never be waited for
-    /// as a condition.
-    private func settle(for duration: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(duration))
-    }
-
     private func makeCustomPush(
         onPush: @escaping (UINavigationController) -> Void
     ) -> AnyPresentationType {
@@ -384,7 +371,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let hosting = UIHostingController(rootView: coordinator.view())
         showInWindow(hosting)
 
-        settle(until: {
+        awaitObserved("coordinator.capturedNavigation != nil && coordinator.host.base ! ...", timeout: 3, until: {
             coordinator.capturedNavigation != nil
                 && coordinator.host.base != nil
                 && coordinator.host.presentationContext() != nil
@@ -395,7 +382,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(nav.viewControllers.count, 1)
 
         coordinator.route(.push, to: Text("initial"), id: "initial")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 2 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 2
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -403,7 +390,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(nav.viewControllers.count, 2)
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 1 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 1
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -414,7 +401,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
 
         coordinator.route(.push, to: Text("first"), id: "first")
         coordinator.route(.push, to: Text("second"), id: "second")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 3 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 3
                 && nav.transitionCoordinator == nil
                 && coordinator.host.records.count == 2
@@ -431,7 +418,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
 
         coordinator.popLast()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 2 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 2
                 && nav.transitionCoordinator == nil
                 && coordinator.host.records.count == 1
@@ -441,7 +428,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(nav.topViewController === coordinator.host.records.first?.viewController)
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 1 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 1
                 && nav.transitionCoordinator == nil
                 && coordinator.host.records.isEmpty
@@ -459,7 +446,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let hosting = UIHostingController(rootView: coordinator.view())
         showInWindow(hosting)
 
-        settle(until: {
+        awaitObserved("coordinator.capturedNavigation != nil && coordinator.host.base ! ...", timeout: 3, until: {
             coordinator.capturedNavigation != nil
                 && coordinator.host.base != nil
                 && coordinator.host.presentationContext() != nil
@@ -470,7 +457,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
 
         var firstDismissed = 0
         coordinator.route(.push(), to: Text("first"), id: "first", onDismiss: { firstDismissed += 1 })
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 2 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 2
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -478,7 +465,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(nav.viewControllers.count, 2)
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 1 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 1
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -490,7 +477,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
 
         var secondDismissed = 0
         coordinator.route(.push(), to: Text("second"), id: "second", onDismiss: { secondDismissed += 1 })
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 2 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 2
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -503,7 +490,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 1 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 1
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -524,7 +511,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let hosting = UIHostingController(rootView: coordinator.view())
         showInWindow(hosting)
 
-        settle(until: {
+        awaitObserved("coordinator.capturedNavigation != nil && coordinator.host.base ! ...", timeout: 3, until: {
             coordinator.capturedNavigation != nil
                 && coordinator.host.base != nil
                 && coordinator.host.presentationContext() != nil
@@ -542,7 +529,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
             id: "first",
             onDismiss: { firstDismissed += 1 }
         )
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 2 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 2
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -552,7 +539,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(NearestNavigationSearchCount.calls, 0)
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 1 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 1
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -570,7 +557,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
             id: "second",
             onDismiss: { secondDismissed += 1 }
         )
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 2 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 2
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -586,7 +573,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 1 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 1
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -614,7 +601,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         })
         showInWindow(hosting)
 
-        settle(until: {
+        awaitObserved("first.capturedNavigation != nil && first.host.base != nil && sec ...", timeout: 3, until: {
             first.capturedNavigation != nil
                 && first.host.base != nil
                 && second.host.base != nil
@@ -629,7 +616,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertNil(second.host.base?.navigationController)
 
         first.route(.push, to: Text("first-pushed"), id: "first-pushed")
-        settle(until: {
+        awaitHostIdle(of: [first.host], "firstNav.viewControllers.count == 2 && firstNav.transitionCoordi ...", until: {
             firstNav.viewControllers.count == 2
                 && firstNav.transitionCoordinator == nil
                 && first.stack.value.first?.state == .live
@@ -638,10 +625,12 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(first.failures.isEmpty)
 
         var secondDismissed = 0
+        let secondDismissedRan = expectation(description: "secondDismissed: the route's onDismiss ran")
         second.route(.push, to: Text("second-nowhere"), id: "second-nowhere", onDismiss: {
             secondDismissed += 1
+            if secondDismissed == 1 { secondDismissedRan.fulfill() }
         })
-        settle(until: { secondDismissed == 1 && !second.failures.isEmpty })
+        wait(for: [secondDismissedRan], timeout: 3)
 
         XCTAssertEqual(second.failures.map { $0.reason }, [.noNavigationContainer])
         XCTAssertEqual(secondDismissed, 1)
@@ -649,7 +638,9 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(firstNav.viewControllers.count, 2)
         XCTAssertTrue(second.stack.value.isEmpty)
 
-        settle(for: 0.2)   // asserting that nothing further happens
+        awaitNothingMoreObserved("onDismiss or the failure report ran a second time", for: 0.2) {
+            secondDismissed != 1 || second.failures.count != 1
+        }
         second.host.reconcile()
         XCTAssertEqual(secondDismissed, 1)
         XCTAssertEqual(second.failures.count, 1)
@@ -663,7 +654,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let hosting = UIHostingController(rootView: coordinator.view())
         showInWindow(hosting)
 
-        settle(until: {
+        awaitObserved("coordinator.capturedNavigation != nil && coordinator.host.base ! ...", timeout: 3, until: {
             coordinator.capturedNavigation != nil
                 && coordinator.host.base != nil
                 && coordinator.firstRootAppeared
@@ -681,7 +672,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         }
 
         coordinator.root(\.second)
-        settle(until: {
+        awaitObserved("coordinator.secondRootAppeared && coordinator.hasRoot(\\.second) ...", timeout: 3, until: {
             coordinator.secondRootAppeared
                 && coordinator.hasRoot(\.second)
                 && coordinator.host.presentationContext() != nil
@@ -693,7 +684,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(coordinator.capturedNavigation === initialNav)
 
         coordinator.route(.push, to: Text("after-root-switch"), id: "after-root-switch")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "initialNav.viewControllers.count == 2 && initialNav.transitionCo ...", until: {
             initialNav.viewControllers.count == 2
                 && initialNav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -704,7 +695,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "initialNav.viewControllers.count == 1 && initialNav.transitionCo ...", until: {
             initialNav.viewControllers.count == 1
                 && initialNav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -723,7 +714,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let outerNav = UINavigationController(rootViewController: hosting)
         showInWindow(outerNav)
 
-        settle(until: {
+        awaitObserved("coordinator.capturedNavigations.count == 1 && coordinator.host.b ...", timeout: 3, until: {
             coordinator.capturedNavigations.count == 1
                 && coordinator.host.base != nil
                 && coordinator.host.presentationContext() != nil
@@ -737,7 +728,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(outerNav.viewControllers.count, 1)
 
         coordinator.route(.push, to: Text("in-custom-1"), id: "in-custom-1")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "customNav1.viewControllers.count == 2 && customNav1.transitionCo ...", until: {
             customNav1.viewControllers.count == 2
                 && customNav1.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -746,14 +737,14 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(outerNav.viewControllers.count, 1)
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "customNav1.viewControllers.count == 1 && customNav1.transitionCo ...", until: {
             customNav1.viewControllers.count == 1
                 && customNav1.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
         }, timeout: 5)
 
         coordinator.navState.hasNavigation = true
-        settle(until: {
+        awaitObserved("coordinator.host.base != nil && coordinator.host.base !== base1 ...", timeout: 3, until: {
             coordinator.host.base != nil
                 && coordinator.host.base !== base1
                 && coordinator.host.base?.navigationController === outerNav
@@ -766,7 +757,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(base2.navigationController === outerNav)
 
         coordinator.route(.push, to: Text("in-outer"), id: "in-outer")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "outerNav.viewControllers.count == 2 && outerNav.transitionCoordi ...", until: {
             outerNav.viewControllers.count == 2
                 && outerNav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -775,14 +766,14 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(customNav1.viewControllers.count, 1)
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "outerNav.viewControllers.count == 1 && outerNav.transitionCoordi ...", until: {
             outerNav.viewControllers.count == 1
                 && outerNav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
         }, timeout: 5)
 
         coordinator.navState.hasNavigation = false
-        settle(until: {
+        awaitObserved("coordinator.capturedNavigations.count == 2 && coordinator.host.b ...", timeout: 3, until: {
             coordinator.capturedNavigations.count == 2
                 && coordinator.host.base != nil
                 && coordinator.host.base !== base2
@@ -798,7 +789,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(base3.navigationController === customNav2)
 
         coordinator.route(.push, to: Text("in-custom-2"), id: "in-custom-2")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "customNav2.viewControllers.count == 2 && customNav2.transitionCo ...", until: {
             customNav2.viewControllers.count == 2
                 && customNav2.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -816,7 +807,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let container = coordinator.viewController()
         showInWindow(container)
 
-        settle(until: {
+        awaitObserved("coordinator.capturedNavigation != nil && coordinator.host.presen ...", timeout: 3, until: {
             coordinator.capturedNavigation != nil
                 && coordinator.host.presentationContext() != nil
         })
@@ -830,7 +821,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
 
         coordinator.route(.push, to: Text("pushed-1"), id: "pushed-1")
         coordinator.route(.push, to: Text("pushed-2"), id: "pushed-2")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 3 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 3
                 && nav.transitionCoordinator == nil
                 && coordinator.host.records.count == 2
@@ -840,7 +831,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(coordinator.host.records.map(\.route.name), ["pushed-1", "pushed-2"])
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 1 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 1
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -859,7 +850,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let hosting = UIHostingController(rootView: coordinator.view())
         showInWindow(hosting)
 
-        settle(until: {
+        awaitObserved("coordinator.capturedNavigation != nil && coordinator.host.base ! ...", timeout: 3, until: {
             coordinator.capturedNavigation != nil
                 && coordinator.host.base != nil
                 && coordinator.host.presentationContext() != nil
@@ -877,7 +868,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertFalse(nav.children.contains { $0 === base })
 
         coordinator.route(.push, to: Text("pushed"), id: "pushed")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 2 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 2
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -886,7 +877,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(nav.children.count, 2)
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "nav.viewControllers.count == 1 && nav.transitionCoordinator == n ...", until: {
             nav.viewControllers.count == 1
                 && nav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -907,12 +898,12 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let nestedHosting = UIHostingController(rootView: nestedCoordinator.view())
         outerNav.pushViewController(nestedHosting, animated: false)
 
-        settle(until: {
+        awaitHostIdle(of: [nestedCoordinator.host], "nestedCoordinator.capturedNavigation != nil && nestedCoordinator ...", until: {
             nestedCoordinator.capturedNavigation != nil
                 && nestedCoordinator.host.base != nil
                 && nestedCoordinator.host.presentationContext() != nil
                 && outerNav.transitionCoordinator == nil
-        })
+        }, timeout: 3)
         guard let innerNav = nestedCoordinator.capturedNavigation,
               let innerBase = nestedCoordinator.host.base else {
             return XCTFail("nested customize navigation controller or anchor was never created")
@@ -928,7 +919,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertFalse(innerNav.children.contains { $0 === innerBase })
 
         nestedCoordinator.route(.push, to: Text("inner-pushed"), id: "inner-pushed")
-        settle(until: {
+        awaitHostIdle(of: [nestedCoordinator.host], "innerNav.viewControllers.count == 2 && innerNav.transitionCoordi ...", until: {
             innerNav.viewControllers.count == 2
                 && innerNav.transitionCoordinator == nil
                 && nestedCoordinator.stack.value.first?.state == .live
@@ -939,7 +930,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(outerNav.children.count, 2)
 
         nestedCoordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [nestedCoordinator.host], "innerNav.viewControllers.count == 1 && innerNav.transitionCoordi ...", until: {
             innerNav.viewControllers.count == 1
                 && innerNav.transitionCoordinator == nil
                 && nestedCoordinator.stack.value.isEmpty
@@ -960,7 +951,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let hosting = UIHostingController(rootView: parent.view())
         showInWindow(hosting)
 
-        settle(until: {
+        awaitObserved("parent.capturedNavigation != nil && parent.host.base != nil && e ...", timeout: 3, until: {
             parent.capturedNavigation != nil
                 && parent.host.base != nil
                 && embeddedChild.host.base != nil
@@ -981,7 +972,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         embeddedChild.route(.push, to: Text("child-built-in"), id: "child-built-in", onDismiss: {
             builtInDismissed += 1
         })
-        settle(until: {
+        awaitHostIdle(of: [embeddedChild.host], "parentNav.viewControllers.count == 2 && parentNav.transitionCoor ...", until: {
             parentNav.viewControllers.count == 2
                 && parentNav.transitionCoordinator == nil
                 && embeddedChild.stack.value.first?.state == .live
@@ -992,7 +983,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(NearestNavigationSearchCount.calls, 0)
 
         embeddedChild.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [embeddedChild.host], "parentNav.viewControllers.count == 1 && parentNav.transitionCoor ...", until: {
             parentNav.viewControllers.count == 1
                 && parentNav.transitionCoordinator == nil
                 && embeddedChild.stack.value.isEmpty
@@ -1013,7 +1004,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
             id: "child-new-contract",
             onDismiss: { customDismissed += 1 }
         )
-        settle(until: {
+        awaitHostIdle(of: [embeddedChild.host], "parentNav.viewControllers.count == 2 && parentNav.transitionCoor ...", until: {
             parentNav.viewControllers.count == 2
                 && parentNav.transitionCoordinator == nil
                 && embeddedChild.stack.value.first?.state == .live
@@ -1026,7 +1017,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(NearestNavigationSearchCount.calls, 0)
 
         embeddedChild.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [embeddedChild.host], "parentNav.viewControllers.count == 1 && parentNav.transitionCoor ...", until: {
             parentNav.viewControllers.count == 1
                 && parentNav.transitionCoordinator == nil
                 && embeddedChild.stack.value.isEmpty
@@ -1051,13 +1042,13 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         let coordinatorHosting = UIHostingController(rootView: coordinator.view())
         outerNav.pushViewController(coordinatorHosting, animated: false)
 
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "coordinator.host.base != nil && coordinator.host.base?.navigatio ...", until: {
             coordinator.host.base != nil
                 && coordinator.host.base?.navigationController === outerNav
                 && coordinator.firstRootAppeared
                 && coordinator.host.presentationContext() != nil
                 && outerNav.transitionCoordinator == nil
-        })
+        }, timeout: 3)
         guard let initialBase = coordinator.host.base else {
             return XCTFail("floating panel coordinator anchor was never created")
         }
@@ -1075,7 +1066,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         NearestNavigationSearchCount.calls = 0
 
         coordinator.route(.push, to: Text("panel-built-in"), id: "panel-built-in")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "outerNav.viewControllers.count == 3 && outerNav.transitionCoordi ...", until: {
             outerNav.viewControllers.count == 3
                 && outerNav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -1094,7 +1085,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
             id: "panel-new-contract",
             onDismiss: { customDismissed += 1 }
         )
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "outerNav.viewControllers.count == 4 && outerNav.transitionCoordi ...", until: {
             outerNav.viewControllers.count == 4
                 && outerNav.transitionCoordinator == nil
                 && coordinator.host.records.count == 2
@@ -1107,7 +1098,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(NearestNavigationSearchCount.calls, 0)
 
         coordinator.popLast()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "outerNav.viewControllers.count == 3 && outerNav.transitionCoordi ...", until: {
             outerNav.viewControllers.count == 3
                 && outerNav.transitionCoordinator == nil
                 && coordinator.host.records.count == 1
@@ -1120,7 +1111,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(outerNav.topViewController === coordinator.host.records.first?.viewController)
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "outerNav.viewControllers.count == 2 && outerNav.transitionCoordi ...", until: {
             outerNav.viewControllers.count == 2
                 && outerNav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
@@ -1133,7 +1124,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(coordinator.host.base?.navigationController === outerNav)
 
         coordinator.root(\.second)
-        settle(until: {
+        awaitObserved("coordinator.secondRootAppeared && coordinator.hasRoot(\\.second) ...", timeout: 3, until: {
             coordinator.secondRootAppeared
                 && coordinator.hasRoot(\.second)
                 && coordinator.host.presentationContext() != nil
@@ -1144,7 +1135,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertTrue(coordinator.host.base?.navigationController === outerNav)
 
         coordinator.route(.push, to: Text("after-panel-root-switch"), id: "after-panel-root-switch")
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "outerNav.viewControllers.count == 3 && outerNav.transitionCoordi ...", until: {
             outerNav.viewControllers.count == 3
                 && outerNav.transitionCoordinator == nil
                 && coordinator.stack.value.first?.state == .live
@@ -1153,7 +1144,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(coordinator.host.records.map(\.route.name), ["after-panel-root-switch"])
 
         coordinator.popToRoot()
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "outerNav.viewControllers.count == 2 && outerNav.transitionCoordi ...", until: {
             outerNav.viewControllers.count == 2
                 && outerNav.transitionCoordinator == nil
                 && coordinator.stack.value.isEmpty
