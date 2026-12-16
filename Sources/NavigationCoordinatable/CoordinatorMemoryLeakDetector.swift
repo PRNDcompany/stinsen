@@ -7,6 +7,11 @@ final class CoordinatorMemoryLeakDetector {
     static let shared = CoordinatorMemoryLeakDetector()
     
     private init() {}
+
+    #if DEBUG
+    /// The window the alerts are shown in, kept so that several leaks stack in it. It is not the key window.
+    private var alertWindow: UIWindow?
+    #endif
     
     /// Track a coordinator that should be deallocated soon
     func trackCoordinator<T: Coordinatable>(_ coordinator: T, file: String, line: Int, function: String) {
@@ -41,28 +46,36 @@ final class CoordinatorMemoryLeakDetector {
         Check for retain cycles or strong references.
         """
         
-        // Show alert on iOS
+        // Show alert on iOS, in a window of its own: it is not part of the app's presentation chain.
         DispatchQueue.main.async {
-            if let windowScene = UIApplication.shared.connectedScenes.first as? UIWindowScene,
-               let rootViewController = windowScene.windows.first?.rootViewController {
-                let alert = UIAlertController(
-                    title: "Memory Leak Detected",
-                    message: message,
-                    preferredStyle: .alert
-                )
-                alert.addAction(UIAlertAction(title: "OK", style: .default))
-
-                // Find the topmost view controller
-                var topController = rootViewController
-                while let presented = topController.presentedViewController {
-                    topController = presented
-                }
-
-                topController.present(alert, animated: true)
-            }
+            self.present(message: message)
         }
         #endif
     }
+
+    #if DEBUG
+    private func present(message: String) {
+        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
+        guard let scene = scenes.first(where: { $0.activationState == .foregroundActive }) ?? scenes.first else { return }
+        let window = alertWindow ?? UIWindow(windowScene: scene)
+        if window.rootViewController == nil {
+            window.windowLevel = .alert + 1
+            window.rootViewController = UIViewController()
+            window.rootViewController?.view.backgroundColor = .clear
+        }
+        alertWindow = window
+        guard let root = window.rootViewController else { return }
+        var top = root
+        while let presented = top.presentedViewController { top = presented }
+        let isFirst = top === root
+        let alert = UIAlertController(title: "Memory Leak Detected", message: message, preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: "OK", style: .default) { [weak self] _ in
+            if isFirst { self?.alertWindow?.isHidden = true; self?.alertWindow = nil }
+        })
+        window.isHidden = false
+        top.present(alert, animated: true)
+    }
+    #endif
 }
 
 // Extension to make tracking easier

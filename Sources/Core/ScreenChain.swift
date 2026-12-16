@@ -7,7 +7,7 @@ import UIKit
 /// present from" and "what are we about to close" cannot disagree — if they could, the
 /// coordinator would be back to holding a second opinion about a tree UIKit already owns.
 ///
-/// One holdout remains: `CoordinatorMemoryLeakDetector` walks presentations of its own.
+/// The DEBUG leak alert is not on this chain: `CoordinatorMemoryLeakDetector` shows it in a window of its own.
 @MainActor
 enum ScreenChain {
 
