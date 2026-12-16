@@ -219,6 +219,9 @@ final class CoordinatorNavigationViewController<Coordinator: NavigationCoordinat
         transition.from.removeFromParent()
         transition.to.didMove(toParent: self)
         activeChild = transition.to
+        // The switch is over, so the slot it left is not needed any more. It still holds
+        // the outgoing item, and a coordinator in it would be kept alive by that alone.
+        root.releaseInactiveSlot()
 
         // End after containment reflects the finished hierarchy. A child coordinator's
         // reporter can then distinguish removal from a mere cover by observing that its

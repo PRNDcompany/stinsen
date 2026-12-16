@@ -232,9 +232,19 @@ public extension NavigationCoordinatable {
         return host
     }
 
-    /// Drops this coordinator's screens without touching UIKit — the parent already did.
+    /// Drops this coordinator's screens, and everything beneath them, without touching UIKit.
+    ///
+    /// For when the screens are already gone or are about to be: a parent removed the screen
+    /// that held this coordinator, or a root switch is closing what the outgoing root opened.
     internal func teardownHost() {
+        // Read before the records go: they are where most of the children are found.
+        let owned = ownedChildren
+        // The records' own children are cascaded to from inside, between their screens'
+        // `onDismiss` calls; the root's children have no record to be reached from.
         stack.host.teardown()
+        for child in owned {
+            NavigationHost.teardownHost(of: child)
+        }
     }
 
     /// The host, without binding it to this coordinator. For asking who watches which
@@ -243,7 +253,20 @@ public extension NavigationCoordinatable {
         stack.host
     }
 
+    /// The coordinators this one owns, as objects: the ones its screens hold, then the ones
+    /// it shows as its root. Read-only: nothing is set up, and the host is not bound.
+    ///
+    /// The one list of what hangs beneath a navigation coordinator. The teardown cascade
+    /// (`teardownHost()`), the host lookup (`NavigationHost.hosts(under:)`) and the public
+    /// `childCoordinators` all read it, so none of them can know about a kind of child the
+    /// others do not.
+    internal var ownedChildren: [AnyObject] {
+        stack.host.childObjects + rootCoordinators
+    }
+
     /// The coordinators this one shows as its root, as objects. Read-only: nothing is set up.
+    ///
+    /// Only the root half of `ownedChildren`; ask that for who is beneath this coordinator.
     internal var rootCoordinators: [AnyObject] {
         guard let root = stack.root else { return [] }
         return root.slots.compactMap { slot -> AnyObject? in
@@ -745,7 +768,7 @@ public extension NavigationCoordinatable {
         try self._focusFirst(route, nil)
     }
     
-    /// Closes everything the outgoing root had open.
+    /// Closes everything the outgoing root had open, and puts the new root in.
     ///
     /// A root switch ends a flow — signing out, finishing onboarding — and the screens on
     /// top belonged to it. They used to be left exactly where they were: the root
@@ -753,11 +776,51 @@ public extension NavigationCoordinatable {
     /// had just ended, and the coordinator's records went on describing them, so every
     /// later pop was computed against screens that should no longer have existed.
     ///
+    /// "Everything" is every screen of every coordinator beneath this one (`ownedChildren`,
+    /// all the way down), not only the screens this coordinator opened itself: the outgoing
+    /// root's own screens are in the same navigation stack, and are no less the flow's.
+    ///
     /// Not animated. The root change is the visual event; animating the screens away as
     /// well interleaves two transitions to say one thing.
-    private func unwindForRootSwitch() {
-        host.reconcile()
-        host.unwind(keepingFirst: 0, animated: false)
+    ///
+    /// The order depends on whether anything beneath is in the middle of a transition:
+    ///
+    /// - **Nothing is.** The screens are closed through UIKit, deepest coordinator first;
+    ///   each host reports its `onDismiss` as its screens go (and so the cascade reaches
+    ///   the coordinators the screens held); then the slot is replaced. All inside the call.
+    /// - **Something is.** A screen cannot be removed while UIKit is still bringing it in.
+    ///   What the call itself owes is done inside it: every `onDismiss` runs and the books
+    ///   are emptied. Closing the screens through UIKit, replacing the slot and finishing
+    ///   the switch wait for the transition to end.
+    ///
+    /// Either way, once an animated switch is over the slot it left is emptied
+    /// (`CoordinatorNavigationViewController`), so the outgoing root can be released.
+    private func switchRoot(
+        to newItem: NavigationRootItem,
+        animation: Animation?,
+        transition: AnyTransition,
+        zOrder: RootLayer
+    ) {
+        // Binds the host to this coordinator, as asking for it always has.
+        _ = host
+        let hosts = NavigationHost.hosts(under: self)
+        for host in hosts.reversed() { host.reconcile() }
+
+        let closeAndReplace = { [self] in
+            // Deepest first: a coordinator's screens are above the screen that opened it.
+            for host in hosts.reversed() {
+                host.unwind(keepingFirst: 0, animated: false)
+            }
+            ensureRoot()
+            stack.root.updateItem(newItem, animation: animation, transition: transition, zOrder: zOrder)
+        }
+
+        guard hosts.contains(where: \.hasActiveTransition) else {
+            closeAndReplace()
+            return
+        }
+        teardownHost()
+        NavigationHost.afterTransitions(of: hosts, then: closeAndReplace)
     }
 
     /// Builds the root storage if no render has done it yet.
@@ -781,11 +844,9 @@ public extension NavigationCoordinatable {
         animation: Animation? = nil
     ) -> Output {
         let output: Output = _createRouteOutput(route, input: input)
-        unwindForRootSwitch()
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: output)
         let rootSwitch = self[keyPath: route].type
-        ensureRoot()
-        stack.root.updateItem(newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
+        switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
         return output
     }
 
@@ -795,11 +856,9 @@ public extension NavigationCoordinatable {
         animation: Animation? = nil
     ) -> Self {
         let output: Output = _createRouteOutput(route, input: input)
-        unwindForRootSwitch()
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: AnyView(output))
         let rootSwitch = self[keyPath: route].type
-        ensureRoot()
-        stack.root.updateItem(newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
+        switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
         return self
     }
 
@@ -809,11 +868,9 @@ public extension NavigationCoordinatable {
         animation: Animation? = nil
     ) -> Self {
         let output: Screen = _createRouteOutput(route, input: input)
-        unwindForRootSwitch()
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: output)
         let rootSwitch = self[keyPath: route].type
-        ensureRoot()
-        stack.root.updateItem(newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
+        switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
         return self
     }
 

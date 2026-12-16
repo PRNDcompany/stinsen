@@ -64,6 +64,21 @@ public class NavigationRoot: ObservableObject {
         }
     }
 
+    /// Empties the slot that is not active, once the switch away from it is over.
+    ///
+    /// An animated switch keeps the outgoing item in the other slot so it can be shown
+    /// leaving. Nothing takes it out afterwards, and the item holds its coordinator strongly,
+    /// so a coordinator that is no longer the root would stay alive until the next switch
+    /// happened to overwrite its slot.
+    func releaseInactiveSlot() {
+        guard slots.count == 2 else {
+            return
+        }
+        let index = 1 - activeSlotIndex
+        let empty = NavigationRootItem(route: .anonymous(), input: nil, child: AnyView(EmptyView()))
+        slots[index] = RootSlot(item: empty, transition: slots[index].transition, zIndex: slots[index].zIndex)
+    }
+
     private func prepareSlotIndex(for item: NavigationRootItem, transition: AnyTransition, zOrder: RootLayer) -> Int {
         let slotIndex = 1 - activeSlotIndex
         zIndex += zOrder == .front ? 1 : -1

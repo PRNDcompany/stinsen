@@ -176,6 +176,9 @@ final class NavigationHost {
     /// what knows when it is over — the screen going away is.
     private var transitionCompletion: (() -> Void)?
 
+    /// Work that asked to run once this host has no transition in flight. See `whenIdle`.
+    private var idleWaiters: [() -> Void] = []
+
     /// How long to wait for a transition to report completion before assuming it never
     /// will. A jammed queue is worse than a rough transition: nothing would ever be
     /// presented again, silently.
@@ -389,7 +392,13 @@ final class NavigationHost {
                 // A screen that was already off-screen gets no `viewDidDisappear` when it
                 // is finally removed, so the queue would otherwise sit here until the
                 // watchdog. Nothing animated, so the transition is over.
-                endTransitionOnDeparture(of: viewController)
+                //
+                // Unless the transition is this screen's own arrival: a screen that is not
+                // visible *yet* is on its way in, and taking its record off the books does
+                // not stop UIKit animating it. Its arrival ends the transition.
+                if transitionRecordID != record.id {
+                    endTransitionOnDeparture(of: viewController)
+                }
             }
             record.onDismiss?()
             record.child?.parent = nil
@@ -415,7 +424,8 @@ final class NavigationHost {
     /// A navigation coordinator comes first and is not asked for its children. It is also
     /// a `ChildCoordinatorExposing`, but answering it that way would skip emptying its own
     /// host and running its screens' `onDismiss`; `teardownHost()` does that and walks its
-    /// records' children itself.
+    /// `ownedChildren` itself: the coordinators its screens hold and the ones it shows as
+    /// its root.
     static func teardownHost(of object: AnyObject) {
         let instance = coordinatorInstance(object: object)
         if let navigation = instance as? any NavigationCoordinatable {
@@ -444,14 +454,12 @@ final class NavigationHost {
     /// anything.
     ///
     /// Follows the same two branches as `teardownHost(of:)` and for the same reason: a
-    /// navigation coordinator has a host and says who it holds through that host's records,
+    /// navigation coordinator has a host and says who it holds through its `ownedChildren`,
     /// anything else that holds coordinators says so through `ChildCoordinatorExposing`.
     static func hosts(under object: AnyObject) -> [NavigationHost] {
         let instance = coordinatorInstance(object: object)
         if let navigation = instance as? any NavigationCoordinatable {
-            let host = navigation.unboundHost
-            let held = host.childObjects + navigation.rootCoordinators
-            return [host] + held.flatMap { hosts(under: $0) }
+            return [navigation.unboundHost] + navigation.ownedChildren.flatMap { hosts(under: $0) }
         }
         if let exposing = instance as? ChildCoordinatorExposing {
             return exposing.childCoordinators.flatMap { hosts(under: $0) }
@@ -978,7 +986,53 @@ final class NavigationHost {
         transitionCompletion = nil
         completion?()
 
+        let waiters = idleWaiters
+        idleWaiters = []
+        waiters.forEach { $0() }
+
         presentPendingRecords()
+    }
+
+    /// Runs `action` when this host has no transition in flight: now if it has none, from
+    /// the end of the current one otherwise.
+    func whenIdle(_ action: @escaping () -> Void) {
+        guard transitionToken != nil else {
+            action()
+            return
+        }
+        idleWaiters.append(action)
+    }
+
+    /// The UIKit transition that is still running under this host's screens, if any.
+    ///
+    /// Not the same question as `hasActiveTransition`: the host counts a transition as over
+    /// when the screen it waited for has arrived, and UIKit goes on reporting the
+    /// navigation container as transitioning for a moment after that.
+    private var runningUIKitTransition: UIViewControllerTransitionCoordinator? {
+        base?.transitionCoordinator ?? base?.navigationController?.transitionCoordinator
+    }
+
+    /// Runs `action` once none of `hosts` has a transition in flight, and UIKit has finished
+    /// the ones it was running under them. Now when there is nothing to wait for.
+    ///
+    /// A hop of one run loop turn lies between the end of a host's transition and `action`:
+    /// the end is announced from inside the very appearance callback that completes the
+    /// transition, and a screen cannot be removed from inside the callback that says it
+    /// arrived.
+    static func afterTransitions(of hosts: [NavigationHost], then action: @escaping () -> Void) {
+        if let busy = hosts.first(where: \.hasActiveTransition) {
+            busy.whenIdle {
+                DispatchQueue.main.async { afterTransitions(of: hosts, then: action) }
+            }
+            return
+        }
+        if let running = hosts.lazy.compactMap(\.runningUIKitTransition).first {
+            running.animate(alongsideTransition: nil) { _ in
+                DispatchQueue.main.async { afterTransitions(of: hosts, then: action) }
+            }
+            return
+        }
+        action()
     }
 
     /// Promotes a record once there is something on screen for it to be live *as*.

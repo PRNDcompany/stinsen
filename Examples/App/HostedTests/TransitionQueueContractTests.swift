@@ -496,74 +496,80 @@ final class TransitionQueueContractTests: XCTestCase {
     // MARK: - 5. An animated root switch over a push in flight
 
     func testAnimatedRootSwitchDuringPush_waitsForThePush_thenReleasesTheOutgoingRoot() {
-        let log = EventLog("5.animatedRootSwitchDuringPush")
-        defer { finish(log) }
-        let shell = RootSwitchShell(log: log)
-        let rig = makeRig(shell)
-        let navigation = rig.navigation
-
-        // Nothing in this test may hold the outgoing coordinator after the switch: not a local,
-        // not a closure, not the shell (which keeps it weakly). Only the weak reference below
-        // is read, and only after the switch is over.
         weak var weakOutgoing: FlowCoordinator?
-        let screen = RecordingScreen("x", log: log)
-        do {
-            guard let outgoing = shell.outgoingChild else {
-                setup(false, "the shell never built its outgoing root coordinator")
-                return
+        // The scene runs in a pool of its own and the release is read outside it: an app drains
+        // a pool on every run loop turn, a test method only when it returns, so an object UIKit
+        // autoreleased while the switch ran would otherwise outlive the test body however long it waits.
+        autoreleasepool {
+            let log = EventLog("5.animatedRootSwitchDuringPush")
+            defer { finish(log) }
+            let shell = RootSwitchShell(log: log)
+            let rig = makeRig(shell)
+            let navigation = rig.navigation
+
+            // Nothing in this test may hold the outgoing coordinator after the switch: not a local,
+            // not a closure, not the shell (which keeps it weakly). Only the weak reference below
+            // is read, and only after the switch is over.
+            let screen = RecordingScreen("x", log: log)
+            do {
+                guard let outgoing = shell.outgoingChild else {
+                    setup(false, "the shell never built its outgoing root coordinator")
+                    return
+                }
+                weakOutgoing = outgoing
+                outgoing.route(.push, to: screen, id: "x", onDismiss: { log.add("x.onDismiss") })
             }
-            weakOutgoing = outgoing
-            outgoing.route(.push, to: screen, id: "x", onDismiss: { log.add("x.onDismiss") })
+            let shellContainer = navigation.viewControllers[0]
+
+            // What the shell's container shows at the moment the earlier push is over.
+            var outgoingRootShownWhenPushCompleted: Bool?
+            screen.onDidAppear = { [weak shellContainer] in
+                let shown = shellContainer?.children.contains { $0 is CoordinatorNavigationViewController<FlowCoordinator> } ?? false
+                outgoingRootShownWhenPushCompleted = shown
+                log.add("observe.outgoingRootShownWhenPushCompleted=\(shown)")
+            }
+
+            settle(until: { navigation.transitionCoordinator != nil || log.count("x.viewDidAppear") > 0 }, timeout: 1)
+            guard setup(navigation.transitionCoordinator != nil && log.count("x.viewDidAppear") == 0,
+                        "x's push is still animating when the root switch starts") else { return }
+
+            log.add("root.call")
+            shell.root(\.incoming, animation: .easeInOut)
+            log.add("root.returned")
+
+            settle(until: {
+                weakOutgoing == nil
+                    && log.count("x.viewDidAppear") >= 1
+                    && log.count("x.viewDidDisappear") >= 1
+                    && navigation.transitionCoordinator == nil
+            })
+            quietPeriod()
+
+            contract(log.count("x.onDismiss") == 1,
+                     "x reports onDismiss exactly once (saw \(log.count("x.onDismiss")))")
+            contract(log.happened("x.onDismiss", between: "root.call", and: "root.returned"),
+                     "x reports onDismiss inside the root switch call, not after the animations")
+            contract(log.count("x.viewDidAppear") == 1,
+                     "the push that was in flight reports its completion exactly once (saw \(log.count("x.viewDidAppear")))")
+            contract(outgoingRootShownWhenPushCompleted == true,
+                     "the outgoing root is still in place when the earlier push completes; the slot is replaced after it "
+                     + "(shown then: \(outgoingRootShownWhenPushCompleted.map { "\($0)" } ?? "push never completed"))")
+            if let appeared = log.first("x.viewDidAppear"), let disappeared = log.first("x.viewDidDisappear") {
+                contract(appeared < disappeared, "UIKit removes x after the earlier push completed, not during it")
+            } else {
+                contract(false, "x was removed by UIKit after its push completed (appear: \(log.count("x.viewDidAppear")), disappear: \(log.count("x.viewDidDisappear")))")
+            }
+            contract(!navigation.viewControllers.contains { $0 === screen },
+                     "x is no longer in UIKit's screen stack, found \(titles(navigation))")
+            contract(navigation.viewControllers.count == 1
+                     && navigation.viewControllers.first === shellContainer
+                     && shellContainer.children.count == 1
+                     && !(shellContainer.children[0] is CoordinatorNavigationViewController<FlowCoordinator>),
+                     "the incoming root is what the shell shows now (children: \(titles(shellContainer.children)))")
+
         }
-        let shellContainer = navigation.viewControllers[0]
-
-        // What the shell's container shows at the moment the earlier push is over.
-        var outgoingRootShownWhenPushCompleted: Bool?
-        screen.onDidAppear = { [weak shellContainer] in
-            let shown = shellContainer?.children.contains { $0 is CoordinatorNavigationViewController<FlowCoordinator> } ?? false
-            outgoingRootShownWhenPushCompleted = shown
-            log.add("observe.outgoingRootShownWhenPushCompleted=\(shown)")
-        }
-
-        settle(until: { navigation.transitionCoordinator != nil || log.count("x.viewDidAppear") > 0 }, timeout: 1)
-        guard setup(navigation.transitionCoordinator != nil && log.count("x.viewDidAppear") == 0,
-                    "x's push is still animating when the root switch starts") else { return }
-
-        log.add("root.call")
-        shell.root(\.incoming, animation: .easeInOut)
-        log.add("root.returned")
-
-        settle(until: {
-            weakOutgoing == nil
-                && log.count("x.viewDidAppear") >= 1
-                && log.count("x.viewDidDisappear") >= 1
-                && navigation.transitionCoordinator == nil
-        })
-        quietPeriod()
-
-        contract(log.count("x.onDismiss") == 1,
-                 "x reports onDismiss exactly once (saw \(log.count("x.onDismiss")))")
-        contract(log.happened("x.onDismiss", between: "root.call", and: "root.returned"),
-                 "x reports onDismiss inside the root switch call, not after the animations")
-        contract(log.count("x.viewDidAppear") == 1,
-                 "the push that was in flight reports its completion exactly once (saw \(log.count("x.viewDidAppear")))")
-        contract(outgoingRootShownWhenPushCompleted == true,
-                 "the outgoing root is still in place when the earlier push completes; the slot is replaced after it "
-                 + "(shown then: \(outgoingRootShownWhenPushCompleted.map { "\($0)" } ?? "push never completed"))")
-        if let appeared = log.first("x.viewDidAppear"), let disappeared = log.first("x.viewDidDisappear") {
-            contract(appeared < disappeared, "UIKit removes x after the earlier push completed, not during it")
-        } else {
-            contract(false, "x was removed by UIKit after its push completed (appear: \(log.count("x.viewDidAppear")), disappear: \(log.count("x.viewDidDisappear")))")
-        }
-        contract(!navigation.viewControllers.contains { $0 === screen },
-                 "x is no longer in UIKit's screen stack, found \(titles(navigation))")
-        contract(navigation.viewControllers.count == 1
-                 && navigation.viewControllers.first === shellContainer
-                 && shellContainer.children.count == 1
-                 && !(shellContainer.children[0] is CoordinatorNavigationViewController<FlowCoordinator>),
-                 "the incoming root is what the shell shows now (children: \(titles(shellContainer.children)))")
-        contract(weakOutgoing == nil,
-                 "the outgoing root coordinator is released once the switch is over")
+        settle(until: { weakOutgoing == nil }, timeout: 3)
+        contract(weakOutgoing == nil, "the outgoing root coordinator is released once the switch is over")
     }
 
     // MARK: - 6. A parent closes while a child coordinator's host is pushing
