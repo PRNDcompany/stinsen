@@ -587,6 +587,8 @@ final class NavigationHost {
         case unwindFinished
         /// A screen of this host (the anchor included) finished appearing.
         case screenAppeared
+        /// The UIKit transition `present(at:)` found busy reported its end.
+        case transitionCoordinatorEnded
     }
 
     #if DEBUG
@@ -595,6 +597,25 @@ final class NavigationHost {
     static var wakeStats: [WakeReason: (wakes: Int, progressed: Int)] = [:]
 
     static func resetWakeStats() { wakeStats = [:] }
+
+    /// What `present(at:)` did about a busy context, by outcome. Counted and read only.
+    enum BusySignal: String, CaseIterable {
+        /// A completion was put on the coordinator that made the context busy.
+        case hooked
+        /// The context was busy under a coordinator that already carries one.
+        case alreadyHooked
+        /// Busy, but no `transitionCoordinator` to ride (`isBeingPresented`, `isBeingDismissed`, ...):
+        /// the retry timer is the only thing waiting.
+        case noCoordinator
+        /// The coordinator would not take a completion; the retry timer is the only thing waiting.
+        case animateRefused
+        /// A hooked completion ran and woke the queue.
+        case fired
+    }
+
+    static var busySignalStats: [BusySignal: Int] = [:]
+
+    static func resetBusySignalStats() { busySignalStats = [:] }
     #endif
 
     /// The one place the pending pass is asked to run again. Runs it right away, in the
@@ -701,6 +722,54 @@ final class NavigationHost {
         }
     }
 
+    /// The coordinator the busy context was found busy under, already carrying our completion.
+    /// Weak and by identity: a new transition has a new coordinator and gets its own hook.
+    private weak var hookedCoordinator: AnyObject?
+
+    /// Asks the transition that made the context busy to wake the queue when it ends, so the
+    /// route goes up at that moment rather than at the next tick of the retry clock. The clock
+    /// stays: it covers a busy with no coordinator to ride and a coordinator that refuses.
+    private func wakeWhenBusyContextSettles() {
+        guard let base else { return }
+        // The same context `resolveContext()` judged busy, read the same way `isTransitioning`
+        // reads it: through `transitionCoordinator`, which reaches up to the ancestor running it.
+        let context = ScreenChain.walk(from: base).last ?? base
+        guard let coordinator = context.transitionCoordinator else {
+            #if DEBUG
+            Self.busySignalStats[.noCoordinator, default: 0] += 1
+            #endif
+            return
+        }
+        if let hooked = hookedCoordinator, hooked === coordinator {
+            #if DEBUG
+            Self.busySignalStats[.alreadyHooked, default: 0] += 1
+            #endif
+            return
+        }
+        let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            // A turn later, for the reason `afterUIKitSettles` gives: the completion runs inside
+            // UIKit's own callback, where the coordinator still reads as running and a screen
+            // must not be put up. By the next turn `resolveContext()` sees the settled state.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                #if DEBUG
+                Self.busySignalStats[.fired, default: 0] += 1
+                #endif
+                self.wake(.transitionCoordinatorEnded)
+            }
+        }
+        if queued {
+            hookedCoordinator = coordinator
+            #if DEBUG
+            Self.busySignalStats[.hooked, default: 0] += 1
+            #endif
+        } else {
+            #if DEBUG
+            Self.busySignalStats[.animateRefused, default: 0] += 1
+            #endif
+        }
+    }
+
     @discardableResult
     private func present(at index: Int) -> Bool {
         let context: UIViewController
@@ -712,6 +781,7 @@ final class NavigationHost {
             #if DEBUG
             retrySite = .presentBusy
             #endif
+            wakeWhenBusyContextSettles()
             scheduleRetry()
             return false
         case .unavailable:
