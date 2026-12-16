@@ -199,6 +199,144 @@ final class R1DoubleCloseTests: XCTestCase {
         run(name: "popToRoot_settled", moment: .settled, toRoot: true)
     }
 
+    // MARK: - Close asked for again from other places
+
+    /// root + x; `popLast(a1)` whose own closure asks `popLast(a2)`.
+    ///
+    /// The earlier close ends before a1 is called, so a2 is asked after the end: the stack is empty from
+    /// the start, and a2 runs once, after the call returns (same as the settled case). Order a1, a2.
+    func testPopLast_againFromInsideTheFirstAction_runsOnce() {
+        let (coordinator, nav, host) = makeHosted()
+        var xDismissed = 0
+        coordinator.route(.push, to: R1dScreen("x"), onDismiss: { xDismissed += 1 })
+        settle(until: { nav.viewControllers.count == 2 && quiet(nav, host) })
+        guard nav.viewControllers.count == 2, quiet(nav, host) else {
+            XCTFail("[setup] x is not on the stack and still: \(titles(nav))")
+            return
+        }
+
+        var order: [String] = []
+        var a2ReturnedFirst = false
+        coordinator.popLast {
+            order.append("a1")
+            coordinator.popLast { order.append("a2") }
+            a2ReturnedFirst = order == ["a1"]
+        }
+        settle(until: { order.count >= 1 && nav.viewControllers.count == 1 && quiet(nav, host) })
+        drainTurns()
+
+        let stack = titles(nav)
+        let json: [String: Any] = [
+            "name": "popLast_fromInsideA1", "order": order, "stack": stack, "onDismiss": xDismissed,
+            "a2ReturnedFirst": a2ReturnedFirst,
+            "failures": coordinator.failures.map { "\($0.route): \($0.reason)" }, "misuse": misuse,
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+        print("R1DOUBLE \(String(data: data, encoding: .utf8)!)")
+
+        XCTAssertEqual(order, ["a1", "a2"], "a1 once, then a2 once")
+        XCTAssertTrue(a2ReturnedFirst, "a2 does not run before the call that asked for it has returned")
+        XCTAssertEqual(stack, ["root"], "only the root is left")
+        XCTAssertEqual(xDismissed, 1, "x's onDismiss runs once")
+        XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
+        XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
+    }
+
+    /// The host is still bringing x up (`route(.push)` just returned, x has not arrived):
+    /// `popLast(a1); popLast(a2)`.
+    ///
+    /// Both calls mean "close x", and x is one screen, so D reads it as the other two-in-a-row cases do:
+    /// a1 1, a2 0, x's onDismiss 1, only the root is left. The first call waits for the arrival
+    /// (`closeWhenIdle`) and has already taken x's record out of the books.
+    func testPopLast_twice_whileTheHostIsStillBringingAScreenUp() {
+        let (coordinator, nav, host) = makeHosted()
+        var xDismissed = 0
+        coordinator.route(.push, to: R1dScreen("x"), onDismiss: { xDismissed += 1 })
+        guard host.hasActiveTransition, nav.viewControllers.count < 3 else {
+            XCTFail("[setup] the host is not bringing x up: transition \(host.hasActiveTransition)")
+            return
+        }
+
+        var a1 = 0
+        var a2 = 0
+        coordinator.popLast { a1 += 1 }
+        coordinator.popLast { a2 += 1 }
+        settle(until: { a1 > 0 && nav.viewControllers.count == 1 && quiet(nav, host) })
+        drainTurns()
+
+        let stack = titles(nav)
+        let json: [String: Any] = [
+            "name": "popLast_whileArriving", "a1": a1, "a2": a2, "stack": stack, "onDismiss": xDismissed,
+            "failures": coordinator.failures.map { "\($0.route): \($0.reason)" }, "misuse": misuse,
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+        print("R1DOUBLE \(String(data: data, encoding: .utf8)!)")
+
+        XCTAssertEqual(a1, 1, "a1 runs once")
+        XCTAssertEqual(a2, 0, "a2: the first call is already closing the one screen there is")
+        XCTAssertEqual(stack, ["root"], "only the root is left")
+        XCTAssertEqual(xDismissed, 1, "x's onDismiss runs once")
+        XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
+        XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
+    }
+
+    /// root + x; `popLast(a1)` is under way, then `route(.push, y)`, then `popLast(a2)`.
+    ///
+    /// y is a screen the first close did not take, so a2 has something of its own to close: it closes y,
+    /// once, y's onDismiss runs once, and only the root is left.
+    func testPopLast_afterANewRouteArrivedDuringAClose_closesTheNewScreenOnce() {
+        let (coordinator, nav, host) = makeHosted()
+        var xDismissed = 0
+        var yDismissed = 0
+        coordinator.route(.push, to: R1dScreen("x"), onDismiss: { xDismissed += 1 })
+        settle(until: { nav.viewControllers.count == 2 && quiet(nav, host) })
+        guard nav.viewControllers.count == 2, quiet(nav, host) else {
+            XCTFail("[setup] x is not on the stack and still: \(titles(nav))")
+            return
+        }
+
+        var a1 = 0
+        var a2 = 0
+        coordinator.popLast { a1 += 1 }
+        coordinator.route(.push, to: R1dScreen("y"), onDismiss: { yDismissed += 1 })
+        coordinator.popLast { a2 += 1 }
+        settle(until: { a1 > 0 && a2 > 0 && nav.viewControllers.count == 1 && quiet(nav, host) })
+        drainTurns()
+
+        let stack = titles(nav)
+        let json: [String: Any] = [
+            "name": "popLast_newRouteDuringClose", "a1": a1, "a2": a2, "stack": stack,
+            "onDismiss": xDismissed, "onDismissY": yDismissed,
+            "failures": coordinator.failures.map { "\($0.route): \($0.reason)" }, "misuse": misuse,
+        ]
+        let data = try! JSONSerialization.data(withJSONObject: json, options: [.sortedKeys])
+        print("R1DOUBLE \(String(data: data, encoding: .utf8)!)")
+
+        XCTAssertEqual(a1, 1, "a1 runs once")
+        XCTAssertEqual(a2, 1, "a2 closes y, once")
+        XCTAssertEqual(stack, ["root"], "only the root is left")
+        XCTAssertEqual(xDismissed, 1, "x's onDismiss runs once")
+        XCTAssertEqual(yDismissed, 1, "y's onDismiss runs once")
+        XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
+        XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
+    }
+
+    private func makeHosted() -> (R1dCoordinator, UINavigationController, NavigationHost) {
+        let coordinator = R1dCoordinator()
+        let nav = coordinator.navigationController()
+        let window = AppHostWindow.make()
+        window.rootViewController = nav
+        window.makeKeyAndVisible()
+        nav.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        self.window = window
+        let host = coordinator.host
+        DeferredMisuseReportLifetime.register(host)
+        hosts.append(host)
+        settle(until: { nav.viewControllers.first?.viewIfLoaded?.window != nil })
+        return (coordinator, nav, host)
+    }
+
     // MARK: - Scenario
 
     private func run(name: String, moment: Moment, toRoot: Bool) {
