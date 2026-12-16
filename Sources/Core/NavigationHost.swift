@@ -198,6 +198,46 @@ final class NavigationHost {
     private var retryScheduled = false
     private var retryDeadline: Date?
 
+    #if DEBUG
+    /// Which of the three places that ask `scheduleRetry()` a retry belongs to. Measurement only.
+    enum PollSite: String, CaseIterable {
+        /// `present(at:)` found the context busy.
+        case presentBusy
+        /// `unwind`, the pop whose departing screen this host does not observe.
+        case unwindUnobserved
+        /// `closeWhenIdle`, the same case after the wait.
+        case closeWhenIdleUnobserved
+    }
+
+    /// Per call site: how many retries were actually put on the clock (`scheduled`), and how many
+    /// of those found the pending pass bringing at least one record up (`progressed`). Counted
+    /// and read only; nothing in the host looks at it.
+    static var pollingStats: [PollSite: (scheduled: Int, progressed: Int)] = [:]
+
+    static func resetPollingStats() { pollingStats = [:] }
+
+    /// Written by each call site just before `scheduleRetry()`.
+    private var retrySite: PollSite = .presentBusy
+
+    /// How many records `present(at:)` has handed to a presentation, ever. A retry progressed
+    /// when this moved across its pending pass.
+    private var presentedRecordCount = 0
+
+    /// What `resolveContext()` says now, as a word a test can read.
+    var debugContextState: String {
+        switch resolveContext() {
+        case .ready: return "ready"
+        case .busy: return "busy"
+        case .unavailable: return "unavailable"
+        }
+    }
+
+    var debugPendingRecordCount: Int { routeRecords.filter { $0.state == .pending }.count }
+
+    /// Whether a retry is on the clock right now.
+    var debugRetryScheduled: Bool { retryScheduled }
+    #endif
+
     init() {}
 
     // MARK: - Binding
@@ -596,10 +636,22 @@ final class NavigationHost {
         }
         guard !retryScheduled else { return }
         retryScheduled = true
+        #if DEBUG
+        let site = retrySite
+        Self.pollingStats[site, default: (scheduled: 0, progressed: 0)].scheduled += 1
+        #endif
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryInterval) { [weak self] in
             guard let self else { return }
             self.retryScheduled = false
+            #if DEBUG
+            let presentedBefore = self.presentedRecordCount
+            #endif
             self.presentPendingRecords()
+            #if DEBUG
+            if self.presentedRecordCount > presentedBefore {
+                Self.pollingStats[site, default: (scheduled: 0, progressed: 0)].progressed += 1
+            }
+            #endif
         }
     }
 
@@ -611,6 +663,9 @@ final class NavigationHost {
             retryDeadline = nil
             context = resolved
         case .busy:
+            #if DEBUG
+            retrySite = .presentBusy
+            #endif
             scheduleRetry()
             return false
         case .unavailable:
@@ -698,6 +753,9 @@ final class NavigationHost {
             routeRecords[index].viewController = nil
             return false
         }
+        #if DEBUG
+        presentedRecordCount += 1
+        #endif
 
         if let push {
             guard push(viewController) else {
@@ -1230,6 +1288,9 @@ final class NavigationHost {
             // to present" and is not retried. Nothing of ours is on that screen to wake the
             // queue, so ask again shortly. Bounded like every retry.
             if !isObserved, routeRecords.contains(where: { $0.state == .pending }) {
+                #if DEBUG
+                retrySite = .unwindUnobserved
+                #endif
                 scheduleRetry()
             }
             return
@@ -1285,6 +1346,9 @@ final class NavigationHost {
                 completion?()
                 if let hold { self.endTransition(hold) }
                 if !isObserved, self.routeRecords.contains(where: { $0.state == .pending }) {
+                    #if DEBUG
+                    self.retrySite = .closeWhenIdleUnobserved
+                    #endif
                     self.scheduleRetry()
                 }
             }
