@@ -836,7 +836,10 @@ public extension NavigationCoordinatable {
         input: Input? = nil,
         animation: Animation? = nil
     ) -> Output {
-        let output: Output = _createRouteOutput(route, input: input)
+        // Returns `Output`, so there is nothing to hand back when the input is missing.
+        guard let output: Output = _createRouteOutput(route, input: input) else {
+            fatalError("Stinsen: \(type(of: self)) cannot root a route that needs an input without one")
+        }
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: output)
         let rootSwitch = self[keyPath: route].type
         switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
@@ -848,7 +851,7 @@ public extension NavigationCoordinatable {
         input: Input? = nil,
         animation: Animation? = nil
     ) -> Self {
-        let output: Output = _createRouteOutput(route, input: input)
+        guard let output: Output = _createRouteOutput(route, input: input) else { return self }
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: AnyView(output))
         let rootSwitch = self[keyPath: route].type
         switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
@@ -860,7 +863,7 @@ public extension NavigationCoordinatable {
         input: Input? = nil,
         animation: Animation? = nil
     ) -> Self {
-        let output: Screen = _createRouteOutput(route, input: input)
+        guard let output: Screen = _createRouteOutput(route, input: input) else { return self }
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: output)
         let rootSwitch = self[keyPath: route].type
         switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
@@ -868,15 +871,20 @@ public extension NavigationCoordinatable {
     }
 
     /// Creates a route output by invoking the transition's closure with the given input.
+    ///
+    /// A route that needs an input, chosen without one, is a programmer error that compiles.
+    /// It is reported and nothing is built, rather than trapping on the cast.
     private func _createRouteOutput<U: RouteType, Input, Output: ViewPresentable>(
         _ route: KeyPath<Self, Transition<Self, U, Input, Output>>,
         input: Input?
-    ) -> Output {
+    ) -> Output? {
         if let input = input {
             return self[keyPath: route].closure(self)(input)
-        } else {
-            return self[keyPath: route].closure(self)(() as! Input)
+        } else if let none = () as? Input {
+            return self[keyPath: route].closure(self)(none)
         }
+        PresentationMisuse.report("Stinsen: \(type(of: self)) was asked to root \(route), which needs an input, without one. Nothing was changed.")
+        return nil
     }
     
     /// Returns the active root's child if the given route is the one currently rooted.
