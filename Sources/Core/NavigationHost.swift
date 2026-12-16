@@ -610,6 +610,8 @@ final class NavigationHost {
         case screenAppeared
         /// The UIKit transition `present(at:)` found busy reported its end.
         case transitionCoordinatorEnded
+        /// A turn after `present(at:)` found the context busy with no transition coordinator to ride.
+        case busyContextRechecked
     }
 
     #if DEBUG
@@ -726,6 +728,9 @@ final class NavigationHost {
     /// The deadline `armBusyDeadline()` has a check on, so each deadline gets one check.
     private var busyDeadlineArmed: Date?
 
+    /// The deadline a no-coordinator busy has already been given its one wake for.
+    private var noCoordinatorWakeEpisode: Date?
+
     /// Tries again shortly, for as long as the only obstacle is a transition in flight.
     ///
     /// Only the two unwind call sites (`unwindUnobserved`, `closeWhenIdleUnobserved`) use it
@@ -772,7 +777,8 @@ final class NavigationHost {
 
     /// Asks the transition that made the context busy to wake the queue when it ends, so the
     /// route goes up at that moment. There is no retry clock behind it: a busy with no
-    /// coordinator to ride, or a coordinator that refuses, is left to `armBusyDeadline()`.
+    /// coordinator to ride gets one look a turn later, and a coordinator that refuses is left to
+    /// `armBusyDeadline()`.
     private func wakeWhenBusyContextSettles() {
         guard let base else { return }
         // The same context `resolveContext()` judged busy, read the same way `isTransitioning`
@@ -781,16 +787,23 @@ final class NavigationHost {
         guard let coordinator = context.transitionCoordinator else {
             // Busy with no coordinator: a screen mid presentation or dismissal that UIKit gave no
             // coordinator for. When it ends UIKit sends that screen its appearance callbacks, and
-            // for a screen this host observes (its base, its own records) the probe hears them and
+            // for a screen this host observes (its base, its own records) the host hears them and
             // wakes the queue (`screenLifecycleDidObserve(.didAppear)` -> `wake(.screenAppeared)`).
-            // A screen the host does not observe (one the app pushed itself) has no such wake, so
-            // only the one give-up check in `armBusyDeadline()` covers it; no polling.
-            // Not seen in measurement (busySignalStats[.noCoordinator] = 0 across the hosted
-            // suites, R1.3). Remove this fallback when R1.6 moves arrival off the probe and wakes
-            // on such a screen's appearance directly (R1.6 acceptance).
+            // A screen the host does not observe (one the app pushed itself into a navigation
+            // controller this host does not own) has no such wake. For that one, the queue is looked
+            // at once, a turn later, and the give-up check in `armBusyDeadline()` covers the rest.
+            // Approximation: one look a turn later catches a busy that is over by then; one that lasts
+            // longer (a real presentation's `isBeingPresented` was measured at ~0.2s) is left to the
+            // give-up check. Not seen in measurement (busySignalStats[.noCoordinator] = 0 across the
+            // hosted suites, R1.3). Remove when the appearance of such a screen can be heard directly.
+            // Once per busy episode, not per turn (the episode is the standing deadline), so this is
+            // no poll: the wake that finds the context still busy comes back here and stops.
             #if DEBUG
             Self.busySignalStats[.noCoordinator, default: 0] += 1
             #endif
+            guard noCoordinatorWakeEpisode != retryDeadline else { return }
+            noCoordinatorWakeEpisode = retryDeadline
+            DispatchQueue.main.async { [weak self] in self?.wake(.busyContextRechecked) }
             return
         }
         if let hooked = hookedCoordinator, hooked === coordinator {
@@ -832,8 +845,9 @@ final class NavigationHost {
             retryDeadline = nil
             context = resolved
         case .busy:
-            wakeWhenBusyContextSettles()
+            // The deadline first: `wakeWhenBusyContextSettles()` reads it to tell one busy from the next.
             armBusyDeadline()
+            wakeWhenBusyContextSettles()
             return false
         case .unavailable:
             // Nothing on screen to present from. The anchor appearing is the wake-up —
