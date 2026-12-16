@@ -46,7 +46,9 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     ///   neither a screen to close nor a parent. DEBUG stops and release logs; whether `action`
     ///   runs is whatever the code does today.
     /// - Closing a child of a `TabCoordinatable`: nothing is closed and `action` does not run
-    ///   today, and that may change.
+    ///   today, and that may change. A tab does not make itself its children's `parent` (it did
+    ///   not in 2.x either), so a tab child that closes itself takes the "no parent" path above
+    ///   unless the app set that parent.
     /// - A coordinator or host that is released before the transition ends: `action` does not
     ///   run today.
     /// - Whether `action` runs before the call returns. It does when there is nothing to close
