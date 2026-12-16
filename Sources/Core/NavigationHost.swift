@@ -161,6 +161,13 @@ final class NavigationHost {
 
     var hasActiveTransition: Bool { transitionToken != nil }
 
+    /// Closes `unwind` took screens for whose completion has not run yet. Only a count: which
+    /// screens they took is not kept, so `popLast` / `popToRoot` can tell "nothing left, the
+    /// earlier close has them" (books empty while this is above 0) from "nothing from the start".
+    private var closesUnderWay = 0
+
+    var hasCloseUnderWay: Bool { closesUnderWay > 0 }
+
     /// The screen whose arrival ends the current transition.
     private weak var transitionScreen: UIViewController?
 
@@ -1392,6 +1399,22 @@ final class NavigationHost {
         let keep = max(0, count)
         let removed = Array(current[keep...])
 
+        // A close that takes screens is under way until its completion is called, and that is
+        // lowered before the caller's own closure runs, so a close asked for from inside it is
+        // after the end. Wrapped here once, whichever path below ends up calling it.
+        var finish = completion
+        if !removed.isEmpty {
+            closesUnderWay += 1
+            let caller = completion
+            var ended = false
+            finish = { [weak self] in
+                guard !ended else { return }
+                ended = true
+                self?.closesUnderWay -= 1
+                caller?()
+            }
+        }
+
         // Only what was recorded is dropped from the books and reported: a screen this
         // coordinator did not open has no `onDismiss` and no child to tell.
         let removedIDs = Set(removed.map(\.id))
@@ -1405,7 +1428,7 @@ final class NavigationHost {
         // token, and with it the completion of the route that was still arriving.
         if transitionToken != nil {
             release(recorded)
-            closeWhenIdle(removed: removed, downTo: target, animated: animated, completion: completion)
+            closeWhenIdle(removed: removed, downTo: target, animated: animated, completion: finish)
             return
         }
 
@@ -1449,13 +1472,13 @@ final class NavigationHost {
                 }
                 return nil
             }
-            if let completion, uikitBusy || running() != nil {
-                Self.afterSettles(watching: running, then: completion)
-            } else if let completion {
+            if let finish, uikitBusy || running() != nil {
+                Self.afterSettles(watching: running, then: finish)
+            } else if let finish {
                 // A turn later, not before the call returns. The retry below is asked again
                 // after it, since a route the completion records is not there to be seen yet.
                 DispatchQueue.main.async { [weak self] in
-                    completion()
+                    finish()
                     self?.retryIfUnobservedRouteIsPending(isObserved: isObserved)
                 }
             }
@@ -1469,7 +1492,7 @@ final class NavigationHost {
             return
         }
 
-        beginTransition(endingWhen: departing, completion: completion)
+        beginTransition(endingWhen: departing, completion: finish)
         performTeardown(of: removed, downTo: target, animated: animated)
 
         release(recorded)
