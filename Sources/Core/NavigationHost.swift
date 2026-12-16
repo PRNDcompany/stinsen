@@ -484,6 +484,20 @@ final class NavigationHost {
         return navigation.rootCoordinators.flatMap { Self.hosts(under: $0) }
     }
 
+    /// Whether `screen` is one this host put up: its base, or a screen its records name, or a
+    /// screen holding one of those (a wrapper carries the screen inside it).
+    ///
+    /// Answered from the books alone, never from whether a lifecycle probe is attached, so a
+    /// screen whose probe an app removed still has an owner. Both references are weak, and
+    /// `teardown()` and the reconcile that drops a record clear the entry.
+    func shows(_ screen: UIViewController) -> Bool {
+        let kept: [UIViewController?] = [base] + routeRecords.map(\.viewController)
+        return kept.contains { candidate in
+            guard let candidate else { return false }
+            return candidate === screen || candidate.isContained(in: screen)
+        }
+    }
+
     /// The coordinators this host's routes hold, as objects. Read without side effects.
     var childObjects: [AnyObject] {
         routeRecords.compactMap(\.childObject)

@@ -122,10 +122,10 @@ enum ScreenChain {
     ///   `viewController()`, say). It is not this coordinator's to close with a route
     ///   beneath it, so it is a place like any other stranger.
     ///
-    /// `flows[index]` is the hosts that watch the screens of the flow `owners[index]` opened:
+    /// `flows[index]` is the hosts that keep the screens of the flow `owners[index]` opened:
     /// the child coordinator's own and those of every coordinator beneath it. A screen is a
-    /// flow's when one of those hosts is the one watching it, and only the flows of owners
-    /// already placed count — a flow's screens come after the route that opened it.
+    /// flow's when one of those hosts has it on its books (`NavigationHost.shows`), and only
+    /// the flows of owners already placed count — a flow's screens come after the route that opened it.
     ///
     /// `contentHosts` is the same for what is the coordinator's own content rather than
     /// something it opened: a coordinator that is its root. Its screens are there from the
@@ -150,7 +150,7 @@ enum ScreenChain {
                 }
                 continue
             }
-            if screen.isContained(in: base) || screen.isObserved(byAnyOf: flowHosts) { continue }
+            if screen.isContained(in: base) || flowHosts.contains(where: { $0.shows(screen) }) { continue }
             // Inside a foreign screen that holds a navigation controller of its own (a
             // sheet around a `NavigationStack`): the walk reports the screen and what is
             // inside it, which is one place to go back through, not two.
@@ -196,21 +196,6 @@ extension UIViewController {
             current = candidate.parent
         }
         return false
-    }
-
-    /// Whether one of `hosts` is watching this screen, or a screen inside it.
-    ///
-    /// Asked of who receives the screen's lifecycle, not of what kind of screen it is: a
-    /// lifecycle probe is a child view controller of the screen it watches, and a
-    /// library-owned container reports for itself, and either says *which* host it reports
-    /// to. Searched through descendants because a wrapped screen carries its probe on the
-    /// screen inside the wrapper.
-    func isObserved(byAnyOf hosts: [NavigationHost]) -> Bool {
-        guard !hosts.isEmpty else { return false }
-        if hosts.contains(where: { ScreenLifecycleAttachment.attached(to: self, receiver: $0) != nil }) {
-            return true
-        }
-        return children.contains { $0.isObserved(byAnyOf: hosts) }
     }
 
     /// The ancestor (or self) that sits directly in `navigationController.viewControllers`.
