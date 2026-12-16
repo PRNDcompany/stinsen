@@ -242,13 +242,13 @@ private final class TabRig {
     }
 }
 
-/// The window the DEBUG leak detector presents its alert from.
+/// The window the coordinator under test of test 3 is put in.
 ///
-/// `CoordinatorMemoryLeakDetector` looks for `connectedScenes.first`'s `windows.first` and
-/// presents on the top of that window's root. So the coordinator under test has to be inside
-/// exactly that window, or the alert goes over some other screen and the scenario is not the
-/// one it is meant to be. The scene's own first window is borrowed when it has one (its root
-/// is put back on close), and one is made on the scene when it has none.
+/// `CoordinatorMemoryLeakDetector` shows its alert in a window of its own, above the app's windows
+/// and not key, so where the coordinator sits does not decide where the alert goes. The scene's own
+/// first window is still borrowed when it has one (its root is put back on close), so that the
+/// coordinator is on the app's own screens as it is in the app, and one is made on the scene when
+/// it has none. The alert is looked for in the scene's other windows.
 @MainActor
 private final class LeakRig<Root: NavigationCoordinatable> {
     let coordinator: Root
@@ -315,6 +315,7 @@ final class Q16MiscHoleTests: XCTestCase {
     override func tearDown() {
         closers.forEach { $0() }
         closers = []
+        removeLeakAlertWindows()
         retained = []
         PresentationMisuse.assertHandler = originalHandler
         PresentationMisuse.observer = originalObserver
@@ -379,6 +380,28 @@ final class Q16MiscHoleTests: XCTestCase {
         var top = controller
         while let presented = top.presentedViewController { top = presented }
         return top
+    }
+
+    /// The leak detector's window: the alert on top of the chain of a window of the scene other than `app`.
+    private func leakAlertWindow(besides app: UIWindow) -> (window: UIWindow, alert: UIAlertController)? {
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows where window !== app {
+                if let root = window.rootViewController, let alert = topmostPresented(from: root) as? UIAlertController {
+                    return (window, alert)
+                }
+            }
+        }
+        return nil
+    }
+
+    /// The detector keeps its window for the next alert; none is left showing, or holding an alert, for the next test.
+    private func removeLeakAlertWindows() {
+        for scene in UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }) {
+            for window in scene.windows where window.windowLevel == .alert + 1 {
+                window.rootViewController?.presentedViewController?.dismiss(animated: false)
+                window.isHidden = true
+            }
+        }
     }
 
     // MARK: - 1. A root that needs an input is chosen without one
@@ -568,9 +591,14 @@ final class Q16MiscHoleTests: XCTestCase {
         retained.append(leaker)
         leaker.trackForMemoryLeak()
         log.add("leak.tracked")
-        // The detector presents it on a timer of its own (about 2.5 s), with no signal to hook.
-        awaitObserved("the leak alert is presented", timeout: 5) { self.topmostPresented(from: rig.navigation) is UIAlertController }
-        guard let alert = topmostPresented(from: rig.navigation) as? UIAlertController else { return nil }
+        // The detector presents it on a timer of its own (about 2.5 s), with no signal to hook, in a window of its own.
+        awaitObserved("the leak alert is presented in a window other than the app's", timeout: 5) {
+            self.leakAlertWindow(besides: rig.window) != nil
+        }
+        guard let alert = leakAlertWindow(besides: rig.window)?.alert else { return nil }
+        guard setup(!(topmostPresented(from: rig.navigation) is UIAlertController),
+                    "the alert is not in the app's own presentation chain (presented on top of the app's navigation controller: "
+                    + "\(String(describing: type(of: topmostPresented(from: rig.navigation)))))") else { return nil }
         awaitObserved("the alert is in the window and no longer being presented", timeout: 3) { alert.viewIfLoaded?.window != nil && !alert.isBeingPresented }
         log.add("alert.visible")
         return alert
@@ -587,9 +615,9 @@ final class Q16MiscHoleTests: XCTestCase {
         let navigation = rig.navigation
         guard setup(navigation.viewControllers.count == 1, "the shell is the only screen: \(titles(navigation))") else { return }
         guard let alert = raiseLeakAlert(over: rig, log: log) else {
-            setup(false, "the leak alert came up over the coordinator's navigation controller "
-                  + "(DEBUG build; the scene's first window is the one that holds it). "
-                  + "Presented on top: \(String(describing: type(of: topmostPresented(from: navigation))))")
+            setup(false, "the leak alert came up in a window of its own, apart from the coordinator's navigation controller "
+                  + "(DEBUG build). Presented on top of the navigation controller: "
+                  + "\(String(describing: type(of: topmostPresented(from: navigation))))")
             return
         }
         guard setup(alert.presentingViewController != nil, "the alert is presented") else { return }
@@ -621,9 +649,9 @@ final class Q16MiscHoleTests: XCTestCase {
         }
         let navigation = rig.navigation
         guard let alert = raiseLeakAlert(over: rig, log: log) else {
-            setup(false, "the leak alert came up over the coordinator's navigation controller "
-                  + "(DEBUG build; the scene's first window is the one that holds it). "
-                  + "Presented on top: \(String(describing: type(of: topmostPresented(from: navigation))))")
+            setup(false, "the leak alert came up in a window of its own, apart from the coordinator's navigation controller "
+                  + "(DEBUG build). Presented on top of the navigation controller: "
+                  + "\(String(describing: type(of: topmostPresented(from: navigation))))")
             return
         }
 
