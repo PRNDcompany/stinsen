@@ -203,7 +203,7 @@ enum Await {
     ) async -> Bool {
         let state = AwaitState()
         let finished = await suspendAwaiting(timeout: timeout) { resume in
-            func arm() {
+            @MainActor func arm() {
                 NavigationHost.afterTransitions(of: hosts) {
                     guard !state.finished else { return }
                     if condition() {
