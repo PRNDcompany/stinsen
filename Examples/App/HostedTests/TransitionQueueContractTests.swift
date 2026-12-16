@@ -356,6 +356,9 @@ final class TransitionQueueContractTests: XCTestCase {
                     "the child's push is still animating when it closes (\(observation))") else { return }
 
         var stackAtCompletion: [UIViewController] = []
+        #if DEBUG
+        let watchdogBefore = NavigationHost.watchdogStats.values.reduce(0, +)
+        #endif
         log.add("close.call")
         child.dismissCoordinator {
             stackAtCompletion = navigation.viewControllers
@@ -392,6 +395,12 @@ final class TransitionQueueContractTests: XCTestCase {
             contract(!stackAtCompletion.contains { $0 === childContainer } && !stackAtCompletion.contains { $0 === screen },
                      "UIKit has finished removing the screens when the completion runs (stack then: \(titles(stackAtCompletion)))")
         }
+        // In this scenario the close completion has only ever come from the host's watchdog (since Q1): time
+        // standing in for UIKit's signal, a hole in R1. Red until that is fixed (DRI 2026-12-17).
+        #if DEBUG
+        contract(NavigationHost.watchdogStats.values.reduce(0, +) == watchdogBefore,
+                 "the close completes on UIKit's signal, not on the host's 3 s watchdog")
+        #endif
     }
 
     // MARK: - 2. popLast while the same coordinator's route is animating

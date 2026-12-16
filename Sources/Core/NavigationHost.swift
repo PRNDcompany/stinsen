@@ -655,6 +655,12 @@ final class NavigationHost {
 
     static func resetWaitStats() { waitStats = [:] }
 
+    /// Times the transition watchdog fired on a live token: `failedAbsent` (the screen never arrived) or
+    /// `released` (the queue was freed by time, not by a signal). Counted and read only.
+    static var watchdogStats: [String: Int] = [:]
+
+    static func resetWatchdogStats() { watchdogStats = [:] }
+
     /// What `present(at:)` did about a busy context, by outcome. Counted and read only.
     enum BusySignal: String, CaseIterable {
         /// A completion was put on the coordinator that made the context busy.
@@ -1185,8 +1191,14 @@ final class NavigationHost {
             guard let self, self.transitionToken == token else { return }
             // The safety net, and not by itself a verdict: a screen that is on screen
             // arrived, whoever failed to say so, and only one that is not is a failure.
-            if self.failIfStillAbsent() { return }
+            if self.failIfStillAbsent() {
+                #if DEBUG
+                Self.watchdogStats["failedAbsent", default: 0] += 1
+                #endif
+                return
+            }
             #if DEBUG
+            Self.watchdogStats["released", default: 0] += 1
             print("""
                 Stinsen: a transition never reported completion within \
                 \(self.transitionTimeoutForTesting)s; releasing the queue so navigation can \

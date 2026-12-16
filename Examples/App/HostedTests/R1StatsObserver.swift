@@ -17,6 +17,9 @@
 //      waitStats       {how a route line wait ended: count}; "deadlineSucceeded.<path>" is a wait
 //                      that came true with no signal and was found true at its deadline
 //
+//  watchdogStats   {"failedAbsent" | "released": count}, the 3 s transition watchdog firing on a live token;
+//                  also under "watchdogByTest": {"<Class>.<test>": {...}}, only for cases it fired in
+//
 //  Per test class: the counters are read before and after each test case and the difference is
 //  added to its class. A counter that went down across a case is taken as cleared, and only what
 //  it holds after is counted.
@@ -33,11 +36,13 @@ final class R1StatsObserver: NSObject, XCTestObservation {
         var wake: [String: [String: Int]] = [:]
         var busy: [String: Int] = [:]
         var wait: [String: Int] = [:]
+        var watchdog: [String: Int] = [:]
     }
 
     private var before = Snapshot()
     private var totals = Snapshot()
     private var byClass: [String: Snapshot] = [:]
+    private var watchdogByTest: [String: [String: Int]] = [:]
 
     // XCTest calls its observers on the main thread; the counters are main-actor state.
     private static func read() -> Snapshot {
@@ -53,6 +58,7 @@ final class R1StatsObserver: NSObject, XCTestObservation {
             snapshot.busy[signal.rawValue] = count
         }
         snapshot.wait = NavigationHost.waitStats
+        snapshot.watchdog = NavigationHost.watchdogStats
         return snapshot
     }
 
@@ -71,10 +77,13 @@ final class R1StatsObserver: NSObject, XCTestObservation {
         for (key, value) in after.wait {
             target.wait[key, default: 0] += gain(value, before.wait[key] ?? 0)
         }
+        for (key, value) in after.watchdog {
+            target.watchdog[key, default: 0] += gain(value, before.watchdog[key] ?? 0)
+        }
     }
 
     private static func json(_ snapshot: Snapshot) -> [String: Any] {
-        ["wakeStats": snapshot.wake, "busySignalStats": snapshot.busy, "waitStats": snapshot.wait]
+        ["wakeStats": snapshot.wake, "busySignalStats": snapshot.busy, "waitStats": snapshot.wait, "watchdogStats": snapshot.watchdog]
     }
     #endif
 
@@ -92,11 +101,17 @@ final class R1StatsObserver: NSObject, XCTestObservation {
         let after = Self.read()
         Self.add(&totals, from: after, since: before)
         Self.add(&byClass[String(describing: type(of: testCase)), default: Snapshot()], from: after, since: before)
+        var fired = Snapshot()
+        Self.add(&fired, from: after, since: before)
+        if fired.watchdog.values.contains(where: { $0 > 0 }) {
+            watchdogByTest["\(type(of: testCase)).\(testCase.name.split(separator: " ").last.map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "]")) } ?? "")"] = fired.watchdog.filter { $0.value > 0 }
+        }
     }
 
     func testBundleDidFinish(_ testBundle: Bundle) {
         var out = ["total": Self.json(totals)] as [String: Any]
         out["byClass"] = byClass.mapValues { Self.json($0) }
+        out["watchdogByTest"] = watchdogByTest
         guard let data = try? JSONSerialization.data(withJSONObject: out, options: [.sortedKeys]) else { return }
         print("R1STATS " + String(decoding: data, as: UTF8.self))
     }
