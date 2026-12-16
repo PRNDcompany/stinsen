@@ -31,6 +31,7 @@ struct RootSlot {
 
 /// Wrapper around childCoordinators
 /// Used so that you don't need to write @Published
+@preconcurrency
 @MainActor
 public class NavigationRoot: ObservableObject {
     var activeSlotIndex: Int = 0

@@ -8,6 +8,7 @@ import UIKit
 /// It no longer *is* the stack. The screens are owned by `NavigationHost`, which reads
 /// their order and their liveness back from UIKit; this type holds the two things UIKit
 /// cannot know — where the flow started, and who to hand a dismissal up to.
+@preconcurrency
 @MainActor
 public class CoordinatorStack<T: NavigationCoordinatable> {
 

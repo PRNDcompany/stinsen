@@ -31,6 +31,7 @@ import UIKit
 /// A protocol would mean conforming `UIViewController` to it, and a library that adds a
 /// retroactive conformance to a UIKit type collides with every app and library that does
 /// the same. An enum case costs nothing and belongs to us.
+@preconcurrency
 @MainActor
 public enum Screen {
     case view(AnyView)

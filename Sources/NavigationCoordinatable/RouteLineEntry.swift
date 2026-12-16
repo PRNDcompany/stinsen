@@ -3,6 +3,7 @@ import SwiftUI
 import os
 
 /// A route whose input can be saved and used to open the same route again.
+@preconcurrency
 @MainActor
 public struct RouteLineEntry {
     /// Set for a route declared with a `@Route` key path; nil for a function-call entry.

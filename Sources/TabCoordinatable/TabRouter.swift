@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 
+@preconcurrency
 @MainActor
 public class TabRouter<T>: Routable {
     public var coordinator: T {
@@ -14,7 +15,6 @@ public class TabRouter<T>: Routable {
     }
 }
 
-@MainActor
 public extension TabRouter where T: TabCoordinatable {
     /**
      Searches the tabbar for the first route that matches the route and makes it the active tab.

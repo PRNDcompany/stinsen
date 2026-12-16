@@ -39,7 +39,6 @@ public protocol TabCoordinatable: Coordinatable, ChildCoordinatorExposing {
     ) -> Self
 }
 
-@MainActor
 extension TabCoordinatable {
 
     /// The tabs that are themselves coordinators, unwrapped from any erasure box.
@@ -55,7 +54,6 @@ extension TabCoordinatable {
     }
 }
 
-@MainActor
 public extension TabCoordinatable {
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)?) {
         // A tab cannot be closed by what it shows: nothing is closed and `action` does not run.

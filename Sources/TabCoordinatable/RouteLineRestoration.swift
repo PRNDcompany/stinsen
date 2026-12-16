@@ -20,7 +20,6 @@ public enum RouteLineRestorationPlan {
     case discard
 }
 
-@MainActor
 public extension TabCoordinatable {
     /// Captures only the selected declared tab and its registered, visible route line.
     func captureTabbedRouteLineSnapshot() -> TabbedRouteLineSnapshot? {
