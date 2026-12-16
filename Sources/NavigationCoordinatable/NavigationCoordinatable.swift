@@ -34,8 +34,10 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     /// - The `onDismiss` closures of the screens that were closed run before `action`.
     /// - `action` is not run when `popTo(id:_:)` returns `false`, nor on a second call to a
     ///   coordinator that is already closed or already closing. Only the first call's `action`
-    ///   runs. Nor on `popLast(_:)` / `popToRoot(_:)` asked again while an earlier close is still
-    ///   under way and nothing is left to close.
+    ///   runs. Nor on `popLast(_:)` / `popToRoot(_:)` asked again while an earlier
+    ///   `popLast(_:)` / `popToRoot(_:)` is still under way and has taken everything this call
+    ///   would close. A close that `dismissCoordinator(_:)` or `popTo(id:_:)` began is not
+    ///   counted: those are not repeated by this rule.
     ///
     /// **Approximate (may change)**
     /// - When "ended" is: on the SwiftUI dismiss path, `action` runs a run loop turn after the
@@ -56,12 +58,12 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     ///
     /// How many times `action` runs, by call:
     ///
-    /// | call                                | something to close | nothing to close                                              | called again, already closed                   |
-    /// |-------------------------------------|--------------------|---------------------------------------------------------------|------------------------------------------------|
-    /// | `popLast`, `popToRoot`              | once               | once, from the start (also after an earlier close has ended)  | never, while an earlier close is under way     |
-    /// | `popTo(id:)`                        | once               | never (`false`)                                               | never (`false`)                                |
-    /// | `dismissCoordinator`, has a parent  | once               | unspecified                                                   | never                                          |
-    /// | `dismissCoordinator`, no parent     | once               | never, unspecified                                            | never                                          |
+    /// | call                               | something to close | nothing to close                                             | called again, already closed                                 |
+    /// |------------------------------------|--------------------|--------------------------------------------------------------|--------------------------------------------------------------|
+    /// | `popLast`, `popToRoot`             | once               | once, from the start (also after an earlier close has ended) | never, while an earlier `popLast` / `popToRoot` is under way |
+    /// | `popTo(id:)`                       | once               | never (`false`)                                              | never (`false`)                                              |
+    /// | `dismissCoordinator`, has a parent | once               | unspecified                                                  | never                                                        |
+    /// | `dismissCoordinator`, no parent    | once               | never, unspecified                                           | never                                                        |
     ///
     /// - Note: The end of a transition is the completion of UIKit's `transitionCoordinator`, which
     ///   UIKit also calls when the transition is cancelled, for example when the app's navigation
@@ -409,8 +411,8 @@ public extension NavigationCoordinatable {
     /// Closes the topmost screen. `action` follows the completion contract on `dismissCoordinator(_:)`.
     func popLast(_ action: (() -> ())? = nil) {
         host.reconcile()
-        guard !(host.hasCloseUnderWay && host.records.isEmpty) else { return }
-        host.unwind(keepingFirst: stack.value.count - 1, animated: true, completion: action)
+        guard !host.closeIsAlreadyUnderWay(keepingFirst: stack.value.count - 1) else { return }
+        host.unwind(keepingFirst: stack.value.count - 1, animated: true, recordsClose: true, completion: action)
     }
 
     /// Rewinds to a screen opened with `route(_:to:id:)`.
@@ -489,8 +491,8 @@ public extension NavigationCoordinatable {
 
     @discardableResult func popToRoot(_ action: (() -> ())? = nil) -> Self {
         host.reconcile()
-        guard !(host.hasCloseUnderWay && host.records.isEmpty) else { return self }
-        host.unwind(keepingFirst: 0, animated: true, completion: action)
+        guard !host.closeIsAlreadyUnderWay(keepingFirst: 0) else { return self }
+        host.unwind(keepingFirst: 0, animated: true, recordsClose: true, completion: action)
         return self
     }
 

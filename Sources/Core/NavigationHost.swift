@@ -161,12 +161,12 @@ final class NavigationHost {
 
     var hasActiveTransition: Bool { transitionToken != nil }
 
-    /// Closes `unwind` took screens for whose completion has not run yet. Only a count: which
-    /// screens they took is not kept, so `popLast` / `popToRoot` can tell "nothing left, the
-    /// earlier close has them" (books empty while this is above 0) from "nothing from the start".
-    private var closesUnderWay = 0
-
-    var hasCloseUnderWay: Bool { closesUnderWay > 0 }
+    /// The screens a `popLast` / `popToRoot` asked UIKit to close and whose close is not over,
+    /// weakly (UIKit still lists them until it is done). Only those two record here: a close that
+    /// `dismissCoordinator`, `popTo(id:)` or a child's dismissal began is not a repeated tap, so it
+    /// is not what `closeIsAlreadyUnderWay` looks for. Taken out just before the close's
+    /// completion runs.
+    private let closingScreens = NSHashTable<UIViewController>.weakObjects()
 
     /// The screen whose arrival ends the current transition.
     private weak var transitionScreen: UIViewController?
@@ -1381,7 +1381,7 @@ final class NavigationHost {
     ///    frame. Popping *underneath* the outgoing modal shows one transition.
     /// - Note: assumes the caller has already reconciled — every entry point does,
     ///   because `count` has to be resolved against the same array this operates on.
-    func unwind(keepingFirst count: Int, animated: Bool, completion: (() -> Void)? = nil) {
+    func unwind(keepingFirst count: Int, animated: Bool, recordsClose: Bool = false, completion: (() -> Void)? = nil) {
         let current = records
         guard count < current.count else {
             // Nothing left on the books to close, but a close of this host's own may still be
@@ -1399,18 +1399,20 @@ final class NavigationHost {
         let keep = max(0, count)
         let removed = Array(current[keep...])
 
-        // A close that takes screens is under way until its completion is called, and that is
-        // lowered before the caller's own closure runs, so a close asked for from inside it is
-        // after the end. Wrapped here once, whichever path below ends up calling it.
+        // A close `popLast` / `popToRoot` began is under way until its completion is called, and
+        // its screens are taken out of `closingScreens` before the caller's own closure runs, so a
+        // close asked for from inside it is after the end. Wrapped here once, whichever path
+        // below ends up calling it.
         var finish = completion
-        if !removed.isEmpty {
-            closesUnderWay += 1
+        let taken = recordsClose ? removed.compactMap(\.viewController) : []
+        if !taken.isEmpty {
+            taken.forEach(closingScreens.add)
             let caller = completion
             var ended = false
             finish = { [weak self] in
                 guard !ended else { return }
                 ended = true
-                self?.closesUnderWay -= 1
+                taken.forEach { self?.closingScreens.remove($0) }
                 caller?()
             }
         }
@@ -1496,6 +1498,19 @@ final class NavigationHost {
         performTeardown(of: removed, downTo: target, animated: animated)
 
         release(recorded)
+    }
+
+    /// Whether `popLast` / `popToRoot` asked to keep `count` screens would close nothing but what
+    /// an earlier `popLast` / `popToRoot` that is not over yet already took. Then the call is a
+    /// repeat of that close and its action is let go; with nothing to close from the start it is
+    /// not, and `unwind` runs the action once. Call after `reconcile()`, with the same `count`
+    /// as `unwind`.
+    func closeIsAlreadyUnderWay(keepingFirst count: Int) -> Bool {
+        guard closingScreens.count > 0 else { return false }
+        let current = records
+        return current[min(max(0, count), current.count)...].allSatisfy { record in
+            record.viewController.map(closingScreens.contains) ?? false
+        }
     }
 
     private func retryIfUnobservedRouteIsPending(isObserved: Bool) {
