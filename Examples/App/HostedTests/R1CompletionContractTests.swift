@@ -1,0 +1,275 @@
+//
+//  R1CompletionContractTests.swift
+//  StinsenHostedTests
+//
+//  R1.4b. The contract: the completion of a close the library accepted runs once, when the
+//  transition has finished. These tests ask that of three ways a completion used to go out before
+//  the transition it stands for was over (`.local/r1/ic-r1.4a-report.md`, mismatches #8, #9, #11).
+//
+//  What is looked at is the same each time, taken inside the completion: whether the screen that
+//  was closed is out of the navigation controller (a), whether UIKit still has a transition
+//  coordinator on it (b), and how many times the completion ran (c). No fixed-time wait; the
+//  waits are `settle(until:)` on the state the test is about.
+//
+//  The screens are in a window of the app's scene (`AppHostWindow`), because only there does UIKit
+//  animate, and the whole point is a transition that is still running.
+//
+//  1. `testBoundHostPop_*`  (`DismissProxy.dismissFromBoundHost`, both `popToViewController` spots)
+//  2. `testUnwind_unobservedScreenInWindow_*`  (`NavigationHost.unwind`, the "not in a window, or
+//     nobody here is told about its departure" branch, taken here with the screen in the window)
+//  3. `testUnwind_nothingOnTheBooks_*`  (`NavigationHost.unwind`, empty books and no token of the
+//     host's own while UIKit is running another transition). A probe, not a fix: red means the
+//     hole is there, green means it is not.
+//
+
+import XCTest
+import SwiftUI
+import UIKit
+@testable import Stinsen
+
+@MainActor
+private final class R1cCoordinator: NavigationCoordinatable {
+    let stack = NavigationStack<R1cCoordinator>(initial: \.main)
+    @Root var main = makeMain
+
+    func makeMain() -> some View { Text("r1c") }
+}
+
+/// What the completion saw the moment it ran.
+private struct Seen {
+    /// (a) the screen that was closed is no longer in the navigation controller.
+    let screenGone: Bool
+    /// (b) UIKit has no transition coordinator on the navigation controller.
+    let uikitIdle: Bool
+}
+
+@MainActor
+final class R1CompletionContractTests: XCTestCase {
+
+    private var window: UIWindow?
+    private var hosts: [NavigationHost] = []
+    private var originalHandler: ((String) -> Void)!
+    private var originalObserver: ((String) -> Void)?
+    private var misuse: [String] = []
+
+    override func setUp() {
+        super.setUp()
+        DeferredMisuseReportLifetime.begin()
+        misuse = []
+        originalHandler = PresentationMisuse.assertHandler
+        originalObserver = PresentationMisuse.observer
+        // `assertionFailure` ends the process; DEBUG's half of a report goes to a recorder.
+        PresentationMisuse.assertHandler = { [unowned self] message in self.misuse.append(message) }
+        PresentationMisuse.observer = { [unowned self] message in self.misuse.append(message) }
+    }
+
+    override func tearDown() {
+        hosts.forEach { $0.teardown() }
+        hosts = []
+        window?.rootViewController = nil
+        window?.isHidden = true
+        window = nil
+        DeferredMisuseReportLifetime.end()
+        PresentationMisuse.assertHandler = originalHandler
+        PresentationMisuse.observer = originalObserver
+        originalHandler = nil
+        originalObserver = nil
+        super.tearDown()
+    }
+
+    // MARK: - Helpers
+
+    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    /// A host nobody owns but this test, so the `DeferredMisuseReportLifetime` bookkeeping and the
+    /// teardown are the same as the other hosted tests'.
+    private func makeHost() -> NavigationHost {
+        let host = R1cCoordinator().host
+        DeferredMisuseReportLifetime.register(host)
+        hosts.append(host)
+        return host
+    }
+
+    private func show(_ root: UIViewController) {
+        let window = AppHostWindow.make()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        window.layoutIfNeeded()
+        self.window = window
+    }
+
+    /// Pushes without animation and waits until the screen is in the window and UIKit is still.
+    private func pushStill(_ screen: UIViewController, onto nav: UINavigationController) {
+        nav.pushViewController(screen, animated: false)
+        settle(until: { screen.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
+        XCTAssertNotNil(screen.viewIfLoaded?.window, "precondition: the screen is on the window")
+        XCTAssertNil(nav.transitionCoordinator, "precondition: UIKit is still")
+    }
+
+    /// Lets turns of the run loop go by, none of them timed, so a second call of a completion that
+    /// was going to come would have come.
+    private func drainTurns() {
+        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+    }
+
+    // MARK: - 1. DismissProxy.dismissFromBoundHost pops
+
+    /// RED today. `NavigationCoordinatableView.swift`, `dismissFromBoundHost`, `index > 0` branch:
+    /// `navigationController.popToViewController(_, animated: true)` is followed on the next line by
+    /// `action?()`. In a window UIKit has installed the pop's transition coordinator by the time
+    /// `popToViewController` returns (it is read the same turn), so (b) fails; (a) holds, because
+    /// `viewControllers` is already updated when the call returns. Nothing in that code waits.
+    func testBoundHostPop_completionWaitsForThePopToEnd() {
+        let root = UIViewController()
+        let nav = UINavigationController(rootViewController: root)
+        show(nav)
+        let screen = UIViewController()
+        pushStill(screen, onto: nav)
+        let host = makeHost()
+        host.bind(base: screen)
+
+        var seen: [Seen] = []
+        let accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: true)) {
+            seen.append(Seen(
+                screenGone: !nav.viewControllers.contains(screen),
+                uikitIdle: nav.transitionCoordinator == nil
+            ))
+        }
+        XCTAssertTrue(accepted, "precondition: the close was taken")
+
+        settle(until: { !seen.isEmpty && nav.transitionCoordinator == nil })
+        drainTurns()
+
+        XCTAssertEqual(seen.count, 1, "(c) exactly once")
+        XCTAssertEqual(seen.first?.screenGone, true, "(a) the screen is out of the stack when the completion runs")
+        XCTAssertEqual(seen.first?.uikitIdle, true, "(b) UIKit has finished the pop when the completion runs")
+        XCTAssertEqual(nav.viewControllers.count, 1)
+    }
+
+    /// RED today, for the same reason, in the other `popToViewController`: the `outerNav.popToViewController`
+    /// followed by `action?()` in the `enclosingNavigationPopTarget` branch. The screen is the root of
+    /// an inner navigation controller held by a screen pushed on an outer one, so the pop that closes it
+    /// is the outer controller's.
+    func testBoundHostPop_enclosingNavigation_completionWaitsForThePopToEnd() {
+        let outerRoot = UIViewController()
+        let outerNav = UINavigationController(rootViewController: outerRoot)
+        show(outerNav)
+
+        let innerRoot = UIViewController()
+        let innerNav = UINavigationController(rootViewController: innerRoot)
+        let holder = UIViewController()
+        holder.loadViewIfNeeded()
+        holder.addChild(innerNav)
+        innerNav.view.frame = holder.view.bounds
+        innerNav.view.autoresizingMask = [.flexibleWidth, .flexibleHeight]
+        holder.view.addSubview(innerNav.view)
+        innerNav.didMove(toParent: holder)
+        pushStill(holder, onto: outerNav)
+
+        let host = makeHost()
+        host.bind(base: innerRoot)
+
+        var seen: [Seen] = []
+        let accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: true)) {
+            seen.append(Seen(
+                screenGone: !outerNav.viewControllers.contains(holder),
+                uikitIdle: outerNav.transitionCoordinator == nil
+            ))
+        }
+        XCTAssertTrue(accepted, "precondition: the close was taken")
+
+        settle(until: { !seen.isEmpty && outerNav.transitionCoordinator == nil })
+        drainTurns()
+
+        XCTAssertEqual(seen.count, 1, "(c) exactly once")
+        XCTAssertEqual(seen.first?.screenGone, true, "(a) the pushed screen is out of the outer stack")
+        XCTAssertEqual(seen.first?.uikitIdle, true, "(b) UIKit has finished the outer pop")
+        XCTAssertEqual(outerNav.viewControllers.count, 1)
+    }
+
+    // MARK: - 2. unwind, a screen in the window that this host is not told about
+
+    /// RED today. `NavigationHost.unwind`, the `guard departing?.viewIfLoaded?.window != nil, isObserved`
+    /// else-branch: the screen is in the window but was not opened here, so no probe is attached
+    /// (`isObserved` is false) and the branch is taken. `uikitBusy` is read before the teardown, when UIKit
+    /// is still, so it is false; `performTeardown` then starts an animated pop and
+    /// `completion?()` runs on the next line. The pop's coordinator exists by then, so (b) fails; (a)
+    /// holds because the stack is updated synchronously.
+    func testUnwind_unobservedScreenInWindow_completionWaitsForThePopToEnd() {
+        let base = UIViewController()
+        let nav = UINavigationController(rootViewController: base)
+        show(nav)
+        let foreign = UIViewController()
+        pushStill(foreign, onto: nav)
+        let host = makeHost()
+        host.bind(base: base)
+        host.reconcile()
+        XCTAssertEqual(host.records.count, 1, "precondition: the screen is on the host's books")
+        XCTAssertNil(
+            ScreenLifecycleAttachment.attached(to: foreign, receiver: host),
+            "precondition: nobody here is told when it leaves"
+        )
+        XCTAssertFalse(host.hasActiveTransition, "precondition: this host has no transition")
+
+        var seen: [Seen] = []
+        host.unwind(keepingFirst: 0, animated: true) {
+            seen.append(Seen(
+                screenGone: !nav.viewControllers.contains(foreign),
+                uikitIdle: nav.transitionCoordinator == nil
+            ))
+        }
+
+        settle(until: { !seen.isEmpty && nav.transitionCoordinator == nil })
+        drainTurns()
+
+        XCTAssertEqual(seen.count, 1, "(c) exactly once")
+        XCTAssertEqual(seen.first?.screenGone, true, "(a) the screen is out of the stack when the completion runs")
+        XCTAssertEqual(seen.first?.uikitIdle, true, "(b) UIKit has finished the pop when the completion runs")
+        XCTAssertEqual(nav.viewControllers.count, 1)
+    }
+
+    // MARK: - 3. unwind, nothing on the books, UIKit busy with something else (suspect #11)
+
+    /// A probe, not a fix. `NavigationHost.unwind`, the `count < current.count` guard's else-branch: when the
+    /// books have nothing to close and this host has no token, the completion runs at once, whether or not UIKit
+    /// is running a transition under these screens that nobody here started (a foreign animated push). The
+    /// sibling branch `uikitBusy` (screens out of the window) and the one with a token both wait; this one reads
+    /// like the only one that does not.
+    ///
+    /// Red: the completion ran while the push was still running, the hole is there. Green: it is not (the
+    /// precondition assertions say whether the situation was the one meant).
+    func testUnwind_nothingOnTheBooks_whileUIKitRunsAnotherTransition_completionWaitsForIt() {
+        let base = UIViewController()
+        let nav = UINavigationController(rootViewController: base)
+        show(nav)
+        let host = makeHost()
+        host.bind(base: base)
+
+        let foreign = UIViewController()
+        nav.pushViewController(foreign, animated: true)
+        XCTAssertNotNil(nav.transitionCoordinator, "precondition: UIKit is running the push")
+        XCTAssertFalse(host.hasActiveTransition, "precondition: the host was not told, it has no token")
+        let onTheBooks = host.records.count
+        XCTAssertEqual(onTheBooks, 1, "precondition: the pushed screen is the only one on the books")
+
+        var uikitIdleAtCompletion: [Bool] = []
+        // Everything on the books is kept, so there is nothing to close.
+        host.unwind(keepingFirst: onTheBooks, animated: true) {
+            uikitIdleAtCompletion.append(nav.transitionCoordinator == nil)
+        }
+
+        settle(until: { !uikitIdleAtCompletion.isEmpty && nav.transitionCoordinator == nil })
+        drainTurns()
+
+        XCTAssertEqual(uikitIdleAtCompletion.count, 1, "(c) exactly once")
+        XCTAssertEqual(
+            uikitIdleAtCompletion.first, true,
+            "the completion ran while UIKit was still running the push it had nothing to do with"
+        )
+    }
+}
