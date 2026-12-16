@@ -47,6 +47,8 @@ private final class OutsideChainRig {
     var dismissCompleted = false
     var attached = false
     var detached = false
+    /// Called after each `onDismiss` of the old chain has been recorded.
+    private var onDismissRecorded: (() -> Void)?
 
     init(depth: Int, animated: Bool, navigationContainer: Bool = false) throws {
         self.depth = depth
@@ -58,14 +60,8 @@ private final class OutsideChainRig {
         window.rootViewController = root
         window.makeKeyAndVisible()
         root.loadViewIfNeeded()
-        settle { self.root.viewIfLoaded?.window != nil }
-    }
-
-    private func settle(_ condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(3)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
+        let root = self.root
+        Await.awaitObserved("the root reached a window", timeout: 3) { root.viewIfLoaded?.window != nil }
     }
 
     private func frontmost() -> UIViewController {
@@ -90,21 +86,27 @@ private final class OutsideChainRig {
         let presented: UIViewController = navigationContainer
             ? UINavigationController(rootViewController: host) : host
         root.present(presented, animated: false)
-        settle { self.stable(host) }
+        Await.awaitObserved("the presented host is stable", timeout: 3) { self.stable(host) }
         guard stable(host) else { return }
 
         coordinator.route(to: \.full, onDismiss: { [weak self] in
             self?.fullDismiss += 1
             self?.dismissOrder.append("full")
+            self?.onDismissRecorded?()
         })
-        settle { self.frontmost().title == "full" && self.stable(self.frontmost()) }
+        Await.awaitHostIdle(of: [coordinator.host], "the full route is frontmost and stable",
+                             until: { self.frontmost().title == "full" && self.stable(self.frontmost()) },
+                             timeout: 3)
         guard frontmost().title == "full", stable(frontmost()) else { return }
         if depth == 2 {
             coordinator.route(to: \.share, onDismiss: { [weak self] in
                 self?.shareDismiss += 1
                 self?.dismissOrder.append("share")
+                self?.onDismissRecorded?()
             })
-            settle { self.frontmost().title == "share" && self.stable(self.frontmost()) }
+            Await.awaitHostIdle(of: [coordinator.host], "the share route is frontmost and stable",
+                                 until: { self.frontmost().title == "share" && self.stable(self.frontmost()) },
+                                 timeout: 3)
         }
         attached = frontmost().title == (depth == 2 ? "share" : "full") && stable(frontmost())
     }
@@ -114,16 +116,33 @@ private final class OutsideChainRig {
         let presenter = navigationContainer ? root : host.presentingViewController
         guard let presenter else { return }
         coordinator = nil
-        presenter.dismiss(animated: animated) { [weak self] in self?.dismissCompleted = true }
-        settle { self.dismissCompleted && presenter.presentedViewController == nil }
+        Await.awaitCallback("UIKit completed the outside dismissal", timeout: 3) { fulfill in
+            presenter.dismiss(animated: animated) { [weak self] in
+                self?.dismissCompleted = true
+                fulfill()
+            }
+        }
         detached = presenter.presentedViewController == nil
     }
 
-    func runIdle() {
-        // No route or other navigation may reconcile the host during this interval.
-        let deadline = Date().addingTimeInterval(1)
-        while Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    /// The old chain reports its `onDismiss`es (deepest first) once UIKit has dismissed it from outside,
+    /// and then reports nothing more. No route or other navigation may reconcile the host meanwhile.
+    func awaitDismissReports() {
+        let expected = attached ? depth : 0
+        Await.awaitCallback("the old chain reported \(expected) onDismiss", timeout: 3) { fulfill in
+            if dismissOrder.count >= expected { fulfill(); return }
+            onDismissRecorded = { [weak self] in
+                guard let self, self.dismissOrder.count >= expected else { return }
+                self.onDismissRecorded = nil
+                fulfill()
+            }
+        }
+        // Inverted, no sentinel: the old coordinator was released (`coordinator = nil`) and its host is gone, so there is
+        // no host to route a sentinel on.
+        Await.awaitNothingMoreObserved("the old chain reports each onDismiss exactly once", for: 0.3) { [weak self] in
+            guard let self else { return false }
+            return self.fullDismiss > 1 || self.shareDismiss > (self.depth == 2 ? 1 : 0)
+                || self.dismissOrder.count > expected
         }
     }
 
@@ -131,7 +150,9 @@ private final class OutsideChainRig {
     var coordinatorReleased: Bool { oldCoordinator == nil }
 
     func waitForRelease() {
-        settle { self.hostReleased && self.coordinatorReleased }
+        Await.awaitObserved("the old host and coordinator were released", timeout: 3) {
+            self.hostReleased && self.coordinatorReleased
+        }
     }
 
     func record(_ mode: String) {
@@ -178,7 +199,7 @@ final class OutsidePresentationChainTests: XCTestCase {
             rig.present()
             rig.dismissFromOutside()
         }
-        rig.runIdle()
+        rig.awaitDismissReports()
         if eventPool && !animated { rig.waitForRelease() }
         check(rig, mode: eventPool ? "event-pool" : "run-loop-only",
               checkRelease: eventPool && !animated)

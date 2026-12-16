@@ -83,7 +83,13 @@ private final class ChainRec {
         print(line)
     }
 
-    func record(_ level: String, _ reading: Reading) { readings[level] = reading }
+    /// Called after a level's reading is recorded, so a test can end its wait on the hop itself.
+    var onReading: (() -> Void)?
+
+    func record(_ level: String, _ reading: Reading) {
+        readings[level] = reading
+        onReading?()
+    }
 }
 
 // MARK: - Probe stand-in
@@ -199,17 +205,6 @@ final class ChainDismissHopTests: XCTestCase {
 
     // MARK: Rig
 
-    private func settle(until condition: () -> Bool, timeout: TimeInterval) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
-    private func pump(_ seconds: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(seconds))
-    }
-
     private func run(_ name: String, _ style: UIModalPresentationStyle) {
         let rec = ChainRec(name)
         let window = AppHostWindow.make()
@@ -221,7 +216,7 @@ final class ChainDismissHopTests: XCTestCase {
         window.makeKeyAndVisible()
         navigation.loadViewIfNeeded()
         window.layoutIfNeeded()
-        settle(until: { base.viewIfLoaded?.window != nil }, timeout: 3)
+        Await.awaitObserved("\(name) base reached a window", timeout: 3) { base.viewIfLoaded?.window != nil }
 
         var hosts: [UIViewController] = []
         var probes: [ChainProbe] = []
@@ -237,10 +232,10 @@ final class ChainDismissHopTests: XCTestCase {
             let probe = ChainProbe(level: label, rec: rec)
             probe.attach(to: host)
 
-            presenter.present(host, animated: true)
-            settle(until: { host.presentingViewController != nil && !host.isBeingPresented && host.viewIfLoaded?.window != nil },
-                   timeout: 4)
-            pump(0.9)
+            // The present's own completion is the end of its transition.
+            Await.awaitCallback("\(name) \(label) finished presenting", timeout: 4) { fulfill in
+                presenter.present(host, animated: true) { fulfill() }
+            }
             XCTAssertNotNil(host.viewIfLoaded?.window, "\(name) \(label) never reached a window")
 
             hosts.append(host)
@@ -251,11 +246,13 @@ final class ChainDismissHopTests: XCTestCase {
         // Arm and dismiss from the bottom: both levels go in one transition.
         rec.armed = true
         rec.t0 = CACurrentMediaTime()
-        base.dismiss(animated: true) { [weak top = hosts.last] in
-            if let top { rec.emit("both", "dismissCompletion", top) }
+        // The reading of a level is taken on its hop, so the hop of both levels ends the wait.
+        Await.awaitCallback("\(name) both levels reached their hop", timeout: 4) { fulfill in
+            rec.onReading = { if rec.readings.count == 2 { fulfill() } }
+            base.dismiss(animated: true) { [weak top = hosts.last] in
+                if let top { rec.emit("both", "dismissCompletion", top) }
+            }
         }
-        settle(until: { hosts.allSatisfy { !ChainRec.attached($0) } }, timeout: 4)
-        pump(1.2)
 
         for (index, host) in hosts.enumerated() {
             rec.emit("L\(index + 1)", "settled", host)

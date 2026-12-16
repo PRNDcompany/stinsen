@@ -113,15 +113,6 @@ private func isSettled(_ navigation: UINavigationController) -> Bool {
     autoreleasepool { navigation.transitionCoordinator == nil }
 }
 
-@MainActor
-private func pump(until condition: () -> Bool, timeout: TimeInterval) -> Bool {
-    let deadline = ProcessInfo.processInfo.systemUptime + timeout
-    while !condition(), ProcessInfo.processInfo.systemUptime < deadline {
-        RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-    }
-    return condition()
-}
-
 private enum PopPath: String { case popToRoot, backButton, swipeBack }
 
 private let swipeRequestName = "S4D-swipe"
@@ -201,7 +192,7 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
         }
 
         // Setup: the app-made navigation controller shows the coordinator root.
-        let rooted = pump(until: { autoreleasepool { trace.navigation?.topViewController?.viewIfLoaded?.window === window } }, timeout: 3)
+        let rooted = Await.awaitObserved("the navigation controller shows the coordinator root", timeout: 3) { autoreleasepool { trace.navigation?.topViewController?.viewIfLoaded?.window === window } }
         trace.log("rooted", "ok=\(rooted)")
         guard rooted, let navigation = trace.navigation else { return XCTFail("navigation controller did not appear") }
         trace.log("nav", "delegate=\(navigation.delegate.map { String(describing: type(of: $0)) } ?? "nil")")
@@ -213,8 +204,8 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
             case .prndHosting: sell.route(to: \.prnd, onDismiss: trace.onDismiss("first"))
             }
         }
-        let pushedUp = pump(until: { navCount(navigation) == 2 && isSettled(navigation) }, timeout: 3)
-        _ = pump(until: { false }, timeout: 0.3)   // let appearance callbacks finish
+        let pushedUp = Await.awaitHostIdle(of: [sell.host], "the route is pushed and UIKit is settled", until: { navCount(navigation) == 2 && isSettled(navigation) }, timeout: 3)
+        Await.awaitHostIdle(of: [sell.host], "appearance callbacks of the push have finished")
         autoreleasepool {
             trace.pushed = navigation.viewControllers.last
             trace.log("pushed", "ok=\(pushedUp) navCount=\(navigation.viewControllers.count) vc=\(trace.pushed.map { String(describing: type(of: $0)) } ?? "nil") children=\(trace.pushed?.children.count ?? -1) fired=\(trace.fired.count)")
@@ -234,7 +225,7 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
         case .swipeBack:
             try requestEdgeSwipe(on: navigation)
             trace.log("swipeRequested")
-            if pump(until: { navCount(navigation) == 1 && isSettled(navigation) }, timeout: 8) {
+            if Await.awaitObserved("the edge swipe pops the screen", timeout: 8, failsOnTimeout: false, until: { navCount(navigation) == 1 && isSettled(navigation) }) {
                 via = "hid_edge_swipe"
             } else {
                 clearSwipeRequest()
@@ -244,13 +235,14 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
             }
         }
         trace.log("popStarted", "via=\(via)")
-        let poppedDone = pump(until: { navCount(navigation) == 1 && isSettled(navigation) }, timeout: 3)
+        let poppedDone = Await.awaitHostIdle(of: [sell.host], "the outside pop is done and UIKit is settled", until: { navCount(navigation) == 1 && isSettled(navigation) }, timeout: 3)
         let popDone = trace.now
         trace.log("popDone", "ok=\(poppedDone) navCount=\(navCount(navigation)) fired=\(trace.fired.count) pushedAlive=\(trace.pushed != nil) children=\(trace.pushed?.children.count ?? -1)")
 
         // Observe: does onDismiss come without any further coordinator call?
-        _ = pump(until: { trace.firedCount("first") > 0 }, timeout: 2)
-        _ = pump(until: { false }, timeout: 0.5)   // catches a second call
+        Await.awaitHostIdle(of: [sell.host], "onDismiss `first` is called", until: { trace.firedCount("first") > 0 }, timeout: 2)
+        // Inverted, no sentinel: the test measures what happens with no further coordinator call, and a sentinel route is one.
+        Await.awaitNothingMoreObserved("onDismiss `first` is called a second time", for: 0.5) { trace.firedCount("first") > 1 }
         let firstCalls = trace.firedCount("first")
         let timing: String
         if let at = trace.fired.first(where: { $0.name == "first" })?.at {
@@ -271,8 +263,8 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
             case .prndHosting: sell.route(to: \.prndOther, onDismiss: trace.onDismiss("other"))
             }
         }
-        _ = pump(until: { navCount(navigation) == 2 && isSettled(navigation) }, timeout: 1.5)
-        _ = pump(until: { false }, timeout: 0.3)
+        Await.awaitHostIdle(of: [sell.host], "the next route is pushed and UIKit is settled", until: { navCount(navigation) == 2 && isSettled(navigation) }, timeout: 1.5)
+        Await.awaitHostIdle(of: [sell.host], "appearance callbacks of the next push have finished")
         trace.log("afterNextCall", "firstCalls=\(trace.firedCount("first")) otherCalls=\(trace.firedCount("other")) navCount=\(navCount(navigation)) fired=\(trace.fired.map { "\($0.name)@\($0.at)" })")
         print("S4D_SUMMARY col=\(column) variant=\(kind.rawValue) path=\(path.rawValue) via=\(via) timing=\(timing) firstCallsBeforeNextCall=\(verdictCalls) firstCallsAfterNextCall=\(trace.firedCount("first"))")
 
@@ -304,7 +296,7 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
             previous?.makeKey()
         }
 
-        let rooted = pump(until: { autoreleasepool { trace.navigation?.topViewController?.viewIfLoaded?.window === window } }, timeout: 3)
+        let rooted = Await.awaitObserved("the navigation controller shows the coordinator root", timeout: 3) { autoreleasepool { trace.navigation?.topViewController?.viewIfLoaded?.window === window } }
         trace.log("rooted", "ok=\(rooted)")
         guard rooted, let navigation = trace.navigation else { return XCTFail("navigation controller did not appear") }
         try body(trace, sell, navigation)
@@ -320,8 +312,8 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
             case (.prndHosting, true): sell.route(to: \.prndOther, onDismiss: trace.onDismiss(name))
             }
         }
-        let up = pump(until: { navCount(navigation) == count && isSettled(navigation) }, timeout: 3)
-        _ = pump(until: { false }, timeout: 0.3)   // let appearance callbacks finish
+        let up = Await.awaitHostIdle(of: [sell.host], "the route is pushed and UIKit is settled", until: { navCount(navigation) == count && isSettled(navigation) }, timeout: 3)
+        Await.awaitHostIdle(of: [sell.host], "appearance callbacks of the push have finished")
         trace.log("pushed", "name=\(name) ok=\(up) navCount=\(navCount(navigation)) fired=\(trace.fired.count)")
         return up
     }
@@ -339,13 +331,14 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
             autoreleasepool { _ = navigation.popToRootViewController(animated: true) }
             let via = "popToRootViewController"
             trace.log("popStarted", "via=\(via)")
-            let poppedDone = pump(until: { navCount(navigation) == 1 && isSettled(navigation) }, timeout: 3)
+            let poppedDone = Await.awaitHostIdle(of: [sell.host], "the outside pop is done and UIKit is settled", until: { navCount(navigation) == 1 && isSettled(navigation) }, timeout: 3)
             let popDone = trace.now
             trace.log("popDone", "ok=\(poppedDone) navCount=\(navCount(navigation)) fired=\(trace.fired.count)")
 
             // Settle window as in `observe`: wait for both, then 0.5 s more to catch a second call.
-            _ = pump(until: { trace.firedCount("first") > 0 && trace.firedCount("second") > 0 }, timeout: 2)
-            _ = pump(until: { false }, timeout: 0.5)
+            Await.awaitHostIdle(of: [sell.host], "onDismiss `first` and `second` are called", until: { trace.firedCount("first") > 0 && trace.firedCount("second") > 0 }, timeout: 2)
+            // Inverted, no sentinel: the test measures what happens with no further coordinator call, and a sentinel route is one.
+            Await.awaitNothingMoreObserved("onDismiss is called a second time", for: 0.5) { trace.firedCount("first") > 1 || trace.firedCount("second") > 1 }
             let firstCalls = trace.firedCount("first")
             let secondCalls = trace.firedCount("second")
             @MainActor func timing(_ name: String) -> String {
@@ -377,7 +370,7 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
             // Proof of a cancelled interactive pop: an interactive transition appears, then ends cancelled.
             let probe = CancelProbe()
             var registered = false
-            _ = pump(until: {
+            _ = Await.awaitObserved("the interactive pop ends", timeout: 8, failsOnTimeout: false, until: {
                 autoreleasepool {
                     if !registered, let coordinator = navigation.transitionCoordinator, coordinator.isInteractive {
                         registered = true
@@ -388,12 +381,13 @@ final class CustomerPopOutsideDismissalTests: XCTestCase {
                     }
                 }
                 return probe.ended
-            }, timeout: 8)
+            })
             let proven = probe.ended && probe.cancelled
             let via = proven ? "hid_edge_drag_cancelled" : "synthesis_failed"
             trace.log("swipeCancelResult", "via=\(via) interactiveSeen=\(registered) ended=\(probe.ended) cancelled=\(probe.cancelled) navCount=\(navCount(navigation))")
-            let settled = pump(until: { isSettled(navigation) }, timeout: 3)
-            _ = pump(until: { false }, timeout: 1.0)   // settle window: a wrong onDismiss would show here
+            let settled = Await.awaitHostIdle(of: [sell.host], "UIKit is settled after the cancelled swipe", until: { isSettled(navigation) }, timeout: 3)
+            // Inverted, no sentinel: a cancelled swipe must report nothing on its own; a sentinel route is a coordinator call.
+            Await.awaitNothingMoreObserved("onDismiss is called after a cancelled swipe", for: 1.0) { trace.firedCount("first") > 0 }
             let verdictCalls = trace.firedCount("first")
             let navAfterCancel = navCount(navigation)
             trace.log("observed", "settled=\(settled) firstCalls=\(verdictCalls) navCount=\(navAfterCancel) fired=\(trace.fired.map { "\($0.name)@\($0.at)" })")

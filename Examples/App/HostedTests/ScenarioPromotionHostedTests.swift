@@ -1,7 +1,7 @@
 import SwiftUI
 import UIKit
 import XCTest
-import Stinsen
+@testable import Stinsen
 
 // Customer promotion paths use lib-shaped custom UIKit presentations, never built-in routes.
 @MainActor
@@ -129,7 +129,7 @@ private final class PromoRig {
         window.makeKeyAndVisible()
         navigation.loadViewIfNeeded()
         window.layoutIfNeeded()
-        settle { root.viewIfLoaded?.window != nil }
+        Await.awaitObserved("the root is in the window", timeout: 3) { root.viewIfLoaded?.window != nil }
         screens.append(snapshot())
         coordinator.autoDismiss = { [weak self] in self?.onDismiss += 1 }
     }
@@ -153,7 +153,7 @@ private final class PromoRig {
         case .autoAppearFull: activeCoordinator.route(to: \.autoAppearFull, onDismiss: dismissed)
         case .autoInitFull: activeCoordinator.route(to: \.autoInitFull, onDismiss: dismissed)
         }
-        settle { self.snapshot() != before }
+        awaitIdle("the route arrived") { self.snapshot() != before }
         if snapshot() == before { failures.append("route \(route) did not arrive") }
         screens.append(snapshot())
     }
@@ -165,7 +165,7 @@ private final class PromoRig {
             self.completion += 1
             self.open(route)
         }
-        settle { self.completion > 0 && self.snapshot() != before }
+        awaitIdle("the pop completed and the chain advanced") { self.completion > 0 && self.snapshot() != before }
         if completion == 0 { failures.append("popLast completion never advanced the chain") }
     }
 
@@ -181,7 +181,7 @@ private final class PromoRig {
                 self.activeCoordinator.route(to: \.full, onDismiss: { [weak self] in self?.onDismiss += 1 })
             }
         }
-        settle { self.completion > 0 && self.snapshot().contains("full") && self.snapshot() != before }
+        awaitIdle("the workflow landed on full") { self.completion > 0 && self.snapshot().contains("full") && self.snapshot() != before }
         if completion == 0 { failures.append("popLast completion never started workflow") }
         if !snapshot().contains("full") { failures.append("UIKit workflow did not reach landing after popLast") }
         waitForVisibleFrontmost()
@@ -239,7 +239,7 @@ private final class PromoRig {
     }
 
     private func waitForP04Arrival(_ title: String) {
-        settle {
+        awaitIdle("the automatic \(title) sheet is attached") {
             guard let vc = PromoPresentation.p04CurrentViewController, vc.title == title else { return false }
             return vc.viewIfLoaded?.window != nil && !vc.isBeingPresented && vc.transitionCoordinator == nil
         }
@@ -258,14 +258,14 @@ private final class PromoRig {
             return
         }
         close()
-        settle { self.onDismiss > beforeDismiss && self.snapshot() != before }
+        awaitIdle("the automatic sheet closed and was reported") { self.onDismiss > beforeDismiss && self.snapshot() != before }
         if onDismiss == beforeDismiss { failures.append("automatic sheet onDismiss missing") }
         if snapshot() == before { failures.append("automatic sheet stayed visible after close") }
         screens.append(snapshot())
     }
 
     func waitFor(_ title: String) {
-        settle { self.snapshot().contains(title) }
+        awaitIdle("the \(title) route arrived") { self.snapshot().contains(title) }
         if !snapshot().contains(title) { failures.append("automatic \(title) route did not arrive") }
         screens.append(snapshot())
     }
@@ -273,7 +273,7 @@ private final class PromoRig {
     func pop() {
         let before = snapshot()
         activeCoordinator.popLast { [weak self] in self?.completion += 1 }
-        settle { self.snapshot() != before && self.completion > 0 }
+        awaitIdle("the pop completed") { self.snapshot() != before && self.completion > 0 }
         if snapshot() == before { failures.append("popLast left \(before) visible") }
         screens.append(snapshot())
     }
@@ -282,9 +282,10 @@ private final class PromoRig {
         let vc = UIViewController()
         vc.title = title
         vc.modalPresentationStyle = style
-        frontmost().present(vc, animated: false)
         outside = vc
-        settle { vc.presentingViewController != nil && vc.viewIfLoaded?.window != nil }
+        Await.awaitCallback("the UIKit sheet is presented", timeout: 3) { fulfill in
+            frontmost().present(vc, animated: false, completion: fulfill)
+        }
         if vc.presentingViewController == nil { failures.append("UIKit sheet did not appear") }
         waitForVisibleFrontmost()
         screens.append(snapshot())
@@ -292,8 +293,9 @@ private final class PromoRig {
 
     func externalClose() {
         guard let vc = outside else { failures.append("no UIKit sheet to dismiss"); return }
-        vc.dismiss(animated: false)
-        settle { vc.presentingViewController == nil }
+        Await.awaitCallback("the UIKit sheet is dismissed", timeout: 3) { fulfill in
+            vc.dismiss(animated: false, completion: fulfill)
+        }
         if vc.presentingViewController != nil { failures.append("UIKit sheet remained open") }
         outside = nil
         screens.append(snapshot())
@@ -305,16 +307,20 @@ private final class PromoRig {
         let destination = UIViewController()
         destination.title = "late-promotion"
         destination.modalPresentationStyle = .fullScreen
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-            captured.present(destination, animated: true)
+        Await.awaitCallback("the late promotion is presented", timeout: 3) { fulfill in
+            // Delay producer: the late metadata answer that makes the captured topMost stale arrives after a
+            // delay; the 0.1 s is the scenario's input, not a wait for any state.
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
+                captured.present(destination, animated: true, completion: fulfill)
+            }
         }
-        settle { destination.presentingViewController != nil && destination.viewIfLoaded?.window != nil && !destination.isBeingPresented && destination.transitionCoordinator == nil }
         if destination.presentingViewController == nil {
             failures.append("captured topMost was stale after async metadata")
         }
         screens.append(snapshot())
-        destination.dismiss(animated: false)
-        settle { destination.presentingViewController == nil }
+        Await.awaitCallback("the late promotion is dismissed", timeout: 3) { fulfill in
+            destination.dismiss(animated: false, completion: fulfill)
+        }
         externalClose()
     }
 
@@ -325,49 +331,57 @@ private final class PromoRig {
         let second = UIViewController()
         second.title = "deep-link-two"
         second.modalPresentationStyle = .fullScreen
-        frontmost().present(first, animated: true)
-        settle { first.presentingViewController != nil && first.viewIfLoaded?.window != nil && !first.isBeingPresented && first.transitionCoordinator == nil }
+        Await.awaitCallback("the first deep link is presented", timeout: 3) { fulfill in
+            frontmost().present(first, animated: true, completion: fulfill)
+        }
         screens.append(snapshot())
-        frontmost().present(second, animated: true)
-        settle { second.presentingViewController != nil && second.viewIfLoaded?.window != nil && !second.isBeingPresented && second.transitionCoordinator == nil }
+        Await.awaitCallback("the second deep link is presented", timeout: 3) { fulfill in
+            frontmost().present(second, animated: true, completion: fulfill)
+        }
         if second.presentingViewController == nil { failures.append("second deep link silently lost") }
         screens.append(snapshot())
-        second.dismiss(animated: false)
-        settle { second.presentingViewController == nil }
-        first.dismiss(animated: false)
-        settle { first.presentingViewController == nil }
+        Await.awaitCallback("the second deep link is dismissed", timeout: 3) { fulfill in
+            second.dismiss(animated: false, completion: fulfill)
+        }
+        Await.awaitCallback("the first deep link is dismissed", timeout: 3) { fulfill in
+            first.dismiss(animated: false, completion: fulfill)
+        }
         screens.append(snapshot())
     }
 
     func raceAutomaticSheets() {
         coordinator.route(to: \.sheet, onDismiss: { [weak self] in self?.onDismiss += 1 })
-        settle { self.snapshot().contains("sheet") }
+        awaitIdle("the automatic sheet arrived") { self.snapshot().contains("sheet") }
         waitForVisibleFrontmost()
         let external = UIViewController()
         external.title = "outside-induce"
         external.modalPresentationStyle = .pageSheet
-        frontmost().present(external, animated: true)
-        settle { external.presentingViewController != nil && external.viewIfLoaded?.window != nil && !external.isBeingPresented && external.transitionCoordinator == nil }
+        Await.awaitCallback("the induce sheet is presented", timeout: 3) { fulfill in
+            frontmost().present(external, animated: true, completion: fulfill)
+        }
         screens.append(snapshot())
         if external.presentingViewController == nil { failures.append("UIKit induce sheet was dropped") }
         var ctaCompletion = false
-        external.dismiss(animated: true) { ctaCompletion = true }
-        settle { ctaCompletion && external.presentingViewController == nil }
+        Await.awaitCallback("the induce sheet is dismissed", timeout: 3) { fulfill in
+            external.dismiss(animated: true) { ctaCompletion = true; fulfill() }
+        }
         if !ctaCompletion { failures.append("induce CTA dismissal completion missing") }
         let detail = UIViewController()
         detail.title = "promotion-detail"
         detail.modalPresentationStyle = .fullScreen
-        frontmost().present(detail, animated: true)
-        settle { detail.presentingViewController != nil && detail.viewIfLoaded?.window != nil && !detail.isBeingPresented && detail.transitionCoordinator == nil }
+        Await.awaitCallback("the promotion detail is presented", timeout: 3) { fulfill in
+            frontmost().present(detail, animated: true, completion: fulfill)
+        }
         if detail.presentingViewController == nil { failures.append("promotion detail after induce CTA missing") }
         screens.append(snapshot())
-        detail.dismiss(animated: false)
-        settle { detail.presentingViewController == nil }
-        settle { self.snapshot().contains("sheet") }
+        Await.awaitCallback("the promotion detail is dismissed", timeout: 3) { fulfill in
+            detail.dismiss(animated: false, completion: fulfill)
+        }
+        awaitIdle("the automatic sheet is back") { self.snapshot().contains("sheet") }
         if !snapshot().contains("sheet") { failures.append("Stinsen automatic sheet was dropped") }
         screens.append(snapshot())
         coordinator.popLast { [weak self] in self?.completion += 1 }
-        settle { self.completion > 0 }
+        awaitIdle("the pop completed") { self.completion > 0 }
         screens.append(snapshot())
     }
 
@@ -380,15 +394,20 @@ private final class PromoRig {
         window.layoutIfNeeded()
         screens.append(snapshot())
         // The app buffers a deep link until its new root is installed, then opens it.
-        DispatchQueue.main.async { [weak self] in self?.open(route) }
-        settle { self.screens.last != "root" }
+        Await.awaitCallback("the buffered route was opened", timeout: 3) { fulfill in
+            DispatchQueue.main.async { [weak self] in
+                self?.open(route)
+                fulfill()
+            }
+        }
         if screens.last == "root" { failures.append("deferred route never ran after root swap") }
     }
 
     func dismissFrontmostExternally() {
         let before = snapshot()
-        frontmost().dismiss(animated: false)
-        settle { self.snapshot() != before }
+        Await.awaitCallback("the frontmost screen is dismissed", timeout: 3) { fulfill in
+            frontmost().dismiss(animated: false, completion: fulfill)
+        }
         if snapshot() == before { failures.append("outside UIKit dismiss left \(before) visible") }
         screens.append(snapshot())
     }
@@ -398,13 +417,16 @@ private final class PromoRig {
         let controller = UIHostingController(rootView: child.view())
         controller.title = "parentless-share"
         controller.modalPresentationStyle = .pageSheet
-        frontmost().present(controller, animated: false)
         parentless = child
-        settle { controller.presentingViewController != nil && controller.viewIfLoaded?.window != nil }
+        Await.awaitCallback("the parentless sheet is presented", timeout: 3) { fulfill in
+            frontmost().present(controller, animated: false, completion: fulfill)
+        }
         if controller.presentingViewController == nil { failures.append("parentless coordinator did not appear") }
         screens.append(snapshot())
         child.dismissCoordinator { [weak self] in self?.completion += 1 }
-        settle { controller.presentingViewController == nil && self.completion > 0 }
+        Await.awaitHostIdle(of: [child.host], "the parentless sheet closed", until: {
+            controller.presentingViewController == nil && self.completion > 0
+        }, timeout: 3)
         if controller.presentingViewController != nil { failures.append("parentless coordinator did not close") }
         screens.append(snapshot())
         parentless = nil
@@ -412,7 +434,7 @@ private final class PromoRig {
 
     func delayedShareReturnAfterUserDismiss() {
         activeCoordinator.route(to: \.shareChild)
-        settle { self.snapshot().contains("share-child") }
+        awaitIdle("the share child arrived") { self.snapshot().contains("share-child") }
         if !snapshot().contains("share-child") { failures.append("share child did not appear") }
         screens.append(snapshot())
         guard let child = activeCoordinator.lastShareChild else {
@@ -422,17 +444,17 @@ private final class PromoRig {
         dismissFrontmostExternally() // user pulled the share sheet down during webhook delay
         open(.detail)
         let marker = snapshot()
-        let deadline = Date().addingTimeInterval(0.1)
-        while Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+        // The late return only has to come after the route above is done and nothing is in flight.
+        awaitIdle("the detail route is at rest") { true }
         child.dismissCoordinator { [weak self] in self?.completion += 1 }
-        settle { self.completion > 0 }
+        awaitIdle("the late completion ran") { self.completion > 0 }
         if snapshot() != marker { failures.append("late share completion closed another screen") }
         screens.append(snapshot())
     }
 
     func runChildApplyChain() {
         activeCoordinator.route(to: \.applyChild)
-        settle { self.snapshot().contains("apply-child") }
+        awaitIdle("the apply child arrived") { self.snapshot().contains("apply-child") }
         if !snapshot().contains("apply-child") { failures.append("apply child did not appear") }
         screens.append(snapshot())
         guard let child = activeCoordinator.lastApplyChild else {
@@ -442,7 +464,7 @@ private final class PromoRig {
         child.route(to: \.popup, onDismiss: { [weak self] in self?.onDismiss += 1 })
         waitFor("popup")
         child.popLast { [weak self] in self?.completion += 1 }
-        settle { !self.snapshot().contains("popup") }
+        awaitIdle("the popup closed") { !self.snapshot().contains("popup") }
         screens.append(snapshot())
         child.dismissCoordinator { [weak self] in
             guard let self else { return }
@@ -477,7 +499,7 @@ private final class PromoRig {
         return vc
     }
     private func waitForVisibleFrontmost() {
-        settle {
+        awaitIdle("the frontmost screen is attached") {
             let vc = self.frontmost()
             return vc.viewIfLoaded?.window != nil && !vc.isBeingPresented && vc.transitionCoordinator == nil
         }
@@ -486,9 +508,12 @@ private final class PromoRig {
             failures.append("frontmost screen was not fully attached")
         }
     }
-    private func settle(_ condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(3)
-        while !condition(), Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
+    /// Every coordinator the scenario routes through, so the wait ends when none of them has a transition in flight.
+    private var hosts: [NavigationHost] {
+        [coordinator.host] + [coordinator.lastShareChild?.host, coordinator.lastApplyChild?.host].compactMap { $0 }
+    }
+    private func awaitIdle(_ what: String, until condition: @escaping () -> Bool) {
+        Await.awaitHostIdle(of: hosts, what, until: condition, timeout: 3)
     }
 }
 

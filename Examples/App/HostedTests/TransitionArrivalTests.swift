@@ -80,7 +80,8 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertNil(first?.presentedViewController, "the second was not handed over on top of it")
         XCTAssertEqual(coordinator.stack.value.map(\.state), [.live, .pending])
 
-        fixture.settle(until: { first?.presentedViewController != nil })
+        fixture.awaitHostIdle(of: [coordinator.host], "the second follows once the first is over",
+                              until: { first?.presentedViewController != nil }, timeout: 3)
 
         XCTAssertNotNil(first?.presentedViewController, "and follows once the first is over")
         XCTAssertTrue(coordinator.failures.isEmpty)

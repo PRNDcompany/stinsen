@@ -210,12 +210,6 @@ final class ScenarioLibExtensionHostedTests: XCTestCase {
         window.layoutIfNeeded()
         heldWindow = window
     }
-    private func settle(_ condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(5)
-        while !condition() && Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
     private func finish(_ id: String, _ screens: [String], _ dismissed: Int,
                         _ completed: Int, _ failures: [String]) {
         let fields: [String: Any] = ["case_id": id, "screens": screens,
@@ -229,11 +223,11 @@ final class ScenarioLibExtensionHostedTests: XCTestCase {
         let owner = Lib6RouteOwner()
         show(UIHostingController(rootView: owner.view()))
         owner.route(to: \.leaf)
-        settle { owner.host.records.last?.state == .live }
+        Await.awaitHostIdle(of: [owner.host], "the route is live", until: { owner.host.records.last?.state == .live })
         let arrived = owner.host.records.last?.viewController?.title == "leaf"
         var completed = 0
         if arrived { owner.leafInstance.dismissCoordinator { completed += 1 } }
-        settle { owner.host.records.isEmpty && completed == 1 }
+        Await.awaitHostIdle(of: [owner.host], "the route closed and completed once", until: { owner.host.records.isEmpty && completed == 1 })
         var failures: [String] = []
         if !arrived { failures.append("leaf did not arrive") }
         if !owner.host.records.isEmpty { failures.append("leaf did not close") }
@@ -245,12 +239,12 @@ final class ScenarioLibExtensionHostedTests: XCTestCase {
         let owner = Lib6RouteOwner()
         show(UIHostingController(rootView: owner.view()))
         owner.route(to: \.container)
-        settle { owner.host.records.last?.state == .live }
+        Await.awaitHostIdle(of: [owner.host], "the route is live", until: { owner.host.records.last?.state == .live })
         let arrived = owner.host.records.last?.viewController?.title == "container"
         var completed = 0
         let child = owner.containerInstance.root.unwrap(Lib6Leaf.self)
         if arrived { child?.dismissCoordinator { completed += 1 } }
-        settle { owner.host.records.isEmpty && completed == 1 }
+        Await.awaitHostIdle(of: [owner.host], "the route closed and completed once", until: { owner.host.records.isEmpty && completed == 1 })
         var failures: [String] = []
         if !arrived { failures.append("container did not arrive") }
         if child?.parent !== owner.containerInstance { failures.append("child parent changed") }
@@ -263,10 +257,10 @@ final class ScenarioLibExtensionHostedTests: XCTestCase {
         let first = Lib6Leaf("first")
         let shell = Lib6ReplaceCoordinator(first)
         show(UIHostingController(rootView: shell.view()))
-        settle { first.appeared > 0 }
+        Await.awaitObserved("the first root appeared") { first.appeared > 0 }
         let second = Lib6Leaf("second")
         shell.replace(second)
-        settle { second.appeared > 0 }
+        Await.awaitObserved("the replacement appeared") { second.appeared > 0 }
         var failures: [String] = []
         if first.appeared == 0 { failures.append("first root did not appear") }
         if second.appeared == 0 { failures.append("replacement did not appear") }
@@ -279,9 +273,9 @@ final class ScenarioLibExtensionHostedTests: XCTestCase {
         let child = Lib6Leaf("hidden root")
         let shell = Lib6HiddenNavigationCoordinator(child)
         show(UIHostingController(rootView: shell.view()))
-        settle { shell.navigation?.viewControllers.count == 1 && child.appeared > 0 }
+        Await.awaitObserved("the inner navigation shows the hidden root") { shell.navigation?.viewControllers.count == 1 && child.appeared > 0 }
         child.route(to: \.detail)
-        settle { shell.navigation?.viewControllers.count == 2 }
+        Await.awaitHostIdle(of: [child.host], "the inner push arrived", until: { shell.navigation?.viewControllers.count == 2 })
         var failures: [String] = []
         if shell.navigation?.viewControllers.count != 2 { failures.append("inner push missing") }
         if child.parent !== shell { failures.append("hidden child parent missing") }
@@ -295,7 +289,7 @@ final class ScenarioLibExtensionHostedTests: XCTestCase {
             Text("external content").onAppear { appeared += 1 }
         }
         show(UIHostingController(rootView: empty.view()))
-        settle { appeared == 1 }
+        Await.awaitObserved("the root content appeared once") { appeared == 1 }
         finish("LIB-EMPTY", [appeared == 1 ? "external content" : "missing"], 0, 0,
                appeared == 1 ? [] : ["root content did not appear once"])
     }
@@ -309,10 +303,10 @@ final class ScenarioLibExtensionHostedTests: XCTestCase {
             catch is CancellationError { cancelled += 1 }
             catch {}
         }
-        settle { coordinator.host.records.last?.state == .live }
+        Await.awaitHostIdle(of: [coordinator.host], "the result route is live", until: { coordinator.host.records.last?.state == .live })
         let arrived = coordinator.host.records.last?.viewController?.title == "result"
         if arrived { coordinator.popLast(nil) }
-        settle { cancelled == 1 }
+        Await.awaitHostIdle(of: [coordinator.host], "the dismissal resumed the continuation", until: { cancelled == 1 })
         var failures: [String] = []
         if !arrived { failures.append("result did not arrive") }
         if cancelled != 1 { failures.append("cancellation resumes=\(cancelled)") }

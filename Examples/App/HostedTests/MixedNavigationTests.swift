@@ -26,7 +26,11 @@ import UIKit
 /// Carries `@Environment(\.dismiss)` out of the view it belongs to.
 @MainActor
 private final class DismissHandoff {
-    var dismiss: (() -> Void)?
+    var dismiss: (() -> Void)? {
+        didSet { if dismiss != nil { onSet?() } }
+    }
+    /// Called once the view has handed its dismiss action over.
+    var onSet: (() -> Void)?
 }
 private struct DismissingScreen: View {
     @Environment(\.dismiss) private var dismiss
@@ -88,18 +92,10 @@ final class MixedNavigationTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Pumps the run loop until `condition` holds, then stops.
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     private func makeRig(_ container: Rig.Container) {
         rig = Rig(container)
         // The coordinator can present from `base` once it is in a window, and not before.
-        settle(until: { self.rig.base.viewIfLoaded?.window != nil })
+        Await.awaitObserved("the rig reaches a window", timeout: 3) { self.rig.base.viewIfLoaded?.window != nil }
         XCTAssertNotNil(rig.base.viewIfLoaded?.window, "the rig never reached a window")
     }
 
@@ -117,11 +113,11 @@ final class MixedNavigationTests: XCTestCase {
     @discardableResult
     private func push(_ controller: UIViewController, id: String, onDismiss: (() -> Void)? = nil) -> UIViewController {
         coordinator.route(.push, to: controller, id: id, onDismiss: onDismiss)
-        settle(until: {
+        Await.awaitHostIdle(of: [coordinator.host], "\(id) reaches the top and UIKit is settled", until: {
             self.navigation.topViewController === controller
                 && self.navigation.transitionCoordinator == nil
                 && controller.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         XCTAssertTrue(navigation.topViewController === controller, "\(id) never reached the top: \(titles)")
         return controller
     }
@@ -129,19 +125,20 @@ final class MixedNavigationTests: XCTestCase {
     private func presentSheet(from presenter: UIViewController) -> UIViewController {
         let sheet = screen("sheet")
         sheet.modalPresentationStyle = .pageSheet
-        presenter.present(sheet, animated: false)
+        Await.awaitCallback("the sheet is presented", timeout: 3) { fulfill in
+            presenter.present(sheet, animated: false) { fulfill() }
+        }
         rig.window.layoutIfNeeded()
-        settle(until: { sheet.presentingViewController != nil && sheet.viewIfLoaded?.window != nil && !sheet.isBeingPresented })
         XCTAssertNotNil(sheet.presentingViewController, "the sheet never came up")
         return sheet
     }
 
     private func routeModalAndWaitForIt(onDismiss: @escaping () -> Void, content: some View) -> UIViewController? {
         coordinator.route(.modal, to: content, id: "modal", onDismiss: onDismiss)
-        settle(until: {
+        Await.awaitHostIdle(of: [coordinator.host], "the modal is up", until: {
             guard let modal = self.coordinator.stack.value.last?.viewController else { return false }
             return modal.presentingViewController != nil && modal.viewIfLoaded?.window != nil && !modal.isBeingPresented
-        })
+        }, timeout: 3)
         let modal = coordinator.stack.value.last?.viewController
         XCTAssertNotNil(modal?.presentingViewController, "the modal never came up")
         return modal
@@ -153,7 +150,10 @@ final class MixedNavigationTests: XCTestCase {
     /// two happened is printed; what is asserted is that by the next call it was reported,
     /// and only once.
     private func assertClosedExactlyOnce(fired: () -> Int, after what: String, file: StaticString = #filePath, line: UInt = #line) {
-        settle(until: { fired() > 0 }, timeout: 1.5)
+        // Not a sentinel: this observes what happens before any further call, and a sentinel route is one.
+        // The report may legitimately wait for the next call (see above), so this only lets the host
+        // finish what it has in flight before sampling `fired`; the popToRoot below is the next call.
+        Await.awaitHostIdle(of: [coordinator.host], "the host has finished what it had in flight after the dismissal", timeout: 1.5)
         let immediately = fired()
         print("DISMISS_OBSERVATION \(what): onDismiss runs before any further call = \(immediately == 1)")
 
@@ -174,7 +174,7 @@ final class MixedNavigationTests: XCTestCase {
         let sheet = presentSheet(from: b)
 
         coordinator.popLast()
-        settle(until: { sheet.presentingViewController == nil && !sheet.isBeingDismissed })
+        Await.awaitHostIdle(of: [coordinator.host], "the sheet is closed", until: { sheet.presentingViewController == nil && !sheet.isBeingDismissed }, timeout: 3)
 
         XCTAssertNil(sheet.presentingViewController, "the sheet was the top screen, so it is what popLast closed")
         XCTAssertTrue(navigation.viewControllers.elementsEqual([rig.base, a, b], by: ===), "[\(titles)]")
@@ -191,11 +191,11 @@ final class MixedNavigationTests: XCTestCase {
         let sheet = presentSheet(from: b)
 
         coordinator.popToRoot()
-        settle(until: {
+        Await.awaitHostIdle(of: [coordinator.host], "the sheet and every route are closed", until: {
             sheet.presentingViewController == nil
                 && self.navigation.viewControllers.count == 1
                 && self.navigation.transitionCoordinator == nil
-        })
+        }, timeout: 3)
 
         XCTAssertNil(sheet.presentingViewController)
         XCTAssertTrue(navigation.viewControllers.elementsEqual([rig.base], by: ===), "[\(titles)]")
@@ -222,11 +222,13 @@ final class MixedNavigationTests: XCTestCase {
         var fired = 0
         let handoff = DismissHandoff()
         guard let modal = routeModalAndWaitForIt(onDismiss: { fired += 1 }, content: DismissingScreen(handoff: handoff)) else { return }
-        settle(until: { handoff.dismiss != nil })
+        Await.awaitCallback("the view hands over its dismiss action", timeout: 3) { fulfill in
+            if handoff.dismiss != nil { fulfill() } else { handoff.onSet = fulfill }
+        }
         XCTAssertNotNil(handoff.dismiss, "the view never appeared, so there is no dismiss action to call")
 
         handoff.dismiss?()
-        settle(until: { modal.presentingViewController == nil })
+        Await.awaitHostIdle(of: [coordinator.host], "SwiftUI has closed the modal", until: { modal.presentingViewController == nil }, timeout: 3)
         XCTAssertNil(modal.presentingViewController, "SwiftUI closed the modal")
         assertClosedExactlyOnce(fired: { fired }, after: "environment dismiss")
     }

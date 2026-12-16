@@ -27,7 +27,11 @@ private final class LineCoordinator: RouteLineProviding {
     @Route(LinePresentation.push) var second = makeSecond
     @Route(LinePresentation.push) var child = makeChild
     var factoryFlags: [Bool] = []
-    var received: [String] = []
+    var received: [String] = [] {
+        didSet { onReceive?() }
+    }
+    /// Called after a screen's input was received, so a test can end its wait on it.
+    var onReceive: (() -> Void)?
     var routeLineEntries: [RouteLineEntry] {
         [RouteLineEntry(\LineCoordinator.first), RouteLineEntry(\LineCoordinator.second),
          RouteLineEntry(\LineCoordinator.child),
@@ -153,6 +157,11 @@ final class RouteLineHostedTests: XCTestCase {
         let coordinator = LineCoordinator()
         let fixture = AppHostFixture(coordinator: coordinator)
         var firstFinished = false
+        let firstReceived = expectation(description: "the first line made its first screen")
+        coordinator.onReceive = {
+            coordinator.onReceive = nil
+            firstReceived.fulfill()
+        }
         let first = Task {
             let result = await coordinator.openRouteLine([
                 .init(identifier: "first", input: try JSONEncoder().encode("one")),
@@ -161,10 +170,7 @@ final class RouteLineHostedTests: XCTestCase {
             firstFinished = true
             return result
         }
-        let deadline = Date().addingTimeInterval(3)
-        while coordinator.received.isEmpty && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 1_000_000)
-        }
+        await fulfillment(of: [firstReceived], timeout: 3)
         XCTAssertEqual(coordinator.received, ["one"])
         XCTAssertFalse(firstFinished)
         let second = Task {
@@ -259,12 +265,12 @@ final class DismissContextHostedTests: XCTestCase {
         )
     }
 
-    private func awaitScreen(_ fixture: AppHostFixture, _ screen: UIViewController) {
-        fixture.settle(until: {
+    private func awaitScreen(_ fixture: AppHostFixture, _ host: NavigationHost, _ screen: UIViewController) {
+        fixture.awaitHostIdle(of: [host], "the screen is on top", until: {
             fixture.navigation.topViewController === screen
                 && screen.viewIfLoaded?.window != nil
                 && fixture.navigation.transitionCoordinator == nil
-        })
+        }, timeout: 3)
         XCTAssertTrue(fixture.navigation.topViewController === screen)
     }
 
@@ -276,7 +282,7 @@ final class DismissContextHostedTests: XCTestCase {
         coordinator.route(contextualPresentation { dismissed, context in
             received.append((dismissed, context.animated, context.isRestoring))
         }, to: screen)
-        awaitScreen(fixture, screen)
+        awaitScreen(fixture, coordinator.host, screen)
 
         coordinator.root(\.alternativeRoot)
 
@@ -295,10 +301,11 @@ final class DismissContextHostedTests: XCTestCase {
         coordinator.route(contextualPresentation { dismissed, context in
             received.append((dismissed, context.animated, context.isRestoring))
         }, to: screen)
-        awaitScreen(fixture, screen)
+        awaitScreen(fixture, coordinator.host, screen)
 
         coordinator.popLast()
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 1 })
+        fixture.awaitHostIdle(of: [coordinator.host], "the screen was popped",
+                              until: { fixture.navigation.viewControllers.count == 1 }, timeout: 3)
 
         XCTAssertEqual(received.count, 1)
         XCTAssertTrue(received.first?.0 === screen)
@@ -315,7 +322,7 @@ final class DismissContextHostedTests: XCTestCase {
         coordinator.route(AnyPresentationType(LegacyDismissPresentation {
             dismissed.append($0)
         }), to: screen)
-        awaitScreen(fixture, screen)
+        awaitScreen(fixture, coordinator.host, screen)
 
         coordinator.root(\.alternativeRoot)
 

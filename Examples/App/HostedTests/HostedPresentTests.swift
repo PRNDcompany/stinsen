@@ -11,6 +11,7 @@
 import UIKit
 import XCTest
 
+@MainActor
 final class HostedPresentTests: XCTestCase {
 
     private let limit: TimeInterval = 5
@@ -18,7 +19,7 @@ final class HostedPresentTests: XCTestCase {
     func testPresentCompletion_inAppHost() throws {
         continueAfterFailure = true
 
-        guard let window = waitForKeyWindow(timeout: 15) else {
+        guard let window = keyWindow(timeout: 15) else {
             print("HOSTED_PRESENT noKeyWindow scenes=\(UIApplication.shared.connectedScenes.count)")
             XCTFail("the app host has no key window within 15s")
             return
@@ -60,16 +61,16 @@ final class HostedPresentTests: XCTestCase {
         }
     }
 
-    private func waitForKeyWindow(timeout: TimeInterval) -> UIWindow? {
-        let deadline = Date().addingTimeInterval(timeout)
-        repeat {
+    /// The app host's key window, once the app has one (layer 4: no signal says the scene is ready).
+    private func keyWindow(timeout: TimeInterval) -> UIWindow? {
+        func current() -> UIWindow? {
             let windows = UIApplication.shared.connectedScenes
                 .compactMap { $0 as? UIWindowScene }
                 .flatMap { $0.windows }
-            if let key = windows.first(where: { $0.isKeyWindow }), key.rootViewController != nil { return key }
-            RunLoop.current.run(until: Date().addingTimeInterval(0.05))
-        } while Date() < deadline
-        return nil
+            return windows.first(where: { $0.isKeyWindow && $0.rootViewController != nil })
+        }
+        awaitObserved("the app host has a key window", timeout: timeout, failsOnTimeout: false) { current() != nil }
+        return current()
     }
 
     private func topViewController(of window: UIWindow) -> UIViewController? {
