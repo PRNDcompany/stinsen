@@ -298,9 +298,11 @@ final class RouteLineSnapshotTests: XCTestCase {
         ])
         let data = try JSONEncoder().encode(snapshot)
         let task = Task { await coordinator.restoreRouteLineSnapshot(from: data) }
-        // Nothing announces that the restore has started and parked itself on the missing anchor: it starts on
-        // the first suspension of this test, so a few yields let it run to its wait before the assertion.
-        for _ in 0..<5 { await Task.yield() }
+        // The restore takes the host's route-line turn before it waits for the missing anchor, so the turn being
+        // held is the sign that it has started; wait for that, not for a number of yields.
+        await awaitObservedAsync("the restore has taken the host's route-line turn", timeout: 3, until: {
+            coordinator.host.routeLineOpenInProgress
+        })
         XCTAssertTrue(coordinator.stack.value.isEmpty)
 
         let fixture = HostFixture(coordinator: coordinator)

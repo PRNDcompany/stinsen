@@ -47,7 +47,7 @@ final class NavigationHost {
 
     /// A line holds its turn across arrival waits, so another line on this host cannot
     /// insert screens between its steps.
-    private var routeLineOpenInProgress = false
+    private(set) var routeLineOpenInProgress = false
     private var routeLineOpenWaiters: [CheckedContinuation<Void, Never>] = []
 
     func beginRouteLineOpen() async {
