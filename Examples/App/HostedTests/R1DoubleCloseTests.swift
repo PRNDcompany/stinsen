@@ -4,9 +4,15 @@
 //
 //  R1. The two-tap path: a close asked for twice in a row. On Stinsen 2.1.1 an empty stack's
 //  `popLast` / `popToRoot` never ran its action (the second call: 0 times). The contract on this
-//  branch says "nothing to close: the action runs once, after the call returns"
-//  (`NavigationCoordinatable.dismissCoordinator` doc). This file measures what the second action does
+//  branch says "nothing to close from the start: the action runs once, after the call returns"
+//  (`NavigationCoordinatable.dismissCoordinator` doc). This file pins what the second action does
 //  when the first close is still the only thing there was to close.
+//
+//  D decision (R1.4e): a `popLast` / `popToRoot` asked while an earlier close is still under way (the
+//  same turn, or the transition still running) has nothing new to close: the earlier close already took
+//  the screens, so a2 is not run and its closure is let go. Once the earlier close has ended, the stack
+//  is empty from the start and a2 runs once, after the call returns. 2.x ran a2 0 times at all three
+//  moments; the settled case (a2 == 1) is where this branch differs from 2.x on purpose.
 //
 //  Six tests, a real `UINavigationController` in a window of the app's scene, `animated: true`
 //  (`popLast` / `popToRoot` always close animated):
@@ -19,8 +25,9 @@
 //  Each test then settles to quiet and records a1, a2, the stack's titles, x's `onDismiss` count,
 //  the coordinator's `failures` and the misuse reports; one line `R1DOUBLE {json}`.
 //
-//  Expected values are 2.1.1's: a1 == 1, a2 == 0, stack == ["root"], x closed, x's onDismiss == 1,
-//  no failure, no misuse. A red here is a place where this branch differs from 2.x; it is left red.
+//  Expected values: a1 == 1; a2 == 0 in the same turn and in flight, a2 == 1 settled; stack == ["root"],
+//  x closed, x's onDismiss == 1, no failure, no misuse. The in-flight tests also check that the closure
+//  of a2 is let go when the call returns.
 //
 //  Waits are `settle(until:)` and `drainTurns()`; nothing is timed. "a2 never comes" cannot be waited
 //  for, so the end is: the stack is as expected, UIKit is still, the host has nothing queued, then a
@@ -86,6 +93,9 @@ private final class R1dCoordinator: NavigationCoordinatable, CoordinatorLifecycl
     func makeMain() -> some View { Text("r1d") }
 }
 
+@MainActor
+private final class R1dProbe {}
+
 private enum Moment: String {
     case sameTurn, inFlight, settled
 }
@@ -130,7 +140,8 @@ final class R1DoubleCloseTests: XCTestCase {
     ///
     /// 2.1.1: the first call empties `stack.value` before it returns (`@Published`, written in the
     /// call), so the second call sees `count == 0`: `popTo(-2, a2)`, stored at key -2, nothing closed,
-    /// a2 never read. a1 runs once when the screen goes. Expected here: a1 1, a2 0.
+    /// a2 never read. a1 runs once when the screen goes. D decision: the first close already took x, so
+    /// a1 1, a2 0.
     func testPopLast_twice_sameTurn() {
         run(name: "popLast_sameTurn", moment: .sameTurn, toRoot: false)
     }
@@ -141,6 +152,7 @@ final class R1DoubleCloseTests: XCTestCase {
     /// 2.1.1: same as the same-turn case, `stack.value` was emptied by the first call and does not
     /// come back; the second is `popTo(-2, a2)`, 0 calls. In flight the UIKit pop may not have been
     /// started yet (the `poppedTo` sink is a turn behind), which changes nothing for the books.
+    /// D decision: a1 1, a2 0, and a2's closure is let go when the call returns.
     func testPopLast_twice_whileTheFirstPopIsInFlight() {
         run(name: "popLast_inFlight", moment: .inFlight, toRoot: false)
     }
@@ -148,7 +160,8 @@ final class R1DoubleCloseTests: XCTestCase {
     /// root + x; `popLast(a1)`, wait until the pop has ended and UIKit is still, then `popLast(a2)`.
     ///
     /// 2.1.1: `disappear(-1)` has run a1 and cleared key -1; the second is `popTo(-2, a2)`, empty
-    /// stack, a2 stored and never run. Expected: a1 1, a2 0.
+    /// stack, a2 stored and never run: 2.x gives a2 0. D decision: the stack is empty from the start
+    /// now, nothing is under way, so "nothing to close" holds and a2 runs once: a1 1, a2 1.
     func testPopLast_twice_afterTheFirstPopSettled() {
         run(name: "popLast_settled", moment: .settled, toRoot: false)
     }
@@ -161,7 +174,7 @@ final class R1DoubleCloseTests: XCTestCase {
     /// and the guard `-1 + 1 <= count` also passes on an empty stack, so the second call writes
     /// `dismissalAction[-1] = a2` over a1 before `disappear(-1)` has read it (a turn later at the
     /// earliest) and runs `value = []` again. By that reading 2.1.1 runs a2 once and a1 never here.
-    /// The assertion is the brief's (a1 1, a2 0), not that reading.
+    /// D decision: the first close already took x and y, so a1 1, a2 0.
     func testPopToRoot_twice_sameTurn() {
         run(name: "popToRoot_sameTurn", moment: .sameTurn, toRoot: true)
     }
@@ -171,7 +184,8 @@ final class R1DoubleCloseTests: XCTestCase {
     ///
     /// 2.1.1: same key -1 as above; if `disappear(-1)` has not run yet (the pop is still moving), a2
     /// replaces a1 and runs, a1 never does; if it has, a1 ran and a2 is stored for nobody. Which
-    /// depends on when the presentation's `onDissmissed` fires, not run here. Asserted: a1 1, a2 0.
+    /// depends on when the presentation's `onDissmissed` fires, not run here. D decision: a1 1, a2 0, and
+    /// a2's closure is let go when the call returns.
     func testPopToRoot_twice_whileTheFirstPopIsInFlight() {
         run(name: "popToRoot_inFlight", moment: .inFlight, toRoot: true)
     }
@@ -179,7 +193,8 @@ final class R1DoubleCloseTests: XCTestCase {
     /// root + x + y; `popToRoot(a1)`, wait until it has ended, then `popToRoot(a2)`.
     ///
     /// 2.1.1: `disappear(-1)` already ran a1 and cleared key -1, so the second `popTo(-1, a2)` stores
-    /// a2 at -1, `value = []` again, and nothing will call `disappear(-1)`: a1 1, a2 0.
+    /// a2 at -1, `value = []` again, and nothing will call `disappear(-1)`: 2.x gives a2 0. D decision:
+    /// nothing is under way and nothing is left to close, so a2 runs once: a1 1, a2 1.
     func testPopToRoot_twice_afterTheFirstPopSettled() {
         run(name: "popToRoot_settled", moment: .settled, toRoot: true)
     }
@@ -248,7 +263,16 @@ final class R1DoubleCloseTests: XCTestCase {
             }
         }
         let a1BeforeSecond = a1
-        close { a2 += 1 }
+        // Whether the closure of a2 is gone once the call has returned; only asked in flight.
+        weak var probe: R1dProbe?
+        autoreleasepool {
+            let held = R1dProbe()
+            probe = held
+            close { a2 += 1; _ = held }
+        }
+        if moment == .inFlight {
+            XCTAssertNil(probe, "a2 is not run, so its closure is let go when the call returns")
+        }
 
         settle(until: { a1 > 0 && nav.viewControllers.count == 1 && quiet(nav, host) })
         drainTurns()
@@ -271,7 +295,11 @@ final class R1DoubleCloseTests: XCTestCase {
         print("R1DOUBLE \(String(data: data, encoding: .utf8)!)")
 
         XCTAssertEqual(a1, 1, "a1 runs once")
-        XCTAssertEqual(a2, 0, "a2: nothing is left to close, as in 2.1.1")
+        if moment == .settled {
+            XCTAssertEqual(a2, 1, "a2: nothing to close from the start, once (2.x: 0)")
+        } else {
+            XCTAssertEqual(a2, 0, "a2: the earlier close took everything, so there is nothing new to close")
+        }
         XCTAssertEqual(stack, ["root"], "only the root is left")
         XCTAssertFalse(nav.viewControllers.contains { $0 === x }, "x is closed")
         XCTAssertEqual(xDismissed, 1, "x's onDismiss runs once")
