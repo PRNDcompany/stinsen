@@ -34,8 +34,11 @@ final class CompletionContractBoundaryTests: XCTestCase {
         misuse = []
         originalHandler = PresentationMisuse.assertHandler
         originalObserver = PresentationMisuse.observer
-        // `assertionFailure` ends the process; DEBUG's half of a report goes to a recorder.
-        PresentationMisuse.assertHandler = { [unowned self] message in self.misuse.append(message) }
+        // `assertionFailure` ends the process, so DEBUG's half of a report is swallowed here.
+        // Reports are counted once, through the observer: `report` calls the observer for every
+        // report and the assert handler only for those that assert in DEBUG, so counting both
+        // would count one report twice.
+        PresentationMisuse.assertHandler = { _ in }
         PresentationMisuse.observer = { [unowned self] message in self.misuse.append(message) }
     }
 
