@@ -11,13 +11,11 @@ final class CoordinatorMemoryLeakDetector {
     /// Track a coordinator that should be deallocated soon
     func trackCoordinator<T: Coordinatable>(_ coordinator: T, file: String, line: Int, function: String) {
         #if DEBUG
-        // Store weak reference to check later
-        weak let weakCoordinator = coordinator
         let coordinatorType = String(describing: type(of: coordinator))
         
-        // Check after a delay to see if it was deallocated
-        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in
-            if weakCoordinator != nil {
+        // Check after a delay to see if it was deallocated (the coordinator is captured weakly)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self, weak coordinator] in
+            if coordinator != nil {
                 self?.showMemoryLeakAlert(
                     coordinatorType: coordinatorType,
                     file: file,
