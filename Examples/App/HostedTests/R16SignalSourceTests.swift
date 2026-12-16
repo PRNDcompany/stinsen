@@ -1,0 +1,262 @@
+//
+//  R16SignalSourceTests.swift
+//  StinsenHostedTests
+//
+//  R1.6 (a). Where the host hears a screen's appearance from, once the injected probe is on its way out.
+//  Written before the Sources change (`.local/r1/r1.6a/sources.diff`): red on HEAD, green with the diff.
+//
+//  1. `testForeignScreenBusyWithNoCoordinator_*` (C1, the noCoordinator branch of
+//     `NavigationHost.wakeWhenBusyContextSettles`)
+//     A navigation controller the app made (no `NavigationDelegateProxy`, nobody here owns it), the host
+//     bound to its root, and a screen the app pushed itself on top. That screen is busy with no
+//     `transitionCoordinator`, which `resolveContext` reads as `.busy`, and the host has no probe on it,
+//     so nothing tells the host when the busy is over. HEAD: the route waits for the give-up check
+//     (`transitionTimeout`, 3s) and then fails. With C1 the host looks once, a turn later.
+//     Not made with real UIKit: a real `present(animated: false)` was measured with `isBeingPresented`
+//     true for ~0.2s after it returned (`.local/p4/hosted-*.log`, HOSTED_PRESENT), and whether UIKit gives
+//     it a `transitionCoordinator` is not measured. A stand-in overrides `isBeingPresented` instead, the
+//     way `BusyControlViewController` in `TransitionArrivalTests` does, and its busy ends with no
+//     appearance event, as a foreign screen's does for a host that is not listening to it.
+//  2. `testForeignScreenBusyWithNoCoordinator_looksOnlyOnce` (the same branch: no new poll)
+//     The busy does not end. The branch is entered by the route and by the one wake, not by every turn.
+//  3. `testLibraryAnchor_*` (a1: `IntrospectionUIViewController` reports itself)
+//     The SwiftUI entry point (`coordinator.view()`): its anchor is a library screen, so the host is told
+//     by the screen itself and no `ScreenProbe` child is put in it. The app-facing callbacks of the
+//     coordinator still come, once each.
+//
+//  Waits are `settle(until:)` and `drainTurns()`; nothing is timed.
+//
+
+import XCTest
+import SwiftUI
+import UIKit
+@testable import Stinsen
+
+// MARK: - Fixtures
+
+/// A screen that can read as mid-presentation with no transition coordinator behind it.
+private final class R16BusyScreen: UIViewController {
+    var simulatedBusy = false
+
+    override var isBeingPresented: Bool {
+        simulatedBusy || super.isBeingPresented
+    }
+}
+
+@MainActor
+private final class R16Coordinator: NavigationCoordinatable, CoordinatorLifecycleAware {
+    let stack = NavigationStack<R16Coordinator>(initial: \.main)
+    @Root var main = makeMain
+
+    private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
+
+    enum Seen: Equatable {
+        case willAppear, didAppear, willDisappear
+        case didDisappear(ScreenDisappearReason)
+    }
+    /// What the app-facing callbacks said, in order.
+    private(set) var seen: [(event: Seen, viewController: UIViewController)] = []
+
+    func screenWillAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {
+        seen.append((.willAppear, viewController))
+    }
+
+    func screenDidAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {
+        seen.append((.didAppear, viewController))
+    }
+
+    func screenWillDisappear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {
+        seen.append((.willDisappear, viewController))
+    }
+
+    func screenDidDisappear(_ route: RouteKey, viewController: UIViewController, reason: ScreenDisappearReason) {
+        seen.append((.didDisappear(reason), viewController))
+    }
+
+    func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure) {
+        failures.append((route, reason))
+    }
+
+    func makeMain() -> some View { Text("r16") }
+}
+
+@MainActor
+final class R16SignalSourceTests: XCTestCase {
+
+    private var window: UIWindow?
+    private var hosts: [NavigationHost] = []
+    private var originalHandler: ((String) -> Void)!
+    private var originalObserver: ((String) -> Void)?
+    private var misuse: [String] = []
+
+    override func setUp() {
+        super.setUp()
+        DeferredMisuseReportLifetime.begin()
+        misuse = []
+        originalHandler = PresentationMisuse.assertHandler
+        originalObserver = PresentationMisuse.observer
+        // `assertionFailure` ends the process; DEBUG's half of a report goes to a recorder.
+        PresentationMisuse.assertHandler = { [unowned self] message in self.misuse.append(message) }
+        PresentationMisuse.observer = { [unowned self] message in self.misuse.append(message) }
+    }
+
+    override func tearDown() {
+        hosts.forEach { $0.teardown() }
+        hosts = []
+        window?.rootViewController = nil
+        window?.isHidden = true
+        window = nil
+        DeferredMisuseReportLifetime.end()
+        PresentationMisuse.assertHandler = originalHandler
+        PresentationMisuse.observer = originalObserver
+        originalHandler = nil
+        originalObserver = nil
+        super.tearDown()
+    }
+
+    // MARK: - 1. C1: a busy on a screen the host does not listen to
+
+    /// RED on HEAD. The route is asked for while the app's own screen on top reads as busy; the busy
+    /// ends in the same turn, with no appearance event the host can hear. Nothing wakes the queue, so the
+    /// route goes up only when the give-up check (3s) has failed it, and the test stops waiting after 1s.
+    /// With C1 the branch schedules one look a turn later, finds the context ready and pushes.
+    func testForeignScreenBusyWithNoCoordinator_routeGoesUpLongBeforeTheGiveUpCheck() {
+        guard let rig = makeForeignBusyRig() else { return }
+        let before = NavigationHost.busySignalStats[.noCoordinator, default: 0]
+
+        let next = UIViewController()
+        rig.coordinator.route(.push, to: next)
+
+        let entered = NavigationHost.busySignalStats[.noCoordinator, default: 0] - before
+        guard entered >= 1, rig.host.debugPendingRecordCount == 1 else {
+            XCTFail("[setup] the route was not held up by a busy with no coordinator: entered \(entered), pending \(rig.host.debugPendingRecordCount)")
+            return
+        }
+        // The busy ends in this turn, before anything that was scheduled by the route has run.
+        rig.foreign.simulatedBusy = false
+
+        settle(until: { rig.nav.viewControllers.contains { $0 === next } }, timeout: 1)
+        let arrived = rig.nav.viewControllers.contains { $0 === next }
+        XCTAssertTrue(arrived, "the route is on the stack within 1s, long before the 3s give-up check")
+        XCTAssertTrue(rig.coordinator.failures.isEmpty, "no failure reported: \(rig.coordinator.failures)")
+        XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
+    }
+
+    /// RED on HEAD (the branch is entered once there, not twice). The busy does not end. The branch is
+    /// entered by the route (1) and by the one wake a turn later (2) and not again: no poll, however
+    /// many turns go by. Whether the wake is a poll is exactly this count: a wake that rescheduled itself
+    /// would enter the branch every turn.
+    func testForeignScreenBusyWithNoCoordinator_looksOnlyOnce() {
+        guard let rig = makeForeignBusyRig() else { return }
+        let before = NavigationHost.busySignalStats[.noCoordinator, default: 0]
+
+        rig.coordinator.route(.push, to: UIViewController())
+        drainTurns()
+        drainTurns()
+        drainTurns()
+
+        let entered = NavigationHost.busySignalStats[.noCoordinator, default: 0] - before
+        XCTAssertEqual(entered, 2, "the route's own look, then one more a turn later; not one per turn")
+        XCTAssertEqual(rig.host.debugPendingRecordCount, 1, "the busy has not ended, so the route is still waiting")
+    }
+
+    private struct ForeignBusyRig {
+        let coordinator: R16Coordinator
+        let host: NavigationHost
+        let nav: UINavigationController
+        let foreign: R16BusyScreen
+    }
+
+    /// A navigation controller of the app's own with the host bound to its root, and a screen the app
+    /// pushed on top without telling the host, still, in the window, and now reading as busy.
+    private func makeForeignBusyRig() -> ForeignBusyRig? {
+        let coordinator = R16Coordinator()
+        let base = UIViewController()
+        let nav = UINavigationController(rootViewController: base)
+        show(nav)
+        let host = coordinator.host
+        DeferredMisuseReportLifetime.register(host)
+        hosts.append(host)
+        host.bind(base: base)
+
+        let foreign = R16BusyScreen()
+        nav.pushViewController(foreign, animated: false)
+        settle(until: { foreign.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
+        guard foreign.viewIfLoaded?.window != nil, nav.transitionCoordinator == nil else {
+            XCTFail("[setup] the app's screen is not on the window and still")
+            return nil
+        }
+        guard ScreenLifecycleAttachment.attached(to: foreign, receiver: host) == nil else {
+            XCTFail("[setup] the host listens to the app's screen")
+            return nil
+        }
+        foreign.simulatedBusy = true
+        return ForeignBusyRig(coordinator: coordinator, host: host, nav: nav, foreign: foreign)
+    }
+
+    // MARK: - 2. a1: the anchor of `view()` reports itself
+
+    /// RED on HEAD: the anchor has a `ScreenProbe` child and the host's observation of it is that probe.
+    /// With a1 the anchor is a `ScreenLifecycleReporting` screen: no probe, the observation is the
+    /// reporter's. The callbacks of the coordinator are the same either way (and are what keeps this
+    /// from being a test of a type name): the anchor appeared, then, when a screen is pushed over it,
+    /// it was told it would disappear and did, covered, once each.
+    func testLibraryAnchor_reportsItself_andTheCoordinatorStillHearsIt() {
+        let coordinator = R16Coordinator()
+        let anchored = UIHostingController(rootView: coordinator.view())
+        let nav = UINavigationController(rootViewController: anchored)
+        show(nav)
+        let host = coordinator.host
+        DeferredMisuseReportLifetime.register(host)
+        hosts.append(host)
+
+        settle(until: { coordinator.seen.contains { $0.event == .didAppear } })
+        guard let base = host.base, base is IntrospectionUIViewController,
+              coordinator.seen.contains(where: { $0.event == .didAppear && $0.viewController === base }) else {
+            XCTFail("[setup] the host is not bound to the anchor of view(), or it did not appear: \(String(describing: host.base))")
+            return
+        }
+
+        XCTAssertFalse(base.children.contains { $0 is ScreenProbe }, "no probe is injected into a library screen")
+        let observation = ScreenLifecycleAttachment.attached(to: base, receiver: host)
+        XCTAssertNotNil(observation, "the host has an observation of the anchor")
+        XCTAssertFalse(observation is ScreenProbe, "and it is the screen's own report, not a probe's")
+
+        coordinator.route(.push, to: UIViewController())
+        settle(until: { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil && host.debugPendingRecordCount == 0 })
+        drainTurns()
+
+        let anchorEvents = coordinator.seen.filter { $0.viewController === base }.map(\.event)
+        XCTAssertEqual(anchorEvents.filter { $0 == .didAppear }.count, 1, "appeared once: \(anchorEvents)")
+        XCTAssertEqual(anchorEvents.filter { $0 == .willDisappear }.count, 1, "will-disappear once: \(anchorEvents)")
+        XCTAssertEqual(
+            anchorEvents.filter { $0 == .didDisappear(.covered) }.count, 1,
+            "did-disappear once, covered: \(anchorEvents)"
+        )
+        XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
+        XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
+    }
+
+    // MARK: - Helpers
+
+    private func show(_ root: UIViewController) {
+        let window = AppHostWindow.make()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        root.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        self.window = window
+    }
+
+    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    /// Lets turns of the run loop go by, none of them timed, so a call that was going to come would have come.
+    private func drainTurns() {
+        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+    }
+}
