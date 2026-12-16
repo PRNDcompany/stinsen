@@ -656,7 +656,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         XCTAssertEqual(firstNav.viewControllers.count, 2)
     }
 
-    // MARK: - (5) @Root switch preserves anchor and ScreenProbe
+    // MARK: - (5) @Root switch preserves the anchor as the host's event source
 
     func testCustomizeNavContainer_rootSwitch_preservesAnchorAndAllowsPush() {
         let coordinator = RootSwitchingCustomNavCoordinator()
@@ -673,8 +673,11 @@ final class CustomizeNavigationContainerTests: XCTestCase {
               let initialBase = coordinator.host.base else {
             return XCTFail("initial anchor or navigation controller was never created")
         }
-        guard let initialProbe = ScreenProbe.attached(to: initialBase, receiver: coordinator.host) else {
-            return XCTFail("initial ScreenProbe was never attached to host.base")
+        // The anchor is this host's source of screen events: a library screen, it reports them
+        // itself (R1.6, decided as Q), where it used to be watched by an injected ScreenProbe.
+        guard let initialObservation = ScreenLifecycleAttachment.attached(to: initialBase, receiver: coordinator.host),
+              !(initialObservation is ScreenProbe) else {
+            return XCTFail("host.base never reported its own screen events to this host")
         }
 
         coordinator.root(\.second)
@@ -686,7 +689,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
 
         XCTAssertTrue(coordinator.secondRootAppeared)
         XCTAssertTrue(coordinator.host.base === initialBase)
-        XCTAssertTrue(ScreenProbe.attached(to: initialBase, receiver: coordinator.host) === initialProbe)
+        XCTAssertTrue(ScreenLifecycleAttachment.attached(to: initialBase, receiver: coordinator.host) === initialObservation)
         XCTAssertTrue(coordinator.capturedNavigation === initialNav)
 
         coordinator.route(.push, to: Text("after-root-switch"), id: "after-root-switch")
@@ -1058,8 +1061,11 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         guard let initialBase = coordinator.host.base else {
             return XCTFail("floating panel coordinator anchor was never created")
         }
-        guard let initialProbe = ScreenProbe.attached(to: initialBase, receiver: coordinator.host) else {
-            return XCTFail("initial ScreenProbe was never attached to host.base")
+        // The anchor is this host's source of screen events: a library screen, it reports them
+        // itself (R1.6, decided as Q), where it used to be watched by an injected ScreenProbe.
+        guard let initialObservation = ScreenLifecycleAttachment.attached(to: initialBase, receiver: coordinator.host),
+              !(initialObservation is ScreenProbe) else {
+            return XCTFail("host.base never reported its own screen events to this host")
         }
 
         XCTAssertTrue(initialBase.navigationController === outerNav)
@@ -1134,7 +1140,7 @@ final class CustomizeNavigationContainerTests: XCTestCase {
         })
         XCTAssertTrue(coordinator.secondRootAppeared)
         XCTAssertTrue(coordinator.host.base === initialBase)
-        XCTAssertTrue(ScreenProbe.attached(to: initialBase, receiver: coordinator.host) === initialProbe)
+        XCTAssertTrue(ScreenLifecycleAttachment.attached(to: initialBase, receiver: coordinator.host) === initialObservation)
         XCTAssertTrue(coordinator.host.base?.navigationController === outerNav)
 
         coordinator.route(.push, to: Text("after-panel-root-switch"), id: "after-panel-root-switch")
