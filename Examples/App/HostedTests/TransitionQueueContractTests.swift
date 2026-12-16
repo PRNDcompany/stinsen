@@ -154,6 +154,37 @@ private final class RootSwitchShell: NavigationCoordinatable {
     func makeIncoming() -> some View { Text("incoming") }
 }
 
+/// What a SwiftUI root keeps alive: an object its view holds, as an app's view model or store would be.
+/// A coordinator cannot stand in for it, because a root that is a coordinator is rendered by UIKit.
+@MainActor
+private final class SwiftUIRootProbe {}
+
+private struct SwiftUIRootView: View {
+    let probe: SwiftUIRootProbe
+    var body: some View { Text("outgoing") }
+}
+
+/// A coordinator whose two roots are both views, so a switch between them stays inside one
+/// SwiftUI renderer. It keeps the outgoing view's probe weakly, so holding the shell does not
+/// keep the probe alive.
+@MainActor
+private final class SwiftUIRootShell: NavigationCoordinatable {
+    let stack = CoordinatorStack<SwiftUIRootShell>(initial: \.outgoing)
+
+    @Root var outgoing = makeOutgoing
+    @Root var incoming = makeIncoming
+
+    private(set) weak var outgoingProbe: SwiftUIRootProbe?
+
+    func makeOutgoing() -> some View {
+        let probe = SwiftUIRootProbe()
+        outgoingProbe = probe
+        return SwiftUIRootView(probe: probe)
+    }
+
+    func makeIncoming() -> some View { Text("incoming") }
+}
+
 /// A window on the app's scene with the coordinator inside a navigation controller.
 @MainActor
 private final class Rig<Root: NavigationCoordinatable> {
@@ -640,5 +671,43 @@ final class TransitionQueueContractTests: XCTestCase {
         }
         contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
                  "only the shell is left on the stack, found \(titles(navigation))")
+    }
+
+    // MARK: - 7. An animated root switch between two SwiftUI roots
+
+    func testAnimatedSwiftUIRootSwitch_releasesTheOutgoingRoot() {
+        weak var weakOutgoing: SwiftUIRootProbe?
+        // Same arrangement as 5: the scene runs in a pool of its own and the release is read outside it.
+        autoreleasepool {
+            let log = EventLog("7.animatedSwiftUIRootSwitch")
+            defer { finish(log) }
+            let shell = SwiftUIRootShell()
+            let rig = makeRig(shell)
+            let navigation = rig.navigation
+
+            // Only the weak reference is read, and only after the switch is over: no local holds the probe.
+            weakOutgoing = shell.outgoingProbe
+            let shellContainer = navigation.viewControllers[0]
+            let hostingBefore = shellContainer.children.first
+            guard setup(weakOutgoing != nil, "the shell never built its outgoing root"),
+                  setup(shell.hasRoot(\.outgoing) && navigation.transitionCoordinator == nil,
+                        "the outgoing root is shown and nothing is in flight"),
+                  setup(hostingBefore is UIHostingController<AnyView> && shellContainer.children.count == 1,
+                        "the outgoing root is drawn by SwiftUI (children: \(titles(shellContainer.children)))") else { return }
+
+            log.add("root.call")
+            shell.root(\.incoming, animation: .easeInOut)
+            log.add("root.returned")
+
+            settle(until: { weakOutgoing == nil }, timeout: 1)
+            quietPeriod()
+
+            setup(shell.hasRoot(\.incoming), "the incoming root is the active root now")
+            setup(shellContainer.children.count == 1 && shellContainer.children.first === hostingBefore,
+                  "the incoming root is drawn by the same SwiftUI hosting controller, so the switch went from SwiftUI to SwiftUI "
+                  + "(children: \(titles(shellContainer.children)))")
+        }
+        settle(until: { weakOutgoing == nil }, timeout: 3)
+        contract(weakOutgoing == nil, "the outgoing root's object is released once the switch is over")
     }
 }
