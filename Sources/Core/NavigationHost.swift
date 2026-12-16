@@ -758,9 +758,15 @@ final class NavigationHost {
         // reads it: through `transitionCoordinator`, which reaches up to the ancestor running it.
         let context = ScreenChain.walk(from: base).last ?? base
         guard let coordinator = context.transitionCoordinator else {
-            // No signal to wait for, and no polling: only the give-up time in `armBusyDeadline()`
-            // covers this. Theoretical; remove this note when `busySignalStats[.noCoordinator]`
-            // and `[.animateRefused]` stay at 0 in measurement.
+            // Busy with no coordinator: a screen mid presentation or dismissal that UIKit gave no
+            // coordinator for. When it ends UIKit sends that screen its appearance callbacks, and
+            // for a screen this host observes (its base, its own records) the probe hears them and
+            // wakes the queue (`screenLifecycleDidObserve(.didAppear)` -> `wake(.screenAppeared)`).
+            // A screen the host does not observe (one the app pushed itself) has no such wake, so
+            // only the one give-up check in `armBusyDeadline()` covers it; no polling.
+            // Not seen in measurement (busySignalStats[.noCoordinator] = 0 across the hosted
+            // suites, R1.3). Remove this fallback when R1.6 moves arrival off the probe and wakes
+            // on such a screen's appearance directly (R1.6 acceptance).
             #if DEBUG
             Self.busySignalStats[.noCoordinator, default: 0] += 1
             #endif
