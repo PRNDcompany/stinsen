@@ -92,6 +92,11 @@ struct NavigationRootView<T: NavigationCoordinatable>: View {
             slotView
         }
         .onAppear {
+            // Shown again: a close asked for before this rendering has nothing left to
+            // protect. A forward that reached no one (a wrapper with no parent yet, a proxy
+            // with nothing to close) cannot report that, and a parent that stayed the same
+            // would not clear the flag either.
+            coordinator.stack.dismissalRequested = false
             guard coordinator.stack.parent == nil else { return }
             context.dismissProxy.dismissAction = dismissAction
             // `host`는 지금(onAppear 시점)이 아니라 나중에 실제로 dismiss가 호출되는
