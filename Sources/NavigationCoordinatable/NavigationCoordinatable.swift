@@ -480,7 +480,7 @@ public extension NavigationCoordinatable {
     ///   `viewController()` gets no proxy; its coordinator catches up on the next
     ///   navigation call or lifecycle signal instead.
     func navigationController() -> UINavigationController {
-        let navigation = UINavigationController(rootViewController: viewController())
+        let navigation = CoordinatorOwnedNavigationController(rootViewController: viewController())
         // The host, not the coordinator: the proxy lives as long as the controller and
         // must not be what keeps the coordinator alive.
         NavigationDelegateProxy.install(on: navigation) { [weak host = host] in
