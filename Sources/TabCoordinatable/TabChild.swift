@@ -31,6 +31,21 @@ public class TabChild: ObservableObject {
     
     public var activeTab: Int {
         didSet {
+            // The one place that knows whether `activeTab` names a tab: `selectTab` (router and
+            // coordinator) and this setter all end here. An index outside the tabs, or any index
+            // before the tabs exist, would trap on `allItems[activeTab]` below, so it is put back
+            // and reported instead. Nothing is announced and no tab changes. (The same value again is not a change.)
+            if activeTab != oldValue, !(allItems?.indices.contains(activeTab) ?? false) {
+                let rejected = activeTab
+                let count: Int? = allItems?.count
+                let found = count.map { "there are \($0) tab(s)" } ?? "the tabs are not ready yet"
+                activeTab = oldValue
+                PresentationMisuse.report(
+                    "Stinsen: activeTab \(rejected) names no tab (\(found)). The selection stays at \(oldValue).",
+                    assertInDebug: false
+                )
+                return
+            }
             // Only the user tapping a tab is announced to `onTapped`, as UIKit does with
             // `didSelect`: choosing a tab from code (`selectTab`, `focusFirst`, this setter)
             // is not a tap, and was reported as a re-tap whenever it named the showing tab.
