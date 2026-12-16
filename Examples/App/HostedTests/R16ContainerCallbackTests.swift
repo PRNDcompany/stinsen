@@ -227,3 +227,111 @@ final class R16ContainerRouteCallbackLimitContractTests: XCTestCase {
         for _ in 0..<5 { RunLoop.current.run(until: Date()) }
     }
 }
+
+// MARK: - A navigation controller the library made (R1.6c, decision B)
+
+/// The other side of the limit above: `navigationController()` is the library's own container, so it
+/// reports itself (`ScreenLifecycleReporting`) and gets all four callbacks plus `onDismiss`, once each.
+///
+/// Needs `.local/r1/r1.6c/sources.diff`. On HEAD without it the nav is a plain `UINavigationController`,
+/// an app-made container as far as the host can tell, and gets no callback at all (red).
+@MainActor
+final class R16LibraryNavigationControllerCallbackTests: XCTestCase {
+
+    private var window: UIWindow?
+    private var hosts: [NavigationHost] = []
+    private var inners: [R16cCoordinator] = []
+    private var originalHandler: ((String) -> Void)!
+    private var originalObserver: ((String) -> Void)?
+    private var misuse: [String] = []
+
+    override func setUp() {
+        super.setUp()
+        DeferredMisuseReportLifetime.begin()
+        misuse = []
+        originalHandler = PresentationMisuse.assertHandler
+        originalObserver = PresentationMisuse.observer
+        PresentationMisuse.assertHandler = { [unowned self] message in self.misuse.append(message) }
+        PresentationMisuse.observer = { [unowned self] message in self.misuse.append(message) }
+    }
+
+    override func tearDown() {
+        hosts.forEach { $0.teardown() }
+        hosts = []
+        inners = []
+        window?.rootViewController = nil
+        window?.isHidden = true
+        window = nil
+        DeferredMisuseReportLifetime.end()
+        PresentationMisuse.assertHandler = originalHandler
+        PresentationMisuse.observer = originalObserver
+        originalHandler = nil
+        originalObserver = nil
+        super.tearDown()
+    }
+
+    func testLibraryNavigationController_getsEachCallbackOnceAndOnDismiss_animatedTrue() {
+        assertEachCallbackOnce(animated: true)
+    }
+
+    func testLibraryNavigationController_getsEachCallbackOnceAndOnDismiss_animatedFalse() {
+        assertEachCallbackOnce(animated: false)
+    }
+
+    private func assertEachCallbackOnce(animated: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let coordinator = R16cCoordinator()
+        let base = UIViewController()
+        show(base)
+        let host = coordinator.host
+        DeferredMisuseReportLifetime.register(host)
+        hosts.append(host)
+        host.bind(base: base)
+
+        let inner = R16cCoordinator()
+        inners.append(inner)
+        let navigation = inner.navigationController()
+        coordinator.container = navigation
+        var dismissed = 0
+
+        XCTAssertFalse(ScreenLifecycleAttachment.isAppContainer(navigation), "the library's navigation controller is not an app container", file: file, line: line)
+
+        host.restorationContext = PresentationContext(animated: animated)
+        coordinator.route(.modal, to: navigation, onDismiss: { dismissed += 1 })
+        host.restorationContext = nil
+        settle(until: { navigation.presentingViewController != nil && navigation.viewIfLoaded?.window != nil && !host.hasActiveTransition })
+        drainTurns()
+        XCTAssertNotNil(navigation.presentingViewController, "precondition: the route went up", file: file, line: line)
+        XCTAssertEqual(coordinator.containerEvents, ["willAppear", "didAppear"], "on the way up", file: file, line: line)
+        XCTAssertEqual(navigation.viewControllers.count, 1, "no probe among the navigation controller's screens", file: file, line: line)
+        XCTAssertEqual(dismissed, 0, file: file, line: line)
+
+        coordinator.popToRoot()
+        settle(until: { navigation.presentingViewController == nil && navigation.viewIfLoaded?.window == nil && !host.hasActiveTransition })
+        drainTurns()
+
+        let names = coordinator.containerEvents.map { $0.hasPrefix("didDisappear") ? "didDisappear" : $0 }
+        XCTAssertEqual(names, ["willAppear", "didAppear", "willDisappear", "didDisappear"], "each callback once, in order", file: file, line: line)
+        XCTAssertEqual(dismissed, 1, "onDismiss ran once", file: file, line: line)
+        XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)", file: file, line: line)
+    }
+
+    private func show(_ root: UIViewController) {
+        let window = AppHostWindow.make()
+        window.rootViewController = root
+        window.makeKeyAndVisible()
+        root.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        self.window = window
+    }
+
+    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    private func drainTurns() {
+        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+    }
+}
