@@ -139,6 +139,8 @@ final class LegacyBehaviorOracleTests: XCTestCase {
             weakCaptured = captured
             coordinator.popLast({ _ = captured })
         }
+        // The action runs a turn after the call, and is let go once it has.
+        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
 
         XCTAssertNil(weakCaptured,
             "popLast() with nothing to pop must not strand its completion anywhere")

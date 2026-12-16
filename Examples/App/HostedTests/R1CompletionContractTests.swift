@@ -18,8 +18,8 @@
 //  2. `testUnwind_unobservedScreenInWindow_*`  (`NavigationHost.unwind`, the "not in a window, or
 //     nobody here is told about its departure" branch, taken here with the screen in the window)
 //  3. `testUnwind_nothingOnTheBooks_*`  (`NavigationHost.unwind`, empty books and no token of the
-//     host's own while UIKit is running another transition). A probe, not a fix: red means the
-//     hole is there, green means it is not.
+//     host's own while UIKit is running another transition). The completion does not wait for it
+//     and does not run inside the call.
 //
 
 import XCTest
@@ -173,6 +173,29 @@ final class R1CompletionContractTests: XCTestCase {
         XCTAssertEqual(nav.viewControllers.count, 1)
     }
 
+    /// A pop that is not animated starts no transition, so there is nothing to wait for; the action still
+    /// runs after the call has returned, a turn later and once.
+    func testBoundHostPop_notAnimated_actionRunsAfterTheCallReturns() {
+        let root = UIViewController()
+        let nav = UINavigationController(rootViewController: root)
+        show(nav)
+        let screen = UIViewController()
+        pushStill(screen, onto: nav)
+        let host = makeHost()
+        host.bind(base: screen)
+
+        var ran = 0
+        let accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: false)) {
+            ran += 1
+        }
+        XCTAssertTrue(accepted, "precondition: the close was taken")
+        XCTAssertEqual(ran, 0, "not inside the call")
+
+        settle(until: { ran > 0 })
+        drainTurns()
+        XCTAssertEqual(ran, 1, "a turn after the call, exactly once")
+    }
+
     /// RED today, for the same reason, in the other `popToViewController`: the `outerNav.popToViewController`
     /// followed by `action?()` in the `enclosingNavigationPopTarget` branch. The screen is the root of
     /// an inner navigation controller held by a screen pushed on an outer one, so the pop that closes it
@@ -257,15 +280,12 @@ final class R1CompletionContractTests: XCTestCase {
 
     // MARK: - 3. unwind, nothing on the books, UIKit busy with something else (suspect #11)
 
-    /// A probe, not a fix. `NavigationHost.unwind`, the `count < current.count` guard's else-branch: when the
-    /// books have nothing to close and this host has no token, the completion runs at once, whether or not UIKit
-    /// is running a transition under these screens that nobody here started (a foreign animated push). The
-    /// sibling branch `uikitBusy` (screens out of the window) and the one with a token both wait; this one reads
-    /// like the only one that does not.
-    ///
-    /// Red: the completion ran while the push was still running, the hole is there. Green: it is not (the
-    /// precondition assertions say whether the situation was the one meant).
-    func testUnwind_nothingOnTheBooks_whileUIKitRunsAnotherTransition_completionWaitsForIt() {
+    /// `NavigationHost.unwind`, the `count < current.count` guard's else-branch: the books have nothing to close
+    /// and this host has no token, while UIKit is running a transition under these screens that nobody here
+    /// started (a foreign animated push). DRI decision: the completion does not wait for that transition, and
+    /// it does not run inside the call either; it runs a turn after the call returned, exactly once. Whether
+    /// the foreign push has ended is not asserted, because nothing waits for it.
+    func testUnwind_nothingOnTheBooks_whileUIKitRunsAnotherTransition_completionRunsAfterTheCallReturns_withoutWaitingForIt() {
         let base = UIViewController()
         let nav = UINavigationController(rootViewController: base)
         show(nav)
@@ -279,20 +299,17 @@ final class R1CompletionContractTests: XCTestCase {
         let onTheBooks = host.records.count
         XCTAssertEqual(onTheBooks, 1, "precondition: the pushed screen is the only one on the books")
 
-        var uikitIdleAtCompletion: [Bool] = []
+        var completions = 0
         // Everything on the books is kept, so there is nothing to close.
         host.unwind(keepingFirst: onTheBooks, animated: true) {
-            uikitIdleAtCompletion.append(nav.transitionCoordinator == nil)
+            completions += 1
         }
+        XCTAssertEqual(completions, 0, "not inside the call")
 
-        settle(until: { !uikitIdleAtCompletion.isEmpty && nav.transitionCoordinator == nil })
+        settle(until: { completions > 0 })
+        XCTAssertEqual(completions, 1, "a turn after the call")
         drainTurns()
-
-        XCTAssertEqual(uikitIdleAtCompletion.count, 1, "(c) exactly once")
-        XCTAssertEqual(
-            uikitIdleAtCompletion.first, true,
-            "the completion ran while UIKit was still running the push it had nothing to do with"
-        )
+        XCTAssertEqual(completions, 1, "(c) exactly once")
     }
 
     /// DRI decision: a close with nothing on the books does not wait for a UIKit transition that is not the

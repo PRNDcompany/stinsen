@@ -86,22 +86,34 @@ final class CompletionContractBoundaryTests: XCTestCase {
 
     // MARK: - (a) before or after the call returns
 
-    /// Nothing is open and nothing is moving: `action` runs inside the call. Measured on the
-    /// empty stack, for `popLast` and for `popToRoot`.
-    func testPopLast_emptyStack_noTransition_actionRunsBeforeTheCallReturns() {
+    /// Nothing is open and nothing is moving: `action` still runs after the call has returned, a
+    /// turn later. Measured on the empty stack, for `popLast` and for `popToRoot`.
+    func testPopLast_emptyStack_noTransition_actionRunsAfterTheCallReturns() {
         let coordinator = mounted()
         var ran = 0
         coordinator.popLast { ran += 1 }
-        XCTAssertEqual(ran, 1, "empty stack, nothing in flight: the action runs inside the call")
+        XCTAssertEqual(ran, 0, "empty stack, nothing in flight: the action is not run inside the call")
         drainTurns()
         XCTAssertEqual(ran, 1)
     }
 
-    func testPopToRoot_emptyStack_noTransition_actionRunsBeforeTheCallReturns() {
+    func testPopToRoot_emptyStack_noTransition_actionRunsAfterTheCallReturns() {
         let coordinator = mounted()
         var ran = 0
         coordinator.popToRoot { ran += 1 }
-        XCTAssertEqual(ran, 1, "empty stack, nothing in flight: the action runs inside the call")
+        XCTAssertEqual(ran, 0, "empty stack, nothing in flight: the action is not run inside the call")
+        drainTurns()
+        XCTAssertEqual(ran, 1)
+    }
+
+    /// A parent that has nothing on its stack when a child asks to be closed (`dismissChild`'s empty-stack
+    /// early return) runs the action a turn later too.
+    func testDismissChild_emptyStack_actionRunsAfterTheCallReturns() {
+        let coordinator = mounted()
+        let child = TestNavigationCoordinator()
+        var ran = 0
+        coordinator.dismissChild(coordinator: child) { ran += 1 }
+        XCTAssertEqual(ran, 0, "nothing to close: the action is not run inside the call")
         drainTurns()
         XCTAssertEqual(ran, 1)
     }

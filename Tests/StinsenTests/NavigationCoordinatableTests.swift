@@ -108,6 +108,8 @@ final class NavigationCoordinatableTests: XCTestCase {
         // Then — the completion runs when the rewind is done, rather than being filed
         // under an index for some later dismissal callback to look up.
         XCTAssertEqual(coordinator.stack.value.count, 0)
+        XCTAssertFalse(completed, "the action runs after the call has returned")
+        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
         XCTAssertTrue(completed)
     }
 
