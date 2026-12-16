@@ -110,14 +110,17 @@ private final class AwaitState {
     var arrived = false
 }
 
-extension HostFixture {
+/// The waits themselves. They need no fixture, so a test that builds its own window and navigation controller
+/// calls them straight from the test case (`extension XCTestCase` below); `HostFixture` forwards to the same ones.
+@MainActor
+enum Await {
 
     /// Layer 1, the outcome event. Use when what the test waits for reports itself through a callback it
     /// can hook (`onDismiss`, a route's completion, a delegate call): `start` receives `fulfill` to call
     /// from that callback, and runs once the wait is set up, so it is also the place to make the call
     /// that causes the event. Returns whether the event came before `timeout`.
     @discardableResult
-    func awaitCallback(
+    static func awaitCallback(
         _ what: String,
         timeout: TimeInterval = 5,
         file: StaticString = #filePath,
@@ -125,8 +128,14 @@ extension HostFixture {
         start: (_ fulfill: @escaping () -> Void) -> Void
     ) -> Bool {
         let expectation = XCTestExpectation(description: what)
-        start { expectation.fulfill() }
-        return finishAwaiting(expectation, what, timeout, file, line)
+        // A callback that comes twice (the very thing some tests are about) fulfils once.
+        let once = AwaitState()
+        start {
+            guard !once.finished else { return }
+            once.finished = true
+            expectation.fulfill()
+        }
+        return finishAwaiting(expectation, what, timeout, true, file, line)
     }
 
     /// Layer 2, a sentinel route. Use when the state the test needs holds once a particular route has
@@ -134,11 +143,12 @@ extension HostFixture {
     /// so the test sees everything that came before it. Prefer a sentinel route over a condition on
     /// UIKit state whenever the test can route one. Returns false when the route failed or never arrived.
     @discardableResult
-    func awaitArrival(
+    static func awaitArrival(
         of id: UUID,
         on host: NavigationHost,
         _ what: String,
         timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> Bool {
@@ -149,7 +159,7 @@ extension HostFixture {
             state.arrived = arrived
             expectation.fulfill()
         }
-        let finished = finishAwaiting(expectation, what, timeout, file, line)
+        let finished = finishAwaiting(expectation, what, timeout, failsOnTimeout, file, line)
         if finished, !state.arrived {
             XCTFail("the route never arrived (it failed or was dropped): \(what)", file: file, line: line)
         }
@@ -162,11 +172,12 @@ extension HostFixture {
     /// pending"); if that is still false it hangs itself on the next idle, so it asks once per run loop
     /// turn while the hosts stay idle and the condition stays false, and stops at `timeout`.
     @discardableResult
-    func awaitHostIdle(
+    static func awaitHostIdle(
         of hosts: [NavigationHost],
         _ what: String,
         until condition: @escaping () -> Bool = { true },
         timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
         file: StaticString = #filePath,
         line: UInt = #line
     ) -> Bool {
@@ -183,7 +194,7 @@ extension HostFixture {
             }
         }
         arm()
-        let finished = finishAwaiting(expectation, what, timeout, file, line)
+        let finished = finishAwaiting(expectation, what, timeout, failsOnTimeout, file, line)
         state.finished = true
         return finished
     }
@@ -193,9 +204,10 @@ extension HostFixture {
     /// `condition` once now and then at the end of every run loop turn (a `CFRunLoopObserver` on
     /// `.beforeWaiting`), so it returns on the turn the condition becomes true and not on a timer.
     @discardableResult
-    func awaitObserved(
+    static func awaitObserved(
         _ what: String,
         timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
         file: StaticString = #filePath,
         line: UInt = #line,
         until condition: @escaping () -> Bool
@@ -206,7 +218,7 @@ extension HostFixture {
             if condition() { expectation.fulfill() }
         }
         defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
-        return finishAwaiting(expectation, what, timeout, file, line)
+        return finishAwaiting(expectation, what, timeout, failsOnTimeout, file, line)
     }
 
     /// "Nothing more happens", callback form. Prefer a sentinel route (route something afterwards and
@@ -214,7 +226,7 @@ extension HostFixture {
     /// `watch` receives `fire` to call from the callback that must not run again; the test fails with
     /// `reason` if it runs within `window`. The window is the one place a passing test waits out a
     /// duration, because absence has no event to end it.
-    func awaitNothingMore(
+    static func awaitNothingMore(
         _ reason: String,
         for window: TimeInterval = 0.3,
         file: StaticString = #filePath,
@@ -223,13 +235,18 @@ extension HostFixture {
     ) {
         let expectation = XCTestExpectation(description: reason)
         expectation.isInverted = true
-        watch { expectation.fulfill() }
+        let once = AwaitState()
+        watch {
+            guard !once.finished else { return }
+            once.finished = true
+            expectation.fulfill()
+        }
         failIfHappened(expectation, reason, window, file, line)
     }
 
     /// `awaitNothingMore` for what has no callback to hook: `happened` is asked at the end of every run
     /// loop turn during `window`, and the test fails with `reason` the first time it is true.
-    func awaitNothingMoreObserved(
+    static func awaitNothingMoreObserved(
         _ reason: String,
         for window: TimeInterval = 0.3,
         file: StaticString = #filePath,
@@ -245,7 +262,7 @@ extension HostFixture {
         failIfHappened(expectation, reason, window, file, line)
     }
 
-    private func observeTurnEnds(_ body: @escaping () -> Void) -> CFRunLoopObserver {
+    private static func observeTurnEnds(_ body: @escaping () -> Void) -> CFRunLoopObserver {
         let observer = CFRunLoopObserverCreateWithHandler(
             kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
         ) { _, _ in
@@ -255,21 +272,22 @@ extension HostFixture {
         return observer
     }
 
-    private func finishAwaiting(
+    private static func finishAwaiting(
         _ expectation: XCTestExpectation,
         _ what: String,
         _ timeout: TimeInterval,
+        _ failsOnTimeout: Bool,
         _ file: StaticString,
         _ line: UInt
     ) -> Bool {
         let result = XCTWaiter().wait(for: [expectation], timeout: timeout)
-        if result != .completed {
+        if result != .completed, failsOnTimeout {
             XCTFail("gave up after the \(timeout) s ceiling waiting for: \(what)", file: file, line: line)
         }
         return result == .completed
     }
 
-    private func failIfHappened(
+    private static func failIfHappened(
         _ expectation: XCTestExpectation,
         _ reason: String,
         _ window: TimeInterval,
@@ -280,5 +298,151 @@ extension HostFixture {
         if result != .completed {
             XCTFail("it happened again within \(window) s: \(reason)", file: file, line: line)
         }
+    }
+}
+
+/// The same waits, callable from any test case without a fixture: `awaitCallback(...)`, `awaitHostIdle(of:...)`.
+@MainActor
+extension XCTestCase {
+
+    @discardableResult
+    func awaitCallback(
+        _ what: String,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        start: (_ fulfill: @escaping () -> Void) -> Void
+    ) -> Bool {
+        Await.awaitCallback(what, timeout: timeout, file: file, line: line, start: start)
+    }
+
+    @discardableResult
+    func awaitArrival(
+        of id: UUID,
+        on host: NavigationHost,
+        _ what: String,
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> Bool {
+        Await.awaitArrival(of: id, on: host, what, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line)
+    }
+
+    @discardableResult
+    func awaitHostIdle(
+        of hosts: [NavigationHost],
+        _ what: String,
+        until condition: @escaping () -> Bool = { true },
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> Bool {
+        Await.awaitHostIdle(of: hosts, what, until: condition, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line)
+    }
+
+    @discardableResult
+    func awaitObserved(
+        _ what: String,
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        until condition: @escaping () -> Bool
+    ) -> Bool {
+        Await.awaitObserved(what, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line, until: condition)
+    }
+
+    func awaitNothingMore(
+        _ reason: String,
+        for window: TimeInterval = 0.3,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        watch: (_ fire: @escaping () -> Void) -> Void
+    ) {
+        Await.awaitNothingMore(reason, for: window, file: file, line: line, watch: watch)
+    }
+
+    func awaitNothingMoreObserved(
+        _ reason: String,
+        for window: TimeInterval = 0.3,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        happened: @escaping () -> Bool
+    ) {
+        Await.awaitNothingMoreObserved(reason, for: window, file: file, line: line, happened: happened)
+    }
+}
+
+extension HostFixture {
+
+    @discardableResult
+    func awaitCallback(
+        _ what: String,
+        timeout: TimeInterval = 5,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        start: (_ fulfill: @escaping () -> Void) -> Void
+    ) -> Bool {
+        Await.awaitCallback(what, timeout: timeout, file: file, line: line, start: start)
+    }
+
+    @discardableResult
+    func awaitArrival(
+        of id: UUID,
+        on host: NavigationHost,
+        _ what: String,
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> Bool {
+        Await.awaitArrival(of: id, on: host, what, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line)
+    }
+
+    @discardableResult
+    func awaitHostIdle(
+        of hosts: [NavigationHost],
+        _ what: String,
+        until condition: @escaping () -> Bool = { true },
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) -> Bool {
+        Await.awaitHostIdle(of: hosts, what, until: condition, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line)
+    }
+
+    @discardableResult
+    func awaitObserved(
+        _ what: String,
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        until condition: @escaping () -> Bool
+    ) -> Bool {
+        Await.awaitObserved(what, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line, until: condition)
+    }
+
+    func awaitNothingMore(
+        _ reason: String,
+        for window: TimeInterval = 0.3,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        watch: (_ fire: @escaping () -> Void) -> Void
+    ) {
+        Await.awaitNothingMore(reason, for: window, file: file, line: line, watch: watch)
+    }
+
+    func awaitNothingMoreObserved(
+        _ reason: String,
+        for window: TimeInterval = 0.3,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        happened: @escaping () -> Bool
+    ) {
+        Await.awaitNothingMoreObserved(reason, for: window, file: file, line: line, happened: happened)
     }
 }

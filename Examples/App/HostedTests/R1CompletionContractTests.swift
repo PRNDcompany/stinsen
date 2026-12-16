@@ -9,7 +9,10 @@
 //  What is looked at is the same each time, taken inside the completion: whether the screen that
 //  was closed is out of the navigation controller (a), whether UIKit still has a transition
 //  coordinator on it (b), and how many times the completion ran (c). No fixed-time wait; the
-//  waits are `settle(until:)` on the state the test is about.
+//  waits end on the completion itself (`awaitCallback`), on UIKit's own state (`awaitObserved`) or on the host
+//  (`awaitHostIdle`, `awaitArrival`). "Not run a second time" is read after a route sent to the host has
+//  arrived where the host has a coordinator to route through, and over a window (`awaitNothingMoreObserved`)
+//  where it has none.
 //
 //  The screens are in a window of the app's scene (`AppHostWindow`), because only there does UIKit
 //  animate, and the whole point is a transition that is still running.
@@ -57,6 +60,29 @@ private final class R1cProbe: UIViewController {
     }
 }
 
+@MainActor
+private extension XCTestCase {
+    /// The arrival of the route that put `screen` on the host's books; the wait is the host's own.
+    @discardableResult
+    func awaitScreenArrival(_ screen: UIViewController, on host: NavigationHost, _ what: String,
+                            file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard let id = host.records.first(where: { $0.viewController === screen })?.id else {
+            XCTFail("the screen is not on the host's books: \(what)", file: file, line: line)
+            return false
+        }
+        return awaitArrival(of: id, on: host, what, file: file, line: line)
+    }
+
+    /// A route sent to the host after everything under test, and awaited. Whatever was still going to be
+    /// called before it has been called by the time it has arrived, so a count read after it is final.
+    func awaitSentinel(_ coordinator: R1cCoordinator, _ what: String,
+                       file: StaticString = #filePath, line: UInt = #line) {
+        let sentinel = UIViewController()
+        coordinator.route(.push, to: sentinel)
+        awaitScreenArrival(sentinel, on: coordinator.host, what, file: file, line: line)
+    }
+}
+
 /// What the completion saw the moment it ran.
 private struct Seen {
     /// (a) the screen that was closed is no longer in the navigation controller.
@@ -101,13 +127,6 @@ final class R1CompletionContractTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     /// A host nobody owns but this test, so the `DeferredMisuseReportLifetime` bookkeeping and the
     /// teardown are the same as the other hosted tests'.
     private func makeHost() -> NavigationHost {
@@ -128,15 +147,10 @@ final class R1CompletionContractTests: XCTestCase {
     /// Pushes without animation and waits until the screen is in the window and UIKit is still.
     private func pushStill(_ screen: UIViewController, onto nav: UINavigationController) {
         nav.pushViewController(screen, animated: false)
-        settle(until: { screen.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
+        // UIKit's own push, made before any host is bound, so nothing here reports its end.
+        awaitObserved("the pushed screen is on the window and UIKit is still") { screen.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil }
         XCTAssertNotNil(screen.viewIfLoaded?.window, "precondition: the screen is on the window")
         XCTAssertNil(nav.transitionCoordinator, "precondition: UIKit is still")
-    }
-
-    /// Lets turns of the run loop go by, none of them timed, so a second call of a completion that
-    /// was going to come would have come.
-    private func drainTurns() {
-        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
     }
 
     // MARK: - 1. DismissProxy.dismissFromBoundHost pops
@@ -156,16 +170,20 @@ final class R1CompletionContractTests: XCTestCase {
         host.bind(base: screen)
 
         var seen: [Seen] = []
-        let accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: true)) {
-            seen.append(Seen(
-                screenGone: !nav.viewControllers.contains(screen),
-                uikitIdle: nav.transitionCoordinator == nil
-            ))
+        var accepted = false
+        awaitCallback("the pop's completion ran") { fulfill in
+            accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: true)) {
+                seen.append(Seen(
+                    screenGone: !nav.viewControllers.contains(screen),
+                    uikitIdle: nav.transitionCoordinator == nil
+                ))
+                fulfill()
+            }
         }
         XCTAssertTrue(accepted, "precondition: the close was taken")
-
-        settle(until: { !seen.isEmpty && nav.transitionCoordinator == nil })
-        drainTurns()
+        // The host's base is the screen just closed, so no route can be sent through it as a sentinel: a second
+        // run of the completion is watched for over a window.
+        awaitNothingMoreObserved("the completion ran a second time", happened: { seen.count > 1 })
 
         XCTAssertEqual(seen.count, 1, "(c) exactly once")
         XCTAssertEqual(seen.first?.screenGone, true, "(a) the screen is out of the stack when the completion runs")
@@ -185,14 +203,17 @@ final class R1CompletionContractTests: XCTestCase {
         host.bind(base: screen)
 
         var ran = 0
-        let accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: false)) {
-            ran += 1
+        var accepted = false
+        awaitCallback("the action ran") { fulfill in
+            accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: false)) {
+                ran += 1
+                fulfill()
+            }
+            XCTAssertEqual(ran, 0, "not inside the call")
         }
         XCTAssertTrue(accepted, "precondition: the close was taken")
-        XCTAssertEqual(ran, 0, "not inside the call")
-
-        settle(until: { ran > 0 })
-        drainTurns()
+        // The host's base is the screen just closed, so no route can be sent through it as a sentinel.
+        awaitNothingMoreObserved("the action ran a second time", happened: { ran > 1 })
         XCTAssertEqual(ran, 1, "a turn after the call, exactly once")
     }
 
@@ -220,16 +241,19 @@ final class R1CompletionContractTests: XCTestCase {
         host.bind(base: innerRoot)
 
         var seen: [Seen] = []
-        let accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: true)) {
-            seen.append(Seen(
-                screenGone: !outerNav.viewControllers.contains(holder),
-                uikitIdle: outerNav.transitionCoordinator == nil
-            ))
+        var accepted = false
+        awaitCallback("the outer pop's completion ran") { fulfill in
+            accepted = DismissProxy.dismissFromBoundHost(host, context: PresentationContext(animated: true)) {
+                seen.append(Seen(
+                    screenGone: !outerNav.viewControllers.contains(holder),
+                    uikitIdle: outerNav.transitionCoordinator == nil
+                ))
+                fulfill()
+            }
         }
         XCTAssertTrue(accepted, "precondition: the close was taken")
-
-        settle(until: { !seen.isEmpty && outerNav.transitionCoordinator == nil })
-        drainTurns()
+        // The host's base is inside the screen just closed, so no route can be sent through it as a sentinel.
+        awaitNothingMoreObserved("the completion ran a second time", happened: { seen.count > 1 })
 
         XCTAssertEqual(seen.count, 1, "(c) exactly once")
         XCTAssertEqual(seen.first?.screenGone, true, "(a) the pushed screen is out of the outer stack")
@@ -262,15 +286,17 @@ final class R1CompletionContractTests: XCTestCase {
         XCTAssertFalse(host.hasActiveTransition, "precondition: this host has no transition")
 
         var seen: [Seen] = []
-        host.unwind(keepingFirst: 0, animated: true) {
-            seen.append(Seen(
-                screenGone: !nav.viewControllers.contains(foreign),
-                uikitIdle: nav.transitionCoordinator == nil
-            ))
+        awaitCallback("the unwind's completion ran") { fulfill in
+            host.unwind(keepingFirst: 0, animated: true) {
+                seen.append(Seen(
+                    screenGone: !nav.viewControllers.contains(foreign),
+                    uikitIdle: nav.transitionCoordinator == nil
+                ))
+                fulfill()
+            }
         }
-
-        settle(until: { !seen.isEmpty && nav.transitionCoordinator == nil })
-        drainTurns()
+        // `makeHost()` keeps no coordinator, so no route can be sent through this host as a sentinel.
+        awaitNothingMoreObserved("the completion ran a second time", happened: { seen.count > 1 })
 
         XCTAssertEqual(seen.count, 1, "(c) exactly once")
         XCTAssertEqual(seen.first?.screenGone, true, "(a) the screen is out of the stack when the completion runs")
@@ -300,15 +326,17 @@ final class R1CompletionContractTests: XCTestCase {
         XCTAssertEqual(onTheBooks, 1, "precondition: the pushed screen is the only one on the books")
 
         var completions = 0
-        // Everything on the books is kept, so there is nothing to close.
-        host.unwind(keepingFirst: onTheBooks, animated: true) {
-            completions += 1
+        awaitCallback("the unwind's completion ran") { fulfill in
+            // Everything on the books is kept, so there is nothing to close.
+            host.unwind(keepingFirst: onTheBooks, animated: true) {
+                completions += 1
+                fulfill()
+            }
+            XCTAssertEqual(completions, 0, "not inside the call")
         }
-        XCTAssertEqual(completions, 0, "not inside the call")
-
-        settle(until: { completions > 0 })
         XCTAssertEqual(completions, 1, "a turn after the call")
-        drainTurns()
+        // `makeHost()` keeps no coordinator, so no route can be sent through this host as a sentinel.
+        awaitNothingMoreObserved("the completion ran a second time", happened: { completions > 1 })
         XCTAssertEqual(completions, 1, "(c) exactly once")
     }
 
@@ -326,8 +354,9 @@ final class R1CompletionContractTests: XCTestCase {
         show(nav)
         nav.loadViewIfNeeded()
         let base = nav.viewControllers[0]
-        settle(until: { base.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
         let host = coordinator.host
+        awaitHostIdle(of: [host], "the base is on the window and UIKit is still",
+                      until: { base.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
         DeferredMisuseReportLifetime.register(host)
 
         let foreign = R1cProbe()
@@ -345,23 +374,29 @@ final class R1CompletionContractTests: XCTestCase {
         }
         var completions = 0
         var busyAtCompletion: [Bool] = []
-        host.unwind(keepingFirst: onTheBooks, animated: true) {
-            completions += 1
-            busyAtCompletion.append(nav.transitionCoordinator != nil)
-            coordinator.route(.push, to: screen, id: "from-the-action")
+        awaitCallback("the unwind's completion ran and routed the screen") { fulfill in
+            host.unwind(keepingFirst: onTheBooks, animated: true) {
+                completions += 1
+                busyAtCompletion.append(nav.transitionCoordinator != nil)
+                coordinator.route(.push, to: screen, id: "from-the-action")
+                fulfill()
+            }
         }
+        awaitScreenArrival(screen, on: host, "the screen routed from the action")
+        awaitHostIdle(of: [host], "the screen is on the window and UIKit is still",
+                      until: { screen.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
 
-        settle(until: { screen.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
-        drainTurns()
-
-        XCTAssertEqual(completions, 1, "the completion ran once")
-        XCTAssertEqual(busyAtCompletion, [true], "it did not wait: the foreign push was still running")
         XCTAssertEqual(nav.viewControllers.filter { $0 === screen }.count, 1, "the new screen is up exactly once")
         XCTAssertEqual(
             nav.viewControllers.map { ObjectIdentifier($0) },
             [base, foreign, screen].map { ObjectIdentifier($0) },
             "on top of the foreign screen"
         )
+        // A route sent after the screen and awaited: the completion's count is read after it.
+        awaitSentinel(coordinator, "a route sent after the screen")
+
+        XCTAssertEqual(completions, 1, "the completion ran once")
+        XCTAssertEqual(busyAtCompletion, [true], "it did not wait: the foreign push was still running")
         XCTAssertEqual(foreignDoneAtAppear, [true], "it went up after the foreign push had ended")
         XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
         XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")

@@ -33,7 +33,9 @@
 //          longer hold the screen (the pop call cannot tell the coordinator, so not inside it).
 //
 //  Same shape as `TransitionQueueContractTests`: [setup] is the scenario not being put in place,
-//  [contract] is the behaviour; waits are `settle(until:)` with a deadline; the order of events is
+//  [contract] is the behaviour; waits end on their event (`awaitCallback`, `awaitArrival`, `awaitHostIdle`,
+//  `awaitObserved`) with a ceiling, and "does not run again" is read after a route sent afterwards has arrived
+//  (`awaitSentinel`); the order of events is
 //  printed as `Q1_EVENT|<label>|<index>|<event>` and `Q1_SEQUENCE|<label>|...`; a release is read
 //  outside the autorelease pool the scene ran in. Internals are not asserted, except the probe
 //  itself, which is what H3 takes away.
@@ -43,6 +45,31 @@ import XCTest
 import SwiftUI
 import UIKit
 @testable import Stinsen
+
+// MARK: - Waits
+
+@MainActor
+private extension XCTestCase {
+    /// The arrival of the route that put `screen` on the host's books; the wait is the host's own.
+    @discardableResult
+    func awaitScreenArrival(_ screen: UIViewController, on host: NavigationHost, _ what: String,
+                            timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard let id = host.records.first(where: { $0.viewController === screen })?.id else {
+            XCTFail("the screen is not on the host's books: \(what)", file: file, line: line)
+            return false
+        }
+        return awaitArrival(of: id, on: host, what, timeout: timeout, file: file, line: line)
+    }
+
+    /// A push sent to the host after everything under test, and awaited. Whatever was still going to
+    /// happen before it has happened by the time it has arrived, so a count read after it is final.
+    func awaitSentinel<Root: NavigationCoordinatable>(_ coordinator: Root, _ what: String,
+                                                      file: StaticString = #filePath, line: UInt = #line) {
+        let sentinel = UIViewController()
+        coordinator.route(.push, to: sentinel)
+        awaitScreenArrival(sentinel, on: coordinator.host, what, file: file, line: line)
+    }
+}
 
 // MARK: - Event log
 
@@ -276,21 +303,13 @@ final class Q16EntryPointHoleTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Pumps the run loop until `condition` holds, then stops.
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     private func makeRig<Root: NavigationCoordinatable>(_ coordinator: Root, entry: Entry) -> EntryRig<Root> {
         let rig = EntryRig(coordinator, entry: entry)
         closers.append { rig.close() }
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "the root screen and the host's base are in the window", until: {
             rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil
                 && rig.coordinator.host.base?.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         return rig
     }
 
@@ -322,11 +341,6 @@ final class Q16EntryPointHoleTests: XCTestCase {
         for report in misuse {
             print("Q1_MISUSE|\(log.label)|\(report.replacingOccurrences(of: "\n", with: " "))")
         }
-    }
-
-    /// Lets a duplicate show itself: a completion that runs twice does so shortly after the first.
-    private func quietPeriod() {
-        settle(until: { false }, timeout: 0.5)
     }
 
     private func probes(on screen: UIViewController) -> [ScreenProbe] {
@@ -363,14 +377,16 @@ final class Q16EntryPointHoleTests: XCTestCase {
 
         let child = HoleFlow("child", log: log)
         shell.route(.push, to: child, id: "child", onDismiss: { log.add("child.onDismiss") })
-        settle(until: { self.atRest(navigation, count: 2) })
+        awaitHostIdle(of: [shell.host], "the child coordinator is on the stack and at rest",
+                      until: { self.atRest(navigation, count: 2) }, timeout: 3)
         guard setup(atRest(navigation, count: 2),
                     "the child coordinator is on the stack and at rest: \(titles(navigation))") else { return nil }
         let shellContainer = navigation.viewControllers[0]
 
         let screen = HoleScreen("a", log: log)
         child.route(.push, to: screen, id: "a", onDismiss: { log.add("a.onDismiss") })
-        settle(until: { log.count("a.viewDidAppear") == 1 && self.atRest(navigation, count: 3) })
+        awaitHostIdle(of: [shell.host, child.host], "the child's screen is on the stack and at rest",
+                      until: { log.count("a.viewDidAppear") == 1 && self.atRest(navigation, count: 3) }, timeout: 3)
         guard setup(atRest(navigation, count: 3) && probes(on: screen).count == 1,
                     "the child's screen is on the stack, at rest, with its probe: \(titles(navigation)), probes \(probes(on: screen).count)") else { return nil }
 
@@ -379,16 +395,25 @@ final class Q16EntryPointHoleTests: XCTestCase {
             guard setup(probes(on: screen).isEmpty, "the probe is off the child's screen") else { return nil }
         }
 
-        log.add("popLast.call")
-        shell.popLast { log.add("popLast.completion") }
-        log.add("popLast.returned")
+        awaitCallback("the close's completion ran", timeout: 2) { fulfill in
+            log.add("popLast.call")
+            shell.popLast {
+                log.add("popLast.completion")
+                fulfill()
+            }
+            log.add("popLast.returned")
+        }
+        awaitHostIdle(of: [shell.host, child.host], "UIKit is still after the close",
+                      until: { navigation.transitionCoordinator == nil }, timeout: 2)
 
-        settle(until: { log.count("popLast.completion") >= 1 && navigation.transitionCoordinator == nil }, timeout: 2)
-        quietPeriod()
+        // The stack is read before the sentinel, which puts a screen of its own on it; the completion count after.
+        let onlyEntryLeft = navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer
+        let stack = titles(navigation)
+        awaitSentinel(shell, "a push sent after the close")
 
         return PopLastOutcome(
-            onlyEntryLeft: navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
-            stack: titles(navigation),
+            onlyEntryLeft: onlyEntryLeft,
+            stack: stack,
             dismissedInsideCall: ["a", "child"].filter {
                 log.happened("\($0).onDismiss", between: "popLast.call", and: "popLast.returned")
             },
@@ -429,7 +454,8 @@ final class Q16EntryPointHoleTests: XCTestCase {
 
         let screen = HoleScreen("x", log: log)
         outgoing.route(.push, to: screen, id: "x", onDismiss: { log.add("x.onDismiss") })
-        settle(until: { log.count("x.viewDidAppear") == 1 && self.atRest(navigation, count: 2) })
+        awaitHostIdle(of: [shell.host, outgoing.host], "x is on the stack and at rest",
+                      until: { log.count("x.viewDidAppear") == 1 && self.atRest(navigation, count: 2) }, timeout: 3)
         guard setup(atRest(navigation, count: 2) && probes(on: screen).count == 1,
                     "x is on the stack, at rest, with its probe: \(titles(navigation)), probes \(probes(on: screen).count)") else { return nil }
 
@@ -438,16 +464,25 @@ final class Q16EntryPointHoleTests: XCTestCase {
             guard setup(probes(on: screen).isEmpty, "the probe is off x") else { return nil }
         }
 
-        log.add("popLast.call")
-        shell.popLast { log.add("popLast.completion") }
-        log.add("popLast.returned")
+        awaitCallback("the close's completion ran", timeout: 2) { fulfill in
+            log.add("popLast.call")
+            shell.popLast {
+                log.add("popLast.completion")
+                fulfill()
+            }
+            log.add("popLast.returned")
+        }
+        awaitHostIdle(of: [shell.host, outgoing.host], "UIKit is still after the close",
+                      until: { navigation.transitionCoordinator == nil }, timeout: 2)
 
-        settle(until: { log.count("popLast.completion") >= 1 && navigation.transitionCoordinator == nil }, timeout: 2)
-        quietPeriod()
+        // The stack is read before the sentinel, which puts a screen of its own on it; the completion count after.
+        let onlyEntryLeft = !navigation.viewControllers.contains { $0 === screen }
+        let stack = titles(navigation)
+        awaitSentinel(shell, "a push sent after the close")
 
         return PopLastOutcome(
-            onlyEntryLeft: !navigation.viewControllers.contains { $0 === screen },
-            stack: titles(navigation),
+            onlyEntryLeft: onlyEntryLeft,
+            stack: stack,
             dismissedInsideCall: ["x"].filter {
                 log.happened("\($0).onDismiss", between: "popLast.call", and: "popLast.returned")
             },
@@ -493,10 +528,13 @@ final class Q16EntryPointHoleTests: XCTestCase {
                     return
                 }
                 weakOutgoing = outgoing
-                settle(until: { outgoing.host.base?.viewIfLoaded?.window != nil })
+                // Weak: the wait must not be what keeps the outgoing coordinator alive.
+                awaitHostIdle(of: [shell.host], "the outgoing root's base is in the window",
+                              until: { [weak outgoing] in outgoing?.host.base?.viewIfLoaded?.window != nil }, timeout: 3)
                 outgoing.route(.push, to: screen, id: "x", onDismiss: { log.add("x.onDismiss") })
             }
-            settle(until: { log.count("x.viewDidAppear") == 1 && self.atRest(navigation, count: 2) })
+            awaitHostIdle(of: [shell.host], "x is on the stack and at rest",
+                          until: { log.count("x.viewDidAppear") == 1 && self.atRest(navigation, count: 2) }, timeout: 3)
             guard setup(atRest(navigation, count: 2) && navigation.viewControllers.contains { $0 === screen },
                         "[\(entry.summary)] x is on the stack and at rest before the switch: \(titles(navigation))") else { return }
             let entryScreen = navigation.viewControllers[0]
@@ -509,22 +547,26 @@ final class Q16EntryPointHoleTests: XCTestCase {
             }
             log.add("root.returned")
 
-            settle(until: { !navigation.viewControllers.contains { $0 === screen } && navigation.transitionCoordinator == nil },
-                   timeout: 2)
-            quietPeriod()
+            awaitHostIdle(of: [shell.host], "x is gone and UIKit is still",
+                          until: { !navigation.viewControllers.contains { $0 === screen } && navigation.transitionCoordinator == nil },
+                          timeout: 2)
 
-            contract(log.count("x.onDismiss") == 1,
-                     "[\(entry.summary)] x reports onDismiss exactly once (saw \(log.count("x.onDismiss")))")
-            contract(log.happened("x.onDismiss", between: "root.call", and: "root.returned"),
-                     "[\(entry.summary)] x reports onDismiss inside the root switch, not later")
+            // The stack is asserted before the sentinel, which puts a screen of its own on it; the count after.
             contract(!navigation.viewControllers.contains { $0 === screen },
                      "[\(entry.summary)] x is no longer in UIKit's screen stack, found \(titles(navigation))")
             contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === entryScreen,
                      "[\(entry.summary)] only the shell is left on the stack, found \(titles(navigation))")
             contract(shell.hasRoot(\.incoming),
                      "[\(entry.summary)] the incoming root is the active root")
+            awaitSentinel(shell, "a push sent after the root switch")
+            contract(log.count("x.onDismiss") == 1,
+                     "[\(entry.summary)] x reports onDismiss exactly once (saw \(log.count("x.onDismiss")))")
+            contract(log.happened("x.onDismiss", between: "root.call", and: "root.returned"),
+                     "[\(entry.summary)] x reports onDismiss inside the root switch, not later")
         }
-        settle(until: { weakOutgoing == nil }, timeout: 3)
+        // A release has no signal to hook: the pool the scene ran in has drained, and the object is looked for at
+        // the end of each run loop turn.
+        awaitObserved("the outgoing root coordinator is released", timeout: 3) { weakOutgoing == nil }
         contract(weakOutgoing == nil,
                  "[\(entry.summary)] the outgoing root coordinator is released once the \(animated ? "animated " : "")switch is over")
     }
@@ -575,12 +617,11 @@ final class Q16EntryPointHoleTests: XCTestCase {
             shell.root(\.incoming, animation: .easeInOut)
             log.add("root.returned")
 
-            settle(until: { weakOutgoing == nil }, timeout: 1)
-            quietPeriod()
+            awaitHostIdle(of: [shell.host], "the animated switch is over", timeout: 1)
 
             setup(shell.hasRoot(\.incoming), "[\(entry.summary)] the incoming root is the active root now")
         }
-        settle(until: { weakOutgoing == nil }, timeout: 3)
+        awaitObserved("the outgoing root's object is released", timeout: 3) { weakOutgoing == nil }
         contract(weakOutgoing == nil,
                  "[\(entry.summary)] the outgoing root's object is released once the animated switch is over")
     }
@@ -611,13 +652,14 @@ final class Q16EntryPointHoleTests: XCTestCase {
 
         let a = HoleScreen("a", log: log)
         shell.route(.push, to: a, id: "a", onDismiss: { log.add("a.onDismiss") })
-        settle(until: { log.count("a.viewDidAppear") == 1 && self.atRest(navigation, count: 2) })
+        awaitHostIdle(of: [shell.host], "a is pushed and at rest",
+                      until: { log.count("a.viewDidAppear") == 1 && self.atRest(navigation, count: 2) }, timeout: 3)
         guard setup(atRest(navigation, count: 2) && navigation.viewControllers[1] === a,
                     "[\(entry.summary)] a is pushed and at rest: \(titles(navigation))") else { return }
 
         let m = HoleScreen("m", log: log)
         shell.route(.modal, to: m, id: "m", onDismiss: { log.add("m.onDismiss") })
-        settle(until: {
+        awaitHostIdle(of: [shell.host], "m is presented and at rest", until: {
             m.presentingViewController != nil
                 && m.viewIfLoaded?.window != nil
                 && !m.isBeingPresented
@@ -628,12 +670,16 @@ final class Q16EntryPointHoleTests: XCTestCase {
         contract(navigation.viewControllers.count == 2 && navigation.viewControllers[1] === a,
                  "[\(entry.summary)] presenting m leaves the stack as it was, found \(titles(navigation))")
 
-        log.add("closeM.call")
-        shell.popLast { log.add("closeM.completion") }
-        log.add("closeM.returned")
-        settle(until: {
-            log.count("closeM.completion") >= 1 && self.presentedScreen(navigation) == nil && navigation.transitionCoordinator == nil
-        }, timeout: 5)
+        awaitCallback("m's close completion ran", timeout: 5) { fulfill in
+            log.add("closeM.call")
+            shell.popLast {
+                log.add("closeM.completion")
+                fulfill()
+            }
+            log.add("closeM.returned")
+        }
+        awaitHostIdle(of: [shell.host], "m is gone and UIKit is still",
+                      until: { self.presentedScreen(navigation) == nil && navigation.transitionCoordinator == nil }, timeout: 5)
         contract(log.count("m.onDismiss") == 1 && log.happened("m.onDismiss", between: "closeM.call", and: "closeM.returned"),
                  "[\(entry.summary)] m reports onDismiss once, inside the closing call (saw \(log.count("m.onDismiss")))")
         contract(log.count("closeM.completion") == 1 && presentedScreen(navigation) == nil,
@@ -641,10 +687,15 @@ final class Q16EntryPointHoleTests: XCTestCase {
         contract(navigation.viewControllers.count == 2 && navigation.viewControllers[1] === a,
                  "[\(entry.summary)] a is still the top of the stack after m closes, found \(titles(navigation))")
 
-        log.add("closeA.call")
-        shell.popLast { log.add("closeA.completion") }
-        log.add("closeA.returned")
-        settle(until: { log.count("closeA.completion") >= 1 && self.atRest(navigation, count: 1) })
+        awaitCallback("a's close completion ran", timeout: 3) { fulfill in
+            log.add("closeA.call")
+            shell.popLast {
+                log.add("closeA.completion")
+                fulfill()
+            }
+            log.add("closeA.returned")
+        }
+        awaitHostIdle(of: [shell.host], "a is gone and UIKit is still", until: { self.atRest(navigation, count: 1) }, timeout: 3)
         contract(log.count("a.onDismiss") == 1 && log.happened("a.onDismiss", between: "closeA.call", and: "closeA.returned"),
                  "[\(entry.summary)] a reports onDismiss once, inside the closing call (saw \(log.count("a.onDismiss")))")
         contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === entryScreen,
@@ -652,10 +703,14 @@ final class Q16EntryPointHoleTests: XCTestCase {
 
         let b = HoleScreen("b", log: log)
         shell.route(.push, to: b, id: "b", onDismiss: { log.add("b.onDismiss") })
-        settle(until: { log.count("b.viewDidAppear") == 1 && self.atRest(navigation, count: 2) })
-        quietPeriod()
-        contract(log.count("b.viewDidAppear") == 1 && navigation.viewControllers.count == 2 && navigation.viewControllers[1] === b,
-                 "[\(entry.summary)] a push made afterwards arrives once on the entry's navigation controller, found \(titles(navigation))")
+        awaitHostIdle(of: [shell.host], "b is pushed and at rest",
+                      until: { log.count("b.viewDidAppear") == 1 && self.atRest(navigation, count: 2) }, timeout: 3)
+        // The stack is read before the sentinel, which puts a screen of its own on it; the appearance count after.
+        let bOnTop = navigation.viewControllers.count == 2 && navigation.viewControllers[1] === b
+        let stackNow = titles(navigation)
+        awaitSentinel(shell, "a push sent after b")
+        contract(log.count("b.viewDidAppear") == 1 && bOnTop,
+                 "[\(entry.summary)] a push made afterwards arrives once on the entry's navigation controller, found \(stackNow)")
     }
 
     func testM7_pushThenModalThenCloseBoth_nav() { pushModalScenario(.nav) }
@@ -670,18 +725,22 @@ final class Q16EntryPointHoleTests: XCTestCase {
         _ name: String,
         log: HoleLog,
         navigation: UINavigationController,
+        hosts: [NavigationHost],
         entry: Entry,
         remaining: Int,
         onDismiss lines: [String],
         perform: (@escaping () -> Void) -> Void
     ) {
-        log.add("\(name).call")
-        perform { log.add("\(name).completion") }
-        log.add("\(name).returned")
-
-        settle(until: {
-            log.count("\(name).completion") >= 1 && self.atRest(navigation, count: remaining)
-        })
+        awaitCallback("\(name): the completion ran") { fulfill in
+            log.add("\(name).call")
+            perform {
+                log.add("\(name).completion")
+                fulfill()
+            }
+            log.add("\(name).returned")
+        }
+        awaitHostIdle(of: hosts, "\(name): \(remaining) screens are left and UIKit is still",
+                      until: { self.atRest(navigation, count: remaining) }, timeout: 3)
         for line in lines {
             contract(log.count(line) == 1,
                      "[\(entry.summary)] \(name): \(line) ran exactly once (saw \(log.count(line)))")
@@ -705,26 +764,29 @@ final class Q16EntryPointHoleTests: XCTestCase {
         shell.route(.push, to: a, id: "a", onDismiss: { log.add("a.onDismiss") })
         let child = HoleFlow("child", log: log)
         shell.route(.push, to: child, id: "child", onDismiss: { log.add("child.onDismiss") })
-        settle(until: { self.atRest(navigation, count: 3) && log.count("a.viewDidAppear") >= 1 })
+        awaitHostIdle(of: [shell.host, child.host], "a and the child coordinator are on the stack and at rest",
+                      until: { self.atRest(navigation, count: 3) && log.count("a.viewDidAppear") >= 1 }, timeout: 3)
         guard setup(atRest(navigation, count: 3),
                     "[\(entry.summary)] a and the child coordinator are on the stack and at rest: \(titles(navigation))") else { return }
 
         let c = HoleScreen("c", log: log)
         child.route(.push, to: c, id: "c", onDismiss: { log.add("c.onDismiss") })
-        settle(until: { log.count("c.viewDidAppear") == 1 && self.atRest(navigation, count: 4) })
+        awaitHostIdle(of: [shell.host, child.host], "the child's screen c is on the stack and at rest",
+                      until: { log.count("c.viewDidAppear") == 1 && self.atRest(navigation, count: 4) }, timeout: 3)
         guard setup(atRest(navigation, count: 4),
                     "[\(entry.summary)] the child's screen c is on the stack and at rest: \(titles(navigation))") else { return }
 
-        closeStep("c.popLast", log: log, navigation: navigation, entry: entry, remaining: 3, onDismiss: ["c.onDismiss"]) {
+        closeStep("c.popLast", log: log, navigation: navigation, hosts: [shell.host, child.host], entry: entry, remaining: 3, onDismiss: ["c.onDismiss"]) {
             child.popLast($0)
         }
-        closeStep("child.dismissCoordinator", log: log, navigation: navigation, entry: entry, remaining: 2, onDismiss: ["child.onDismiss"]) {
+        closeStep("child.dismissCoordinator", log: log, navigation: navigation, hosts: [shell.host, child.host], entry: entry, remaining: 2, onDismiss: ["child.onDismiss"]) {
             child.dismissCoordinator($0)
         }
-        closeStep("shell.popToRoot", log: log, navigation: navigation, entry: entry, remaining: 1, onDismiss: ["a.onDismiss"]) {
+        closeStep("shell.popToRoot", log: log, navigation: navigation, hosts: [shell.host, child.host], entry: entry, remaining: 1, onDismiss: ["a.onDismiss"]) {
             shell.popToRoot($0)
         }
-        quietPeriod()
+        // A push sent after the last close and awaited: whatever was still going to run again has run.
+        awaitSentinel(shell, "a push sent after the last close")
         for line in ["a.onDismiss", "child.onDismiss", "c.onDismiss"] {
             contract(log.count(line) == 1, "[\(entry.summary)] \(line) did not run again later (saw \(log.count(line)))")
         }
@@ -749,7 +811,8 @@ final class Q16EntryPointHoleTests: XCTestCase {
 
         let a = HoleScreen("a", log: log)
         shell.route(.push, to: a, id: "a", onDismiss: { log.add("a.onDismiss") })
-        settle(until: { log.count("a.viewDidAppear") == 1 && self.atRest(navigation, count: 2) })
+        awaitHostIdle(of: [shell.host], "a is pushed and at rest",
+                      until: { log.count("a.viewDidAppear") == 1 && self.atRest(navigation, count: 2) }, timeout: 3)
         guard setup(atRest(navigation, count: 2) && navigation.viewControllers[1] === a,
                     "[\(entry.summary)] a is pushed and at rest: \(titles(navigation))") else { return }
 
@@ -757,17 +820,23 @@ final class Q16EntryPointHoleTests: XCTestCase {
         navigation.popViewController(animated: false)
         log.add("uikitPop.returned")
 
-        settle(until: {
+        awaitHostIdle(of: [shell.host], "UIKit reported a gone, onDismiss ran and the stack is at rest", until: {
             log.count("a.viewDidDisappear") >= 1 && log.count("a.onDismiss") >= 1 && self.atRest(navigation, count: 1)
         }, timeout: 2)
-        quietPeriod()
 
-        guard setup(log.count("a.viewDidDisappear") == 1 && navigation.viewControllers.count == 1,
-                    "[\(entry.summary)] UIKit took a off the stack and reported it gone once: \(titles(navigation)), saw \(log.count("a.viewDidDisappear")) viewDidDisappear") else { return }
+        // The stack and the books are read before the sentinel, which puts a screen of its own on both; the counts after.
+        let stackIsRoot = navigation.viewControllers.count == 1
+        let stackNow = titles(navigation)
+        let booksEmpty = shell.stack.value.isEmpty
+        let booksNow = shell.stack.value.map(\.route.name)
+        awaitSentinel(shell, "a push sent after UIKit's pop")
+
+        guard setup(log.count("a.viewDidDisappear") == 1 && stackIsRoot,
+                    "[\(entry.summary)] UIKit took a off the stack and reported it gone once: \(stackNow), saw \(log.count("a.viewDidDisappear")) viewDidDisappear") else { return }
         contract(log.count("a.onDismiss") == 1,
                  "[\(entry.summary)] a reports onDismiss exactly once after UIKit removed it (saw \(log.count("a.onDismiss")))")
-        contract(shell.stack.value.isEmpty,
-                 "[\(entry.summary)] the coordinator's books no longer hold a, found \(shell.stack.value.map(\.route.name))")
+        contract(booksEmpty,
+                 "[\(entry.summary)] the coordinator's books no longer hold a, found \(booksNow)")
     }
 
     func testL11_uikitPop_onDismissRunsExactlyOnceAfterUIKitRemovesTheScreen_nav() { uikitPopScenario(.nav) }

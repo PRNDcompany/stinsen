@@ -32,8 +32,10 @@
 //    more as `Q1_SEQUENCE|<test>|...`. Test 1 also prints `Q1_TC_OBSERVATION|...`: whether
 //    `navigationController.transitionCoordinator` is nil right after `pushViewController(_:animated:)`
 //    returns, in the same run loop turn.
-//  - Waits are `settle(until:)` with a deadline. A completion that never comes shows up as a
-//    failed assertion at the deadline; the deadline is not lengthened.
+//  - Waits end on their event (`awaitCallback`, `awaitArrival`, `awaitHostIdle`, `awaitObserved`) with a
+//    ceiling. A completion that never comes shows up as a failed assertion at the ceiling; the ceiling is not
+//    lengthened. "Does not run again" is read after a route sent to the host afterwards has arrived
+//    (`awaitSentinel`), with the stack asserted before it.
 //
 //  Internals are not asserted (no tokens, no slot indexes): only what an app can see.
 //
@@ -42,6 +44,31 @@ import XCTest
 import SwiftUI
 import UIKit
 @testable import Stinsen
+
+// MARK: - Waits
+
+@MainActor
+private extension XCTestCase {
+    /// The arrival of the route that put `screen` on the host's books; the wait is the host's own.
+    @discardableResult
+    func awaitScreenArrival(_ screen: UIViewController, on host: NavigationHost, _ what: String,
+                            timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard let id = host.records.first(where: { $0.viewController === screen })?.id else {
+            XCTFail("the screen is not on the host's books: \(what)", file: file, line: line)
+            return false
+        }
+        return awaitArrival(of: id, on: host, what, timeout: timeout, file: file, line: line)
+    }
+
+    /// A push sent to the host after everything under test, and awaited. Whatever was still going to
+    /// happen before it has happened by the time it has arrived, so a count read after it is final.
+    func awaitSentinel<Root: NavigationCoordinatable>(_ coordinator: Root, _ what: String,
+                                                      file: StaticString = #filePath, line: UInt = #line) {
+        let sentinel = UIViewController()
+        coordinator.route(.push, to: sentinel)
+        awaitScreenArrival(sentinel, on: coordinator.host, what, file: file, line: line)
+    }
+}
 
 // MARK: - Event log
 
@@ -240,18 +267,11 @@ final class TransitionQueueContractTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Pumps the run loop until `condition` holds, then stops.
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     private func makeRig<Root: NavigationCoordinatable>(_ coordinator: Root) -> Rig<Root> {
         let rig = Rig(coordinator)
         closers.append { rig.close() }
-        settle(until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the root screen is in the window",
+                      until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil }, timeout: 3)
         return rig
     }
 
@@ -285,11 +305,6 @@ final class TransitionQueueContractTests: XCTestCase {
         }
     }
 
-    /// Lets a duplicate show itself: a completion that runs twice does so shortly after the first.
-    private func quietPeriod() {
-        settle(until: { false }, timeout: 0.5)
-    }
-
     // MARK: - 1. A child dismisses itself while its own push is animating
 
     func testChildDismissDuringChildPush_pushAndCloseCompleteExactlyOnceEach() {
@@ -301,11 +316,11 @@ final class TransitionQueueContractTests: XCTestCase {
 
         let child = FlowCoordinator("child", log: log)
         shell.route(.push, to: child, id: "child", onDismiss: { log.add("child.onDismiss") })
-        settle(until: {
+        awaitHostIdle(of: [shell.host], "the child coordinator is on the stack and at rest", until: {
             navigation.viewControllers.count == 2
                 && navigation.transitionCoordinator == nil
                 && navigation.topViewController?.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         guard setup(navigation.viewControllers.count == 2 && navigation.transitionCoordinator == nil,
                     "the child coordinator is on the stack and at rest: \(titles(navigation))") else { return }
         let shellContainer = navigation.viewControllers[0]
@@ -319,7 +334,7 @@ final class TransitionQueueContractTests: XCTestCase {
         let pushRecorded = navigation.viewControllers.contains { $0 === screen }
         let nilRightAfterPush = navigation.transitionCoordinator == nil
         let startedAt = CACurrentMediaTime()
-        settle(until: { navigation.transitionCoordinator != nil || log.count("a.viewDidAppear") > 0 }, timeout: 1)
+        awaitObserved("the transition has begun", timeout: 1) { navigation.transitionCoordinator != nil || log.count("a.viewDidAppear") > 0 }
         let milliseconds = Int((CACurrentMediaTime() - startedAt) * 1000)
         let inFlight = navigation.transitionCoordinator != nil
         let observation = "pushRecordedRightAfterCall=\(pushRecorded) "
@@ -338,12 +353,15 @@ final class TransitionQueueContractTests: XCTestCase {
         }
         log.add("close.returned")
 
-        settle(until: {
+        awaitHostIdle(of: [shell.host, child.host], "the push and the close are over and UIKit is still", until: {
             log.count("close.completion") >= 1
                 && log.count("a.viewDidAppear") >= 1
                 && navigation.transitionCoordinator == nil
-        })
-        quietPeriod()
+        }, timeout: 3)
+        // The stack is asserted before the sentinel, which puts a screen of its own on it; the counts after it.
+        contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
+                 "only the shell is left on the stack, found \(titles(navigation))")
+        awaitSentinel(shell, "a push sent after the last close or route")
 
         let pushCompleted = log.count("a.viewDidAppear")
         let closeCompleted = log.count("close.completion")
@@ -364,8 +382,6 @@ final class TransitionQueueContractTests: XCTestCase {
             contract(!stackAtCompletion.contains { $0 === childContainer } && !stackAtCompletion.contains { $0 === screen },
                      "UIKit has finished removing the screens when the completion runs (stack then: \(titles(stackAtCompletion)))")
         }
-        contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
-                 "only the shell is left on the stack, found \(titles(navigation))")
     }
 
     // MARK: - 2. popLast while the same coordinator's route is animating
@@ -379,14 +395,15 @@ final class TransitionQueueContractTests: XCTestCase {
 
         let first = RecordingScreen("a", log: log)
         shell.route(.push, to: first, id: "a", onDismiss: { log.add("a.onDismiss") })
-        settle(until: { log.count("a.viewDidAppear") == 1 && navigation.transitionCoordinator == nil })
+        awaitHostIdle(of: [shell.host], "a is on the stack and at rest",
+                      until: { log.count("a.viewDidAppear") == 1 && navigation.transitionCoordinator == nil }, timeout: 3)
         guard setup(navigation.viewControllers.count == 2 && log.count("a.viewDidAppear") == 1,
                     "screen a is on the stack and at rest: \(titles(navigation))") else { return }
         let shellContainer = navigation.viewControllers[0]
 
         let second = RecordingScreen("b", log: log)
         shell.route(.push, to: second, id: "b", onDismiss: { log.add("b.onDismiss") })
-        settle(until: { navigation.transitionCoordinator != nil || log.count("b.viewDidAppear") > 0 }, timeout: 1)
+        awaitObserved("the transition has begun", timeout: 1) { navigation.transitionCoordinator != nil || log.count("b.viewDidAppear") > 0 }
         guard setup(navigation.transitionCoordinator != nil && log.count("b.viewDidAppear") == 0,
                     "b's push is still animating when popLast is called") else { return }
 
@@ -398,12 +415,22 @@ final class TransitionQueueContractTests: XCTestCase {
         }
         log.add("popLast.returned")
 
-        settle(until: {
+        awaitHostIdle(of: [shell.host], "b has arrived, popLast is over and UIKit is still", until: {
             log.count("popLast.completion") >= 1
                 && log.count("b.viewDidAppear") >= 1
                 && navigation.transitionCoordinator == nil
-        })
-        quietPeriod()
+        }, timeout: 3)
+        // The stack is asserted first. Route `c`, made afterwards and awaited, is the sentinel: the counts are read after it.
+        contract(navigation.viewControllers.count == 2
+                 && navigation.viewControllers[0] === shellContainer
+                 && navigation.viewControllers[1] === first,
+                 "the stack is the shell and a, found \(titles(navigation))")
+
+        // The queue is still usable: a later route is not left behind a transition nobody ends.
+        let third = RecordingScreen("c", log: log)
+        shell.route(.push, to: third, id: "c", onDismiss: { log.add("c.onDismiss") })
+        awaitHostIdle(of: [shell.host], "c is on the stack and at rest",
+                      until: { log.count("c.viewDidAppear") == 1 && navigation.transitionCoordinator == nil }, timeout: 3)
 
         let routeCompleted = log.count("b.viewDidAppear")
         let closeCompleted = log.count("popLast.completion")
@@ -422,15 +449,6 @@ final class TransitionQueueContractTests: XCTestCase {
             contract(!stackAtCompletion.contains { $0 === second },
                      "UIKit has finished removing b when the completion runs (stack then: \(titles(stackAtCompletion)))")
         }
-        contract(navigation.viewControllers.count == 2
-                 && navigation.viewControllers[0] === shellContainer
-                 && navigation.viewControllers[1] === first,
-                 "the stack is the shell and a, found \(titles(navigation))")
-
-        // The queue is still usable: a later route is not left behind a transition nobody ends.
-        let third = RecordingScreen("c", log: log)
-        shell.route(.push, to: third, id: "c", onDismiss: { log.add("c.onDismiss") })
-        settle(until: { log.count("c.viewDidAppear") == 1 && navigation.transitionCoordinator == nil })
         contract(log.count("c.viewDidAppear") == 1,
                  "a route made afterwards still arrives (c appeared \(log.count("c.viewDidAppear")) times)")
         contract(shell.stack.value.map(\.route.name) == ["a", "c"],
@@ -452,7 +470,8 @@ final class TransitionQueueContractTests: XCTestCase {
 
         let screen = RecordingScreen("x", log: log)
         outgoing.route(.push, to: screen, id: "x", onDismiss: { log.add("x.onDismiss") })
-        settle(until: { log.count("x.viewDidAppear") == 1 && navigation.transitionCoordinator == nil })
+        awaitHostIdle(of: [shell.host, outgoing.host], "x is on the stack and at rest",
+                      until: { log.count("x.viewDidAppear") == 1 && navigation.transitionCoordinator == nil }, timeout: 3)
         guard setup(navigation.viewControllers.count == 2 && navigation.viewControllers.contains { $0 === screen },
                     "x is on the stack and at rest before the switch: \(titles(navigation))") else { return }
         let shellContainer = navigation.viewControllers[0]
@@ -461,18 +480,20 @@ final class TransitionQueueContractTests: XCTestCase {
         shell.root(\.incoming)
         log.add("root.returned")
 
-        settle(until: { !navigation.viewControllers.contains { $0 === screen } && navigation.transitionCoordinator == nil },
-               timeout: 2)
-        quietPeriod()
+        awaitHostIdle(of: [shell.host, outgoing.host], "x is gone and UIKit is still",
+                      until: { !navigation.viewControllers.contains { $0 === screen } && navigation.transitionCoordinator == nil },
+                      timeout: 2)
+        // The stack is asserted before the sentinel, which puts a screen of its own on it; the counts after it.
+        contract(!navigation.viewControllers.contains { $0 === screen },
+                 "x is no longer in UIKit's screen stack, found \(titles(navigation))")
+        contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
+                 "only the shell is left on the stack, found \(titles(navigation))")
+        awaitSentinel(shell, "a push sent after the last close or route")
 
         contract(log.count("x.onDismiss") == 1,
                  "x reports onDismiss exactly once (saw \(log.count("x.onDismiss")))")
         contract(log.happened("x.onDismiss", between: "root.call", and: "root.returned"),
                  "x reports onDismiss inside the root switch, not later")
-        contract(!navigation.viewControllers.contains { $0 === screen },
-                 "x is no longer in UIKit's screen stack, found \(titles(navigation))")
-        contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
-                 "only the shell is left on the stack, found \(titles(navigation))")
     }
 
     // MARK: - 4. So does the screen of a coordinator the root's child pushed
@@ -490,17 +511,18 @@ final class TransitionQueueContractTests: XCTestCase {
 
         let grandchild = FlowCoordinator("grandchild", log: log)
         outgoing.route(.push, to: grandchild, id: "grandchild", onDismiss: { log.add("grandchild.onDismiss") })
-        settle(until: {
+        awaitHostIdle(of: [shell.host, outgoing.host], "the grandchild coordinator is on the stack and at rest", until: {
             navigation.viewControllers.count == 2
                 && navigation.transitionCoordinator == nil
                 && navigation.topViewController?.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         guard setup(navigation.viewControllers.count == 2 && navigation.transitionCoordinator == nil,
                     "the grandchild coordinator is on the stack and at rest: \(titles(navigation))") else { return }
 
         let screen = RecordingScreen("y", log: log)
         grandchild.route(.push, to: screen, id: "y", onDismiss: { log.add("y.onDismiss") })
-        settle(until: { log.count("y.viewDidAppear") == 1 && navigation.transitionCoordinator == nil })
+        awaitHostIdle(of: [shell.host, outgoing.host, grandchild.host], "y is on the stack and at rest",
+                      until: { log.count("y.viewDidAppear") == 1 && navigation.transitionCoordinator == nil }, timeout: 3)
         guard setup(navigation.viewControllers.count == 3 && navigation.viewControllers.contains { $0 === screen },
                     "y is on the stack and at rest before the switch: \(titles(navigation))") else { return }
         let shellContainer = navigation.viewControllers[0]
@@ -509,8 +531,14 @@ final class TransitionQueueContractTests: XCTestCase {
         shell.root(\.incoming)
         log.add("root.returned")
 
-        settle(until: { navigation.viewControllers.count == 1 && navigation.transitionCoordinator == nil }, timeout: 2)
-        quietPeriod()
+        awaitHostIdle(of: [shell.host, outgoing.host, grandchild.host], "only the shell is left and UIKit is still",
+                      until: { navigation.viewControllers.count == 1 && navigation.transitionCoordinator == nil }, timeout: 2)
+        // The stack is asserted before the sentinel, which puts a screen of its own on it; the counts after it.
+        contract(!navigation.viewControllers.contains { $0 === screen },
+                 "y is no longer in UIKit's screen stack, found \(titles(navigation))")
+        contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
+                 "only the shell is left on the stack, found \(titles(navigation))")
+        awaitSentinel(shell, "a push sent after the last close or route")
 
         contract(log.count("y.onDismiss") == 1 && log.count("grandchild.onDismiss") == 1,
                  "each onDismiss runs exactly once (y: \(log.count("y.onDismiss")), grandchild: \(log.count("grandchild.onDismiss")))")
@@ -518,10 +546,6 @@ final class TransitionQueueContractTests: XCTestCase {
                  "the grandchild's screen reports onDismiss inside the root switch, not later")
         contract(log.happened("grandchild.onDismiss", between: "root.call", and: "root.returned"),
                  "the grandchild coordinator reports onDismiss inside the root switch, not later")
-        contract(!navigation.viewControllers.contains { $0 === screen },
-                 "y is no longer in UIKit's screen stack, found \(titles(navigation))")
-        contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
-                 "only the shell is left on the stack, found \(titles(navigation))")
     }
 
     // MARK: - 5. An animated root switch over a push in flight
@@ -560,7 +584,7 @@ final class TransitionQueueContractTests: XCTestCase {
                 log.add("observe.outgoingRootShownWhenPushCompleted=\(shown)")
             }
 
-            settle(until: { navigation.transitionCoordinator != nil || log.count("x.viewDidAppear") > 0 }, timeout: 1)
+            awaitObserved("the transition has begun", timeout: 1) { navigation.transitionCoordinator != nil || log.count("x.viewDidAppear") > 0 }
             guard setup(navigation.transitionCoordinator != nil && log.count("x.viewDidAppear") == 0,
                         "x's push is still animating when the root switch starts") else { return }
 
@@ -568,13 +592,22 @@ final class TransitionQueueContractTests: XCTestCase {
             shell.root(\.incoming, animation: .easeInOut)
             log.add("root.returned")
 
-            settle(until: {
+            awaitHostIdle(of: [shell.host], "x has appeared and gone, the outgoing root is released and UIKit is still", until: {
                 weakOutgoing == nil
                     && log.count("x.viewDidAppear") >= 1
                     && log.count("x.viewDidDisappear") >= 1
                     && navigation.transitionCoordinator == nil
-            })
-            quietPeriod()
+            }, timeout: 3)
+
+            // The stack is asserted before the sentinel, which puts a screen of its own on it; the counts after it.
+            contract(!navigation.viewControllers.contains { $0 === screen },
+                     "x is no longer in UIKit's screen stack, found \(titles(navigation))")
+            contract(navigation.viewControllers.count == 1
+                     && navigation.viewControllers.first === shellContainer
+                     && shellContainer.children.count == 1
+                     && !(shellContainer.children[0] is CoordinatorNavigationViewController<FlowCoordinator>),
+                     "the incoming root is what the shell shows now (children: \(titles(shellContainer.children)))")
+            awaitSentinel(shell, "a push sent after the root switch")
 
             contract(log.count("x.onDismiss") == 1,
                      "x reports onDismiss exactly once (saw \(log.count("x.onDismiss")))")
@@ -590,16 +623,10 @@ final class TransitionQueueContractTests: XCTestCase {
             } else {
                 contract(false, "x was removed by UIKit after its push completed (appear: \(log.count("x.viewDidAppear")), disappear: \(log.count("x.viewDidDisappear")))")
             }
-            contract(!navigation.viewControllers.contains { $0 === screen },
-                     "x is no longer in UIKit's screen stack, found \(titles(navigation))")
-            contract(navigation.viewControllers.count == 1
-                     && navigation.viewControllers.first === shellContainer
-                     && shellContainer.children.count == 1
-                     && !(shellContainer.children[0] is CoordinatorNavigationViewController<FlowCoordinator>),
-                     "the incoming root is what the shell shows now (children: \(titles(shellContainer.children)))")
-
         }
-        settle(until: { weakOutgoing == nil }, timeout: 3)
+        // A release has no signal to hook: the pool the scene ran in has drained, and the object is looked for at
+        // the end of each run loop turn.
+        awaitObserved("the outgoing root coordinator is released", timeout: 3) { weakOutgoing == nil }
         contract(weakOutgoing == nil, "the outgoing root coordinator is released once the switch is over")
     }
 
@@ -614,11 +641,11 @@ final class TransitionQueueContractTests: XCTestCase {
 
         let child = FlowCoordinator("child", log: log)
         shell.route(.push, to: child, id: "child", onDismiss: { log.add("child.onDismiss") })
-        settle(until: {
+        awaitHostIdle(of: [shell.host], "the child coordinator is on the stack and at rest", until: {
             navigation.viewControllers.count == 2
                 && navigation.transitionCoordinator == nil
                 && navigation.topViewController?.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         guard setup(navigation.viewControllers.count == 2 && navigation.transitionCoordinator == nil,
                     "the child coordinator is on the stack and at rest: \(titles(navigation))") else { return }
         let shellContainer = navigation.viewControllers[0]
@@ -628,7 +655,7 @@ final class TransitionQueueContractTests: XCTestCase {
         let screen = RecordingScreen("a", log: log)
         child.route(.push, to: screen, id: "a", onDismiss: { log.add("a.onDismiss") })
 
-        settle(until: { navigation.transitionCoordinator != nil || log.count("a.viewDidAppear") > 0 }, timeout: 1)
+        awaitObserved("the transition has begun", timeout: 1) { navigation.transitionCoordinator != nil || log.count("a.viewDidAppear") > 0 }
         guard setup(navigation.transitionCoordinator != nil && log.count("a.viewDidAppear") == 0,
                     "the child's push is still animating when the parent closes") else { return }
         guard setup(navigation.viewControllers.count == 3 && navigation.viewControllers.contains { $0 === screen },
@@ -643,12 +670,15 @@ final class TransitionQueueContractTests: XCTestCase {
         }
         log.add("close.returned")
 
-        settle(until: {
+        awaitHostIdle(of: [shell.host, child.host], "the push and the close are over and UIKit is still", until: {
             log.count("close.completion") >= 1
                 && log.count("a.viewDidAppear") >= 1
                 && navigation.transitionCoordinator == nil
-        })
-        quietPeriod()
+        }, timeout: 3)
+        // The stack is asserted before the sentinel, which puts a screen of its own on it; the counts after it.
+        contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
+                 "only the shell is left on the stack, found \(titles(navigation))")
+        awaitSentinel(shell, "a push sent after the last close or route")
 
         let pushCompleted = log.count("a.viewDidAppear")
         let closeCompleted = log.count("close.completion")
@@ -669,8 +699,6 @@ final class TransitionQueueContractTests: XCTestCase {
             contract(!stackAtCompletion.contains { $0 === childContainer } && !stackAtCompletion.contains { $0 === screen },
                      "UIKit has finished removing the screens when the completion runs (stack then: \(titles(stackAtCompletion)))")
         }
-        contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
-                 "only the shell is left on the stack, found \(titles(navigation))")
     }
 
     // MARK: - 7. An animated root switch between two SwiftUI roots
@@ -699,15 +727,14 @@ final class TransitionQueueContractTests: XCTestCase {
             shell.root(\.incoming, animation: .easeInOut)
             log.add("root.returned")
 
-            settle(until: { weakOutgoing == nil }, timeout: 1)
-            quietPeriod()
+            awaitHostIdle(of: [shell.host], "the animated switch is over", timeout: 1)
 
             setup(shell.hasRoot(\.incoming), "the incoming root is the active root now")
             setup(shellContainer.children.count == 1 && shellContainer.children.first === hostingBefore,
                   "the incoming root is drawn by the same SwiftUI hosting controller, so the switch went from SwiftUI to SwiftUI "
                   + "(children: \(titles(shellContainer.children)))")
         }
-        settle(until: { weakOutgoing == nil }, timeout: 3)
+        awaitObserved("the outgoing root's object is released", timeout: 3) { weakOutgoing == nil }
         contract(weakOutgoing == nil, "the outgoing root's object is released once the switch is over")
     }
 }

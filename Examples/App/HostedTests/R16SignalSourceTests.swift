@@ -32,7 +32,9 @@
 //     gives a `transitionCoordinator`, so the hooked wake carries it). Kept as guards of that path;
 //     no Sources change was made for it.
 //
-//  Waits are `settle(until:)` and `drainTurns()`; nothing is timed.
+//  Waits end on their event (`awaitHostIdle`, `awaitCallback`, `awaitArrival`); nothing is timed. A count that must
+//  not grow is read after a route sent to the host afterwards has arrived (`awaitSentinel`), or, where the host
+//  can take no route, over a window (`awaitNothingMoreObserved`).
 //
 
 import XCTest
@@ -147,7 +149,7 @@ final class R16SignalSourceTests: XCTestCase {
         // The busy ends in this turn, before anything that was scheduled by the route has run.
         rig.foreign.simulatedBusy = false
 
-        settle(until: { rig.nav.viewControllers.contains { $0 === next } }, timeout: 1)
+        awaitScreenArrival(next, on: rig.host, "the route is on the host's stack", timeout: 1)
         let arrived = rig.nav.viewControllers.contains { $0 === next }
         XCTAssertTrue(arrived, "the route is on the stack within 1s, long before the 3s give-up check")
         XCTAssertTrue(rig.coordinator.failures.isEmpty, "no failure reported: \(rig.coordinator.failures)")
@@ -163,9 +165,10 @@ final class R16SignalSourceTests: XCTestCase {
         let before = NavigationHost.busySignalStats[.noCoordinator, default: 0]
 
         rig.coordinator.route(.push, to: UIViewController())
-        drainTurns()
-        drainTurns()
-        drainTurns()
+        // The busy never ends, so the route stays pending and no later route can arrive to show that nothing more
+        // comes: the count is watched over a window instead, and read once it is over.
+        awaitNothingMoreObserved("the branch is entered again after the route's own look and the one wake after it",
+                                 happened: { NavigationHost.busySignalStats[.noCoordinator, default: 0] - before > 2 })
 
         let entered = NavigationHost.busySignalStats[.noCoordinator, default: 0] - before
         XCTAssertEqual(entered, 2, "the route's own look, then one more a turn later; not one per turn")
@@ -193,7 +196,8 @@ final class R16SignalSourceTests: XCTestCase {
 
         let foreign = R16BusyScreen()
         nav.pushViewController(foreign, animated: false)
-        settle(until: { foreign.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
+        awaitHostIdle(of: [host], "the app's screen is on the window and still",
+                      until: { foreign.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
         guard foreign.viewIfLoaded?.window != nil, nav.transitionCoordinator == nil else {
             XCTFail("[setup] the app's screen is not on the window and still")
             return nil
@@ -217,12 +221,17 @@ final class R16SignalSourceTests: XCTestCase {
         let coordinator = R16Coordinator()
         let anchored = UIHostingController(rootView: coordinator.view())
         let nav = UINavigationController(rootViewController: anchored)
-        show(nav)
         let host = coordinator.host
         DeferredMisuseReportLifetime.register(host)
         hosts.append(host)
 
-        settle(until: { coordinator.seen.contains { $0.event == .didAppear } })
+        awaitCallback("the anchor reported didAppear") { fulfill in
+            coordinator.onDidAppear = { [unowned coordinator] _ in
+                coordinator.onDidAppear = nil
+                fulfill()
+            }
+            show(nav)
+        }
         guard let base = host.base, base is IntrospectionUIViewController,
               coordinator.seen.contains(where: { $0.event == .didAppear && $0.viewController === base }) else {
             XCTFail("[setup] the host is not bound to the anchor of view(), or it did not appear: \(String(describing: host.base))")
@@ -235,8 +244,10 @@ final class R16SignalSourceTests: XCTestCase {
         XCTAssertFalse(observation is ScreenProbe, "and it is the screen's own report, not a probe's")
 
         coordinator.route(.push, to: UIViewController())
-        settle(until: { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil && host.debugPendingRecordCount == 0 })
-        drainTurns()
+        awaitHostIdle(of: [host], "the pushed screen is up and the host has nothing pending",
+                      until: { nav.viewControllers.count == 2 && nav.transitionCoordinator == nil && host.debugPendingRecordCount == 0 })
+        // A route sent after the push and awaited: the anchor's disappearance reports came before it.
+        awaitSentinel(coordinator, "a route sent after the push")
 
         let anchorEvents = coordinator.seen.filter { $0.viewController === base }.map(\.event)
         XCTAssertEqual(anchorEvents.filter { $0 == .didAppear }.count, 1, "appeared once: \(anchorEvents)")
@@ -275,31 +286,36 @@ final class R16SignalSourceTests: XCTestCase {
         let first = UIViewController()
         let second = UIViewController()
         var asked = false
-        coordinator.onDidAppear = { [unowned coordinator] screen in
-            guard screen === first, !asked else { return }
-            asked = true
-            host.restorationContext = PresentationContext(animated: animated)
-            coordinator.route(.modal, to: second)
-            host.restorationContext = nil
-        }
         let noCoordinatorBefore = NavigationHost.busySignalStats[.noCoordinator, default: 0]
         let endedBefore = NavigationHost.wakeStats[.transitionEnded]?.wakes ?? 0
 
-        host.restorationContext = PresentationContext(animated: animated)
-        coordinator.route(.modal, to: first)
-        host.restorationContext = nil
-
-        settle(until: { asked })
+        awaitCallback("the first modal reported didAppear and asked for the second", file: file, line: line) { fulfill in
+            coordinator.onDidAppear = { [unowned coordinator] screen in
+                guard screen === first, !asked else { return }
+                asked = true
+                host.restorationContext = PresentationContext(animated: animated)
+                coordinator.route(.modal, to: second)
+                host.restorationContext = nil
+                fulfill()
+            }
+            host.restorationContext = PresentationContext(animated: animated)
+            coordinator.route(.modal, to: first)
+            host.restorationContext = nil
+        }
         guard asked else {
             XCTFail("[setup] the first modal never reported didAppear", file: file, line: line)
             return
         }
 
-        settle(until: { second.presentingViewController === first }, timeout: 2)
+        awaitScreenArrival(second, on: host, "the second modal is up", timeout: 2, file: file, line: line)
         XCTAssertTrue(second.presentingViewController === first, "the next route is up within 2s, long before the 3s give-up check", file: file, line: line)
 
-        settle(until: { !host.hasActiveTransition }, timeout: 2)
-        drainTurns()
+        awaitHostIdle(of: [host], "the queue is free", until: { !host.hasActiveTransition }, timeout: 2, file: file, line: line)
+        // Any route sent now would add an end of its own to the count measured, so the count is watched over a
+        // window: a third end, or a second signal turned into one, would show in it.
+        awaitNothingMoreObserved("a transition end beyond the one each modal has",
+                                 file: file, line: line,
+                                 happened: { (NavigationHost.wakeStats[.transitionEnded]?.wakes ?? 0) - endedBefore > 2 })
         let entered = NavigationHost.busySignalStats[.noCoordinator, default: 0] - noCoordinatorBefore
         let ended = (NavigationHost.wakeStats[.transitionEnded]?.wakes ?? 0) - endedBefore
         XCTAssertEqual(entered, 0, "the next route never met a busy with no coordinator", file: file, line: line)
@@ -320,15 +336,24 @@ final class R16SignalSourceTests: XCTestCase {
         self.window = window
     }
 
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    /// The arrival of the route that put `screen` on the host's books. The wait is the host's own, so it ends on
+    /// the arrival signal.
+    @discardableResult
+    private func awaitScreenArrival(_ screen: UIViewController, on host: NavigationHost, _ what: String,
+                                    timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard let id = host.records.first(where: { $0.viewController === screen })?.id else {
+            XCTFail("the screen is not on the host's books: \(what)", file: file, line: line)
+            return false
         }
+        return awaitArrival(of: id, on: host, what, timeout: timeout, file: file, line: line)
     }
 
-    /// Lets turns of the run loop go by, none of them timed, so a call that was going to come would have come.
-    private func drainTurns() {
-        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+    /// A route sent to the host after everything under test, and awaited. Whatever was still going to be
+    /// reported before it has been reported by the time it has arrived.
+    private func awaitSentinel(_ coordinator: R16Coordinator, _ what: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let sentinel = UIViewController()
+        coordinator.route(.push, to: sentinel)
+        awaitScreenArrival(sentinel, on: coordinator.host, what, file: file, line: line)
     }
 }

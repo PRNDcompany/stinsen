@@ -30,9 +30,10 @@
 //  - The order in which things happened is printed as `Q1_EVENT|<test>|<index>|<event>` and once
 //    more as `Q1_SEQUENCE|<test>|...`. Reports of `PresentationMisuse` are printed as
 //    `Q1_MISUSE|<test>|...`.
-//  - Waits are `settle(until:)` with a deadline. Something that never comes shows up as a failed
-//    assertion at the deadline; the deadline is not lengthened. There is no fixed-time wait except
-//    `quietPeriod()`, which only gives a duplicate the time to show itself.
+//  - Waits end on their event (`awaitCallback`, `awaitArrival`, `awaitHostIdle`, `awaitObserved`) with a
+//    ceiling. Something that never comes shows up as a failed assertion at the ceiling; the ceiling is not
+//    lengthened. "Nothing more happens" is read after a route sent to the host has arrived
+//    (`awaitSentinel`), or, where no route can be sent, over a window (`awaitNothingMoreObserved`).
 //
 //  Internals are not asserted (no tokens, no slot indexes): only what an app can see.
 //
@@ -41,6 +42,31 @@ import XCTest
 import SwiftUI
 import UIKit
 @testable import Stinsen
+
+// MARK: - Waits
+
+@MainActor
+private extension XCTestCase {
+    /// The arrival of the route that put `screen` on the host's books; the wait is the host's own.
+    @discardableResult
+    func awaitScreenArrival(_ screen: UIViewController, on host: NavigationHost, _ what: String,
+                            timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) -> Bool {
+        guard let id = host.records.first(where: { $0.viewController === screen })?.id else {
+            XCTFail("the screen is not on the host's books: \(what)", file: file, line: line)
+            return false
+        }
+        return awaitArrival(of: id, on: host, what, timeout: timeout, file: file, line: line)
+    }
+
+    /// A route sent to the host after everything under test, and awaited. Whatever was still going to
+    /// happen before it has happened by the time it has arrived, so a count read after it is final.
+    func awaitSentinel<Root: NavigationCoordinatable>(_ coordinator: Root, _ presentation: AnyPresentationType, _ what: String,
+                                                      file: StaticString = #filePath, line: UInt = #line) {
+        let sentinel = UIViewController()
+        coordinator.route(presentation, to: sentinel)
+        awaitScreenArrival(sentinel, on: coordinator.host, what, file: file, line: line)
+    }
+}
 
 // MARK: - Event log
 
@@ -289,32 +315,27 @@ final class Q16MiscHoleTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Pumps the run loop until `condition` holds, then stops.
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     private func makeRig<Root: NavigationCoordinatable>(_ coordinator: Root) -> Rig<Root> {
         let rig = Rig(coordinator)
         closers.append { rig.close() }
-        settle(until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the root screen is in the window",
+                      until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil }, timeout: 3)
         return rig
     }
 
     private func makeTabRig(_ tabs: TapTabs) -> TabRig? {
         guard let rig = TabRig(tabs) else { return nil }
         closers.append { rig.close() }
-        settle(until: { rig.tabBarController.viewIfLoaded?.window != nil })
+        // A tab coordinator has no host to ask; the view reaching the window is only seen by UIKit.
+        awaitObserved("the tab bar controller is in the window", timeout: 3) { rig.tabBarController.viewIfLoaded?.window != nil }
         return rig
     }
 
     private func makeLeakRig<Root: NavigationCoordinatable>(_ coordinator: Root) -> LeakRig<Root>? {
         guard let rig = LeakRig(coordinator) else { return nil }
         closers.append { rig.close() }
-        settle(until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the root screen is in the window",
+                      until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil }, timeout: 3)
         return rig
     }
 
@@ -344,11 +365,6 @@ final class Q16MiscHoleTests: XCTestCase {
         }
     }
 
-    /// Lets a duplicate show itself: a notification that runs twice does so shortly after the first.
-    private func quietPeriod() {
-        settle(until: { false }, timeout: 0.5)
-    }
-
     private func topmostPresented(from controller: UIViewController) -> UIViewController {
         var top = controller
         while let presented = top.presentedViewController { top = presented }
@@ -371,10 +387,21 @@ final class Q16MiscHoleTests: XCTestCase {
 
         // `needsInput` takes a String; this call gives it none. It compiles.
         log.add("root.call")
-        shell.root(\.needsInput)
+        awaitCallback("the call is reported as a misuse", timeout: 1) { fulfill in
+            PresentationMisuse.observer = { [unowned self] message in
+                self.misuse.append(message)
+                fulfill()
+            }
+            shell.root(\.needsInput)
+        }
+        PresentationMisuse.observer = { [unowned self] message in self.misuse.append(message) }
         log.add("root.returned")
-        settle(until: { !self.misuse.isEmpty }, timeout: 1)
-        quietPeriod()
+        // A route sent now would put a screen on the stack that the contract below says stays one deep, so
+        // what is watched for is the root or the stack changing after the report, over a window.
+        awaitNothingMoreObserved("the root or the screen on display changed after the report", happened: {
+            !shell.hasRoot(\.main) || shell.hasRoot(\.needsInput) || !shell.needsInputBuilds.isEmpty
+                || navigation.viewControllers.first !== before || navigation.viewControllers.count != 1
+        })
 
         contract(shell.hasRoot(\.main),
                  "the call without the input leaves the current root in place")
@@ -389,7 +416,7 @@ final class Q16MiscHoleTests: XCTestCase {
 
         // The app is still usable: the same root, given its input, is chosen.
         shell.root(\.needsInput, "token")
-        settle(until: { shell.hasRoot(\.needsInput) })
+        awaitObserved("the root is chosen with its input", timeout: 3) { shell.hasRoot(\.needsInput) }
         log.add("root.withInput.returned")
         contract(shell.hasRoot(\.needsInput) && shell.needsInputBuilds == ["token"],
                  "after the ignored call, the root can still be chosen with its input (builds: \(shell.needsInputBuilds))")
@@ -412,7 +439,8 @@ final class Q16MiscHoleTests: XCTestCase {
         log.add("selectTab(0).call")
         tabs.selectTab(0)
         log.add("selectTab(0).returned")
-        quietPeriod()
+        // A tab coordinator takes no route to send as a sentinel, so the repeat tap is watched for over a window.
+        awaitNothingMoreObserved("onTapped announces a repeat tap", happened: { !tabs.repeatTaps.isEmpty })
         log.add("taps=\(tabs.taps)")
 
         contract(tabs.repeatTaps.isEmpty,
@@ -436,7 +464,8 @@ final class Q16MiscHoleTests: XCTestCase {
         log.add("focusFirst(first).call")
         tabs.focusFirst(\.first)
         log.add("focusFirst(first).returned")
-        quietPeriod()
+        // A tab coordinator takes no route to send as a sentinel, so the repeat tap is watched for over a window.
+        awaitNothingMoreObserved("onTapped announces a repeat tap", happened: { !tabs.repeatTaps.isEmpty })
         log.add("taps=\(tabs.taps)")
 
         contract(tabs.repeatTaps.isEmpty,
@@ -463,7 +492,8 @@ final class Q16MiscHoleTests: XCTestCase {
         log.add("selectTab(1).again.returned")
         tabs.focusFirst(\.second)
         log.add("focusFirst(second).returned")
-        quietPeriod()
+        // A tab coordinator takes no route to send as a sentinel, so the repeat tap is watched for over a window.
+        awaitNothingMoreObserved("onTapped announces a repeat tap", happened: { !tabs.repeatTaps.isEmpty })
         log.add("taps=\(tabs.taps)")
 
         guard setup(rig.tabBarController.selectedIndex == 1 && tabs.child.activeTab == 1,
@@ -493,7 +523,10 @@ final class Q16MiscHoleTests: XCTestCase {
         log.add("userTaps(1).call tapsBefore=\(tapsBeforeUser)")
         rig.userTaps(1)
         log.add("userTaps(1).returned")
-        quietPeriod()
+        awaitObserved("the user's tap is announced", timeout: 3) { tabs.taps.count > tapsBeforeUser.count }
+        // A tab coordinator takes no route to send as a sentinel, so a second announcement is watched for over a window.
+        awaitNothingMoreObserved("the user's tap is announced a second time",
+                                 happened: { tabs.taps.count - tapsBeforeUser.count > 1 })
         log.add("taps=\(tabs.taps)")
 
         let sinceUser = Array(tabs.taps.dropFirst(tapsBeforeUser.count))
@@ -504,8 +537,11 @@ final class Q16MiscHoleTests: XCTestCase {
         rig.userTaps(0)
         let afterSwitch = tabs.taps.count
         rig.userTaps(0)
+        awaitObserved("the second user tap is announced", timeout: 3) { tabs.taps.count > afterSwitch }
+        // A tab coordinator takes no route to send as a sentinel, so a second announcement is watched for over a window.
+        awaitNothingMoreObserved("the second user tap is announced a second time",
+                                 happened: { tabs.taps.count - afterSwitch > 1 })
         let sinceSwitch = Array(tabs.taps.dropFirst(afterSwitch))
-        quietPeriod()
         log.add("taps=\(tabs.taps)")
         contract(sinceSwitch == ["first/repeat"],
                  "a second user tap on the same tab is a re-tap (announced since: \(sinceSwitch))")
@@ -522,9 +558,10 @@ final class Q16MiscHoleTests: XCTestCase {
         retained.append(leaker)
         leaker.trackForMemoryLeak()
         log.add("leak.tracked")
-        settle(until: { self.topmostPresented(from: rig.navigation) is UIAlertController }, timeout: 5)
+        // The detector presents it on a timer of its own (about 2.5 s), with no signal to hook.
+        awaitObserved("the leak alert is presented", timeout: 5) { self.topmostPresented(from: rig.navigation) is UIAlertController }
         guard let alert = topmostPresented(from: rig.navigation) as? UIAlertController else { return nil }
-        settle(until: { alert.viewIfLoaded?.window != nil && !alert.isBeingPresented })
+        awaitObserved("the alert is in the window and no longer being presented", timeout: 3) { alert.viewIfLoaded?.window != nil && !alert.isBeingPresented }
         log.add("alert.visible")
         return alert
     }
@@ -550,9 +587,10 @@ final class Q16MiscHoleTests: XCTestCase {
         let next = RecordingScreen("next", log: log)
         shell.route(.push, to: next, id: "next", onDismiss: { log.add("next.onDismiss") })
         log.add("route.returned")
-        settle(until: { navigation.viewControllers.contains { $0 === next } || !self.misuse.isEmpty }, timeout: 3)
-        settle(until: { navigation.transitionCoordinator == nil })
-        quietPeriod()
+        awaitScreenArrival(next, on: shell.host, "the next route is on the navigation stack", timeout: 3)
+        awaitHostIdle(of: [shell.host], "the push is over", until: { navigation.transitionCoordinator == nil }, timeout: 3)
+        // A push sent after it and awaited: whatever was going to remove it again, or report a failure, has.
+        awaitSentinel(shell, .push, "a push sent after the next route")
         log.add("stack=\(titles(navigation))")
 
         contract(navigation.viewControllers.contains { $0 === next },
@@ -582,8 +620,13 @@ final class Q16MiscHoleTests: XCTestCase {
         let next = RecordingScreen("next", log: log)
         shell.route(.modal, to: next, id: "next", onDismiss: { log.add("next.onDismiss") })
         log.add("route.returned")
-        settle(until: { next.presentingViewController != nil && next.viewIfLoaded?.window != nil && !next.isBeingPresented }, timeout: 3)
-        quietPeriod()
+        awaitScreenArrival(next, on: shell.host, "the next route is presented", timeout: 3)
+        // A modal sent now would be presented over `next` and take its view out of the window the contract reads,
+        // so what is watched for is `next` changing presenter or leaving the window, over a window of time.
+        let presentedBy = next.presentingViewController
+        awaitNothingMoreObserved("the next route's screen changed presenter or left the window", happened: {
+            next.presentingViewController !== presentedBy || next.viewIfLoaded?.window == nil || !self.misuse.isEmpty
+        })
         let presenter = next.presentingViewController
         log.add("presenter=\(presenter.map { String(describing: type(of: $0)) } ?? "nil")")
 

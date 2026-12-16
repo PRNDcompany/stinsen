@@ -33,7 +33,7 @@
 //  by the delegate makes UIKit build an interactive `transitionCoordinator` (`isInteractive == true`),
 //  which is the object the gesture would have produced.
 //
-//  Waits are `settle(until:)` with a deadline; there is no fixed-time wait.
+//  Waits end on their event (`awaitHostIdle`, `awaitObserved`) with a ceiling; there is no fixed-time wait.
 //
 
 import XCTest
@@ -202,7 +202,8 @@ final class R1InteractiveTransitionTests: XCTestCase {
 
         let popped = R1IScreen("popped")
         coordinator.route(.push, to: popped)
-        settle(until: { nav.viewControllers.count == 2 && quiet(nav, host) })
+        awaitHostIdle(of: [host], "the screen to pop is on the stack and the host is still",
+                      until: { nav.viewControllers.count == 2 && self.quiet(nav, host) }, timeout: 3)
         guard setup(nav.viewControllers.last === popped && quiet(nav, host), "the screen to pop is not on the stack and still") else { return }
         let root = nav.viewControllers[0]
 
@@ -214,7 +215,8 @@ final class R1InteractiveTransitionTests: XCTestCase {
 
         resetStats()
         nav.popViewController(animated: true)
-        settle(until: { nav.transitionCoordinator?.isInteractive == true })
+        // UIKit's own transition, begun by the pop the test just asked for; no callback or route reports it.
+        awaitObserved("the pop's interactive transition has begun", timeout: 3) { nav.transitionCoordinator?.isInteractive == true }
         guard setup(nav.transitionCoordinator?.isInteractive == true, "no interactive transitionCoordinator after popViewController") else { return }
         delegate.interaction.update(0.3)
 
@@ -224,9 +226,9 @@ final class R1InteractiveTransitionTests: XCTestCase {
         let pendingHeld = host.debugPendingRecordCount
 
         if finish { delegate.interaction.finish() } else { delegate.interaction.cancel() }
-        settle(until: {
-            nav.viewControllers.contains { $0 === target } && quiet(nav, host)
-        }, timeout: 5)
+        awaitHostIdle(of: [host], "the target is on the stack and the host is still", until: {
+            nav.viewControllers.contains { $0 === target } && self.quiet(nav, host)
+        })
 
         let expected: [UIViewController] = finish ? [root, target] : [root, popped, target]
         report(name, [
@@ -260,12 +262,14 @@ final class R1InteractiveTransitionTests: XCTestCase {
         modal.modalPresentationStyle = .overFullScreen
         modal.transitioningDelegate = modalDelegate
         coordinator.route(.modal, to: modal)
-        settle(until: { nav.presentedViewController === modal && quiet(nav, host) && modal.transitionCoordinator == nil })
+        awaitHostIdle(of: [host], "the modal is presented and the host is still",
+                      until: { nav.presentedViewController === modal && self.quiet(nav, host) && modal.transitionCoordinator == nil }, timeout: 3)
         guard setup(nav.presentedViewController === modal && quiet(nav, host), "the modal is not presented and still") else { return }
 
         resetStats()
         modal.dismiss(animated: true)
-        settle(until: { modal.transitionCoordinator?.isInteractive == true })
+        // UIKit's own transition, begun by the dismissal the test just asked for; no callback or route reports it.
+        awaitObserved("the dismissal's interactive transition has begun", timeout: 3) { modal.transitionCoordinator?.isInteractive == true }
         guard setup(modal.transitionCoordinator?.isInteractive == true, "no interactive transitionCoordinator after dismiss(animated:)") else { return }
         modalDelegate.interaction.update(0.3)
 
@@ -275,12 +279,12 @@ final class R1InteractiveTransitionTests: XCTestCase {
         let pendingHeld = host.debugPendingRecordCount
 
         if finish { modalDelegate.interaction.finish() } else { modalDelegate.interaction.cancel() }
-        settle(until: {
+        awaitHostIdle(of: [host], "the target is up, the dismissal is over and the host is still", until: {
             (finish ? nav.viewControllers.contains { $0 === target } : (modalNav?.viewControllers.contains { $0 === target } ?? false))
-                && quiet(nav, host)
+                && self.quiet(nav, host)
                 && modal.transitionCoordinator == nil
                 && (finish ? nav.presentedViewController == nil : nav.presentedViewController === modal)
-        }, timeout: 5)
+        })
 
         let names = nav.viewControllers.map { ($0 as? R1IScreen)?.name ?? "root" }
         let modalNames = (modalNav?.viewControllers ?? []).map { ($0 as? R1IScreen)?.name ?? String(describing: type(of: $0)) }
@@ -332,7 +336,8 @@ final class R1InteractiveTransitionTests: XCTestCase {
         let appNav = UINavigationController(rootViewController: content)
         appNav.modalPresentationStyle = .fullScreen
         coordinator.route(.modal, to: appNav)
-        settle(until: { nav.presentedViewController === appNav && appNav.transitionCoordinator == nil && appNav.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the app's navigation controller is presented",
+                      until: { nav.presentedViewController === appNav && appNav.transitionCoordinator == nil && appNav.viewIfLoaded?.window != nil }, timeout: 3)
         guard setup(nav.presentedViewController === appNav, "the app's navigation controller was not presented") else { return }
         let stack = appNav.viewControllers.map { String(describing: type(of: $0)) }
         contract(appNav.viewControllers.count == 1 && appNav.viewControllers[0] === content,
@@ -350,7 +355,8 @@ final class R1InteractiveTransitionTests: XCTestCase {
         appTabs.selectedIndex = 0
         appTabs.modalPresentationStyle = .fullScreen
         coordinator.route(.modal, to: appTabs)
-        settle(until: { nav.presentedViewController === appTabs && appTabs.transitionCoordinator == nil && appTabs.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the app's tab bar controller is presented",
+                      until: { nav.presentedViewController === appTabs && appTabs.transitionCoordinator == nil && appTabs.viewIfLoaded?.window != nil }, timeout: 3)
         guard setup(nav.presentedViewController === appTabs, "the app's tab bar controller was not presented") else { return }
         let tabs = (appTabs.viewControllers ?? []).map { String(describing: type(of: $0)) }
         contract((appTabs.viewControllers ?? []).count == 2
@@ -371,7 +377,8 @@ final class R1InteractiveTransitionTests: XCTestCase {
         nav.loadViewIfNeeded()
         window.layoutIfNeeded()
         closers.append { window.isHidden = true; window.rootViewController = nil }
-        settle(until: { nav.viewControllers.first?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the root screen is in the window",
+                      until: { nav.viewControllers.first?.viewIfLoaded?.window != nil }, timeout: 3)
         return (coordinator, window, nav)
     }
 
@@ -402,13 +409,6 @@ final class R1InteractiveTransitionTests: XCTestCase {
         let data = try! JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
         print("R1INTERACTIVE " + String(decoding: data, as: UTF8.self))
         fflush(stdout)
-    }
-
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-        }
     }
 
     @discardableResult

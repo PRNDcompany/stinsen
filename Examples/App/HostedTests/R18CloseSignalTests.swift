@@ -65,13 +65,6 @@ final class R18CloseSignalTests: XCTestCase {
         super.tearDown()
     }
 
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     func testCloseWhileOwnTransitionRuns_foreignScreenDeparting_routeFromCompletionGoesUpOnTheCloseSignal() {
         let coordinator = R18Coordinator()
         let nav = coordinator.navigationController()
@@ -82,13 +75,15 @@ final class R18CloseSignalTests: XCTestCase {
         window = hostWindow
         nav.loadViewIfNeeded()
         let base = nav.viewControllers[0]
-        settle(until: { base.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
         let host = coordinator.host
+        awaitHostIdle(of: [host], "the base is on screen and its container has no transition",
+                      until: { base.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
         DeferredMisuseReportLifetime.register(host)
 
         let foreign = UIViewController()
         nav.pushViewController(foreign, animated: false)
-        settle(until: { foreign.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
+        awaitHostIdle(of: [host], "the foreign screen is on screen and its push is over",
+                      until: { foreign.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
         host.reconcile()
         XCTAssertNil(ScreenLifecycleAttachment.attached(to: foreign, receiver: host), "precondition: nobody here is told when it leaves")
 
@@ -104,8 +99,8 @@ final class R18CloseSignalTests: XCTestCase {
             coordinator.route(.push, to: screenB, id: "b")
         }
 
-        settle(until: { screenB.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil && !host.hasActiveTransition })
-        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+        awaitHostIdle(of: [host], "B is on screen and the host has nothing in flight",
+                      until: { screenB.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil && !host.hasActiveTransition })
 
         XCTAssertEqual(completions, 1, "the completion ran once")
         XCTAssertEqual(nav.viewControllers.filter { $0 === screenB }.count, 1, "B is up exactly once")
@@ -115,6 +110,17 @@ final class R18CloseSignalTests: XCTestCase {
             NavigationHost.wakeStats[.closeSettled]?.wakes ?? 0, 1,
             "the close looked at the queue once its transition was over"
         )
+
+        // The stack is asserted above; a route sent after it and awaited is the proof that nothing the
+        // close had queued is still to come, so the counts below are read after everything ahead of it ran.
+        let sentinel = UIViewController()
+        coordinator.route(.push, to: sentinel, id: "sentinel")
+        guard let sentinelID = host.records.first(where: { $0.viewController === sentinel })?.id else {
+            XCTFail("the sentinel is not on the host's books")
+            return
+        }
+        XCTAssertTrue(awaitArrival(of: sentinelID, on: host, "sentinel after the close"))
+        XCTAssertEqual(completions, 1, "the completion ran once")
         XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
         XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
     }

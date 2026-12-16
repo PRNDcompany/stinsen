@@ -29,9 +29,9 @@
 //  x closed, x's onDismiss == 1, no failure, no misuse. The in-flight tests also check that the closure
 //  of a2 is let go when the call returns.
 //
-//  Waits are `settle(until:)` and `drainTurns()`; nothing is timed. "a2 never comes" cannot be waited
+//  Waits end on their event (`awaitHostIdle`); nothing is timed. "a2 never comes" cannot be waited
 //  for, so the end is: the stack is as expected, UIKit is still, the host has nothing queued, then a
-//  few turns of the run loop go by.
+//  route sent to the host afterwards has arrived (`awaitSentinel`), and the counts are read after it.
 //
 //  What 2.1.1 does with the second call (read from the code, not run; 2.1.1 is SwiftUI-based)
 //  `git show 2.1.1:Sources/NavigationCoordinatable/NavigationCoordinatable.swift`
@@ -209,7 +209,8 @@ final class R1DoubleCloseTests: XCTestCase {
         let (coordinator, nav, host) = makeHosted()
         var xDismissed = 0
         coordinator.route(.push, to: R1dScreen("x"), onDismiss: { xDismissed += 1 })
-        settle(until: { nav.viewControllers.count == 2 && quiet(nav, host) })
+        awaitHostIdle(of: [host], "x is on the stack and the host is still",
+                      until: { nav.viewControllers.count == 2 && self.quiet(nav, host) })
         guard nav.viewControllers.count == 2, quiet(nav, host) else {
             XCTFail("[setup] x is not on the stack and still: \(titles(nav))")
             return
@@ -222,10 +223,14 @@ final class R1DoubleCloseTests: XCTestCase {
             coordinator.popLast { order.append("a2") }
             a2ReturnedFirst = order == ["a1"]
         }
-        settle(until: { order.count >= 1 && nav.viewControllers.count == 1 && quiet(nav, host) })
-        drainTurns()
+        awaitHostIdle(of: [host], "a1 ran and the close is over",
+                      until: { order.count >= 1 && nav.viewControllers.count == 1 && self.quiet(nav, host) })
 
         let stack = titles(nav)
+        XCTAssertEqual(stack, ["root"], "only the root is left")
+        // A route sent after the close and awaited: whatever the close was still going to call has been called.
+        awaitSentinel(coordinator, "a route sent after the close")
+
         let json: [String: Any] = [
             "name": "popLast_fromInsideA1", "order": order, "stack": stack, "onDismiss": xDismissed,
             "a2ReturnedFirst": a2ReturnedFirst,
@@ -236,7 +241,6 @@ final class R1DoubleCloseTests: XCTestCase {
 
         XCTAssertEqual(order, ["a1", "a2"], "a1 once, then a2 once")
         XCTAssertTrue(a2ReturnedFirst, "a2 does not run before the call that asked for it has returned")
-        XCTAssertEqual(stack, ["root"], "only the root is left")
         XCTAssertEqual(xDismissed, 1, "x's onDismiss runs once")
         XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
         XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
@@ -261,10 +265,14 @@ final class R1DoubleCloseTests: XCTestCase {
         var a2 = 0
         coordinator.popLast { a1 += 1 }
         coordinator.popLast { a2 += 1 }
-        settle(until: { a1 > 0 && nav.viewControllers.count == 1 && quiet(nav, host) })
-        drainTurns()
+        awaitHostIdle(of: [host], "a1 ran and the close is over",
+                      until: { a1 > 0 && nav.viewControllers.count == 1 && self.quiet(nav, host) })
 
         let stack = titles(nav)
+        XCTAssertEqual(stack, ["root"], "only the root is left")
+        // A route sent after the close and awaited: whatever the close was still going to call has been called.
+        awaitSentinel(coordinator, "a route sent after the close")
+
         let json: [String: Any] = [
             "name": "popLast_whileArriving", "a1": a1, "a2": a2, "stack": stack, "onDismiss": xDismissed,
             "failures": coordinator.failures.map { "\($0.route): \($0.reason)" }, "misuse": misuse,
@@ -274,7 +282,6 @@ final class R1DoubleCloseTests: XCTestCase {
 
         XCTAssertEqual(a1, 1, "a1 runs once")
         XCTAssertEqual(a2, 0, "a2: the first call is already closing the one screen there is")
-        XCTAssertEqual(stack, ["root"], "only the root is left")
         XCTAssertEqual(xDismissed, 1, "x's onDismiss runs once")
         XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
         XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
@@ -289,7 +296,8 @@ final class R1DoubleCloseTests: XCTestCase {
         var xDismissed = 0
         var yDismissed = 0
         coordinator.route(.push, to: R1dScreen("x"), onDismiss: { xDismissed += 1 })
-        settle(until: { nav.viewControllers.count == 2 && quiet(nav, host) })
+        awaitHostIdle(of: [host], "x is on the stack and the host is still",
+                      until: { nav.viewControllers.count == 2 && self.quiet(nav, host) })
         guard nav.viewControllers.count == 2, quiet(nav, host) else {
             XCTFail("[setup] x is not on the stack and still: \(titles(nav))")
             return
@@ -300,10 +308,14 @@ final class R1DoubleCloseTests: XCTestCase {
         coordinator.popLast { a1 += 1 }
         coordinator.route(.push, to: R1dScreen("y"), onDismiss: { yDismissed += 1 })
         coordinator.popLast { a2 += 1 }
-        settle(until: { a1 > 0 && a2 > 0 && nav.viewControllers.count == 1 && quiet(nav, host) })
-        drainTurns()
+        awaitHostIdle(of: [host], "a1 and a2 ran and the closes are over",
+                      until: { a1 > 0 && a2 > 0 && nav.viewControllers.count == 1 && self.quiet(nav, host) })
 
         let stack = titles(nav)
+        XCTAssertEqual(stack, ["root"], "only the root is left")
+        // A route sent after the closes and awaited: whatever they were still going to call has been called.
+        awaitSentinel(coordinator, "a route sent after the closes")
+
         let json: [String: Any] = [
             "name": "popLast_newRouteDuringClose", "a1": a1, "a2": a2, "stack": stack,
             "onDismiss": xDismissed, "onDismissY": yDismissed,
@@ -314,7 +326,6 @@ final class R1DoubleCloseTests: XCTestCase {
 
         XCTAssertEqual(a1, 1, "a1 runs once")
         XCTAssertEqual(a2, 1, "a2 closes y, once")
-        XCTAssertEqual(stack, ["root"], "only the root is left")
         XCTAssertEqual(xDismissed, 1, "x's onDismiss runs once")
         XCTAssertEqual(yDismissed, 1, "y's onDismiss runs once")
         XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
@@ -333,7 +344,8 @@ final class R1DoubleCloseTests: XCTestCase {
         let host = coordinator.host
         DeferredMisuseReportLifetime.register(host)
         hosts.append(host)
-        settle(until: { nav.viewControllers.first?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [host], "the root screen is in the window",
+                      until: { nav.viewControllers.first?.viewIfLoaded?.window != nil })
         return (coordinator, nav, host)
     }
 
@@ -351,17 +363,20 @@ final class R1DoubleCloseTests: XCTestCase {
         let host = coordinator.host
         DeferredMisuseReportLifetime.register(host)
         hosts.append(host)
-        settle(until: { nav.viewControllers.first?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [host], "the root screen is in the window",
+                      until: { nav.viewControllers.first?.viewIfLoaded?.window != nil })
 
         var xDismissed = 0
         var yDismissed = 0
         let x = R1dScreen("x")
         let y = R1dScreen("y")
         coordinator.route(.push, to: x, onDismiss: { xDismissed += 1 })
-        settle(until: { nav.viewControllers.count == 2 && quiet(nav, host) })
+        awaitHostIdle(of: [host], "x is on the stack and the host is still",
+                      until: { nav.viewControllers.count == 2 && self.quiet(nav, host) })
         if toRoot {
             coordinator.route(.push, to: y, onDismiss: { yDismissed += 1 })
-            settle(until: { nav.viewControllers.count == 3 && quiet(nav, host) })
+            awaitHostIdle(of: [host], "y is on the stack and the host is still",
+                          until: { nav.viewControllers.count == 3 && self.quiet(nav, host) })
         }
         let startCount = toRoot ? 3 : 2
         guard nav.viewControllers.count == startCount, quiet(nav, host) else {
@@ -385,15 +400,17 @@ final class R1DoubleCloseTests: XCTestCase {
                 XCTFail("[setup] the first close started no UIKit transition, so there is no 'in flight'")
                 return
             }
-            drainTurns()
+            // One run loop turn, so the pop's own sink (a turn behind the call) has had its turn; the pop itself is
+            // 0.35 s long, and what is asked below is whether it is still going.
+            awaitCallback("one run loop turn after the first close") { fulfill in DispatchQueue.main.async { fulfill() } }
             transitionAtSecondCall = nav.transitionCoordinator != nil
             guard transitionAtSecondCall else {
                 XCTFail("[setup] the first pop had already ended after a few turns, so the second call is not in flight")
                 return
             }
         case .settled:
-            settle(until: { a1 > 0 && nav.viewControllers.count == 1 && quiet(nav, host) })
-            drainTurns()
+            awaitHostIdle(of: [host], "the first close is over and the host is still",
+                          until: { a1 > 0 && nav.viewControllers.count == 1 && self.quiet(nav, host) })
             transitionAtSecondCall = nav.transitionCoordinator != nil
             guard a1 > 0, quiet(nav, host) else {
                 XCTFail("[setup] the first close has not ended: a1 \(a1), stack \(titles(nav))")
@@ -412,10 +429,16 @@ final class R1DoubleCloseTests: XCTestCase {
             XCTAssertNil(probe, "a2 is not run, so its closure is let go when the call returns")
         }
 
-        settle(until: { a1 > 0 && nav.viewControllers.count == 1 && quiet(nav, host) })
-        drainTurns()
+        awaitHostIdle(of: [host], "both closes are over and the host is still",
+                      until: { a1 > 0 && nav.viewControllers.count == 1 && self.quiet(nav, host) })
 
+        // The stack is read and asserted before the sentinel, which adds a screen of its own.
         let stack = titles(nav)
+        XCTAssertEqual(stack, ["root"], "only the root is left")
+        XCTAssertFalse(nav.viewControllers.contains { $0 === x }, "x is closed")
+        // A route sent after the closes and awaited: whatever they were still going to call has been called.
+        awaitSentinel(coordinator, "a route sent after the closes")
+
         let json: [String: Any] = [
             "name": name,
             "moment": moment.rawValue,
@@ -438,8 +461,6 @@ final class R1DoubleCloseTests: XCTestCase {
         } else {
             XCTAssertEqual(a2, 0, "a2: the earlier close took everything, so there is nothing new to close")
         }
-        XCTAssertEqual(stack, ["root"], "only the root is left")
-        XCTAssertFalse(nav.viewControllers.contains { $0 === x }, "x is closed")
         XCTAssertEqual(xDismissed, 1, "x's onDismiss runs once")
         if toRoot { XCTAssertEqual(yDismissed, 1, "y's onDismiss runs once") }
         XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
@@ -459,15 +480,16 @@ final class R1DoubleCloseTests: XCTestCase {
             && host.debugPendingRecordCount == 0
     }
 
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    /// A route sent to the host after everything under test, and awaited. Whatever the earlier closes were
+    /// still going to call has been called by the time it has arrived, so a count read after it is final.
+    private func awaitSentinel(_ coordinator: R1dCoordinator, _ what: String,
+                               file: StaticString = #filePath, line: UInt = #line) {
+        let sentinel = R1dScreen("sentinel")
+        coordinator.route(.push, to: sentinel)
+        guard let id = coordinator.host.records.first(where: { $0.viewController === sentinel })?.id else {
+            XCTFail("the sentinel was not put on the host's books: \(what)", file: file, line: line)
+            return
         }
-    }
-
-    /// Lets turns of the run loop go by, none of them timed, so a call that was going to come would have come.
-    private func drainTurns() {
-        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+        awaitArrival(of: id, on: coordinator.host, what, file: file, line: line)
     }
 }

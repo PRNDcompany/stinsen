@@ -21,13 +21,17 @@
 //    col2  stateAtReturn / stateNextTurn
 //                            `resolveContext()` right after the call, and one `main.async` later
 //    col3  stateTimeline / firstReadyEvent / unlockedBySample / events
-//                            changes of `resolveContext()` with their ms (10 ms samples); every event carries the
+//                            changes of `resolveContext()` with their run loop turn (sampled at the end of each turn); every event carries the
 //                            `resolveContext()` state it was written in, `firstReadyEvent` is the first one that read ready
 //                            (coordinator.completion, present.completion, <screen>.viewDidAppear, window.attached, ...)
 //    col4  ctxInCoordinatorCompletion / ctxInPresentCompletion / ctxInLibCompletion
 //                            `resolveContext()` read inside those completions (null: there was none)
 //
-//  Waits are pumps with a deadline and a condition; there is no fixed-time wait. An out-of-window row
+//  R1.7 이후 timeline은 런루프 턴 끝 표본이다(ms가 아님) — R1.1 표(.local/r1/characterization.md)와 직접 비교하지 못한다.
+//  (The sample is taken at `.beforeWaiting`; event stamps `ms`, `elapsedMs` and `attachedAtMs` are still wall-clock.)
+//
+//  Waits are pumps with a deadline and a condition: an observer on the run loop asks at the end of each turn and
+//  an `XCTWaiter` ends the wait on that turn or at the deadline; there is no fixed-time wait. An out-of-window row
 //  is over when nothing is in flight (`hasActiveTransition`, no coordinator).
 //  `transitionTimeoutForTesting` is 1 s, so a stuck record is failed by the host inside the deadline.
 //
@@ -42,10 +46,12 @@ import UIKit
 @MainActor
 private final class R1Log {
     private var t0 = CACurrentMediaTime()
-    private(set) var events: [(ms: Int, name: String, state: String)] = []
+    private(set) var events: [(ms: Int, turn: Int, name: String, state: String)] = []
     /// Reads `resolveContext()` at the moment an event is written, so an event carries the state
-    /// it was seen in and not the state the next 10 ms sample happened to find.
+    /// it was seen in and not the state the next turn-end sample happened to find.
     var stateProbe: (() -> String)?
+    /// The run loop turn the rig has counted so far, read when an event is written.
+    var turnProbe: (() -> Int)?
 
     func start() {
         t0 = CACurrentMediaTime()
@@ -54,7 +60,7 @@ private final class R1Log {
 
     func now() -> Int { Int((CACurrentMediaTime() - t0) * 1000) }
 
-    func add(_ name: String) { events.append((ms: now(), name: name, state: stateProbe?() ?? "?")) }
+    func add(_ name: String) { events.append((ms: now(), turn: turnProbe?() ?? 0, name: name, state: stateProbe?() ?? "?")) }
 }
 
 // MARK: - Fixtures
@@ -134,7 +140,7 @@ private final class R1Rig {
     let base: R1Screen
 
     var host: NavigationHost { coordinator.host }
-    var events: [(ms: Int, name: String, state: String)] { log.events }
+    var events: [(ms: Int, turn: Int, name: String, state: String)] { log.events }
 
     var armed = false
     var target: UIViewController?
@@ -143,7 +149,9 @@ private final class R1Rig {
 
     var hooked = Set<ObjectIdentifier>()
     var coordinatorOwners: [String] = []
-    var timeline: [(ms: Int, state: String)] = []
+    var timeline: [(turn: Int, state: String)] = []
+    /// Run loop turn ends seen by `pump` so far; the unit of `timeline`.
+    private(set) var turn = 0
     var nextTurnState: String?
     var ctxInCoordinatorCompletion: [String] = []
     var ctxInPresentCompletion: String?
@@ -156,6 +164,7 @@ private final class R1Rig {
         base.loadViewIfNeeded()
         if attached { attach() }
         log.stateProbe = { [weak self] in self?.host.debugContextState ?? "?" }
+        log.turnProbe = { [weak self] in self?.turn ?? 0 }
         host.bind(base: base)
         DeferredMisuseReportLifetime.register(host)
         host.transitionTimeoutForTesting = 1
@@ -217,16 +226,29 @@ private final class R1Rig {
         guard armed else { return }
         hook()
         let state = host.debugContextState
-        if timeline.last?.state != state { timeline.append((ms: log.now(), state: state)) }
+        if timeline.last?.state != state { timeline.append((turn: turn, state: state)) }
     }
 
-    func pump(until condition: () -> Bool, timeout: TimeInterval) {
-        let deadline = Date().addingTimeInterval(timeout)
+    /// Waits until `condition` holds or `timeout` runs out (a measurement: running out is not a failure),
+    /// sampling at the end of every run loop turn. `XCTWaiter` does the waiting and ends it on the turn the
+    /// condition holds.
+    func pump(until condition: @escaping () -> Bool, timeout: TimeInterval) {
         sample()
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-            sample()
-        }
+        if condition() { return }
+        let expectation = XCTestExpectation(description: "pump")
+        let observer = CFRunLoopObserverCreateWithHandler(
+            kCFAllocatorDefault, CFRunLoopActivity.beforeWaiting.rawValue, true, 0
+        ) { [weak self] _, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.turn += 1
+                self.sample()
+                if condition() { expectation.fulfill() }
+            }
+        }!
+        CFRunLoopAddObserver(CFRunLoopGetMain(), observer, .commonModes)
+        _ = XCTWaiter().wait(for: [expectation], timeout: timeout)
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes)
         sample()
     }
 
@@ -571,7 +593,7 @@ final class R1CharacterizationTests: XCTestCase {
         let elapsed = rig.log.now()
 
         // What unlocked the context. `firstReadyEvent`: the first event written while `resolveContext()` read
-        // ready, after one that did not. `unlockedBySample`: the last event at or before the 10 ms sample that
+        // ready, after one that did not. `unlockedBySample`: the last event at or before the turn-end sample that
         // first saw it turn ready (an event inside UIKit's own callback is written before UIKit lets go).
         var firstReadyEvent: Any = NSNull()
         if rig.events.first?.state != "ready", stateAtReturn != "ready" {
@@ -582,14 +604,14 @@ final class R1CharacterizationTests: XCTestCase {
             firstReadyEvent = "ready_before_first_event"
         }
         var unlockedBySample = "never_ready"
-        var unlockedAtMs: Any = NSNull()
+        var unlockedAtTurn: Any = NSNull()
         if rig.timeline.first?.state == "ready" {
             unlockedBySample = "ready_from_start"
         } else if let turn = rig.timeline.enumerated().first(where: { $0.element.state == "ready" }) {
-            let at = turn.element.ms
-            unlockedAtMs = at
-            if let event = rig.events.last(where: { $0.ms <= at }) {
-                unlockedBySample = "\(event.name) (\(at - event.ms)ms before)"
+            let at = turn.element.turn
+            unlockedAtTurn = at
+            if let event = rig.events.last(where: { $0.turn <= at }) {
+                unlockedBySample = "\(event.name) (\(at - event.turn) turns before)"
             } else {
                 unlockedBySample = "no_event_before"
             }
@@ -609,10 +631,10 @@ final class R1CharacterizationTests: XCTestCase {
         out["sameTurnCoordinatorOwners"] = sameTurnOwners
         out["stateAtReturn"] = stateAtReturn
         out["stateNextTurn"] = orNull(rig.nextTurnState)
-        out["stateTimeline"] = rig.timeline.map { "\($0.ms):\($0.state)" }
+        out["stateTimeline"] = rig.timeline.map { "\($0.turn):\($0.state)" }
         out["firstReadyEvent"] = firstReadyEvent
         out["unlockedBySample"] = unlockedBySample
-        out["unlockedAtMs"] = unlockedAtMs
+        out["unlockedAtTurn"] = unlockedAtTurn
         out["ctxInCoordinatorCompletion"] = rig.ctxInCoordinatorCompletion
         out["ctxInPresentCompletion"] = orNull(rig.ctxInPresentCompletion)
         out["ctxInLibCompletion"] = orNull(rig.ctxInLibCompletion)
