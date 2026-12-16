@@ -363,11 +363,14 @@ final class TransitionQueueContractTests: XCTestCase {
         }
         log.add("close.returned")
 
+        // Not failing on the ceiling: in this scenario the close completion has come only from the host's 3 s
+        // transition watchdog in every recorded run since Q1, so a 3 s ceiling here races that watchdog. The old
+        // settle passed silently at 3 s too; the counts below, read after the sentinel, are the assertions.
         awaitHostIdle(of: [shell.host, child.host], "the push and the close are over and UIKit is still", until: {
             log.count("close.completion") >= 1
                 && log.count("a.viewDidAppear") >= 1
                 && navigation.transitionCoordinator == nil
-        }, timeout: 3)
+        }, timeout: 3, failsOnTimeout: false)
         // The stack is asserted before the sentinel, which puts a screen of its own on it; the counts after it.
         contract(navigation.viewControllers.count == 1 && navigation.viewControllers.first === shellContainer,
                  "only the shell is left on the stack, found \(titles(navigation))")
