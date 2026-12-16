@@ -1,0 +1,214 @@
+//
+//  CompletionContractBoundaryTests.swift
+//  StinsenTests
+//
+//  R1.4c. The edges of the completion contract that the documentation of `dismissCoordinator`
+//  states: when `action` runs relative to the call that was given it (a), whether the closures
+//  of calls that will not run them are let go (b), and the order of the actions of closes that
+//  queue behind each other (c). The expectations were read off the code of the time
+//  (`NavigationHost.unwind`); a red test here is a place where the code and the words differ.
+//
+//  Waits are `settle(until:)` on the state the test is about. No fixed-time wait.
+//
+
+import SwiftUI
+import UIKit
+import XCTest
+@testable import Stinsen
+
+/// What a closure captures, to ask afterwards whether the closure has been let go.
+@MainActor
+final class CompletionProbe {}
+
+@MainActor
+final class CompletionContractBoundaryTests: XCTestCase {
+
+    private var fixtures: [HostFixture] = []
+    private var originalHandler: ((String) -> Void)!
+    private var originalObserver: ((String) -> Void)?
+    private var misuse: [String] = []
+
+    override func setUp() {
+        super.setUp()
+        DeferredMisuseReportLifetime.begin()
+        misuse = []
+        originalHandler = PresentationMisuse.assertHandler
+        originalObserver = PresentationMisuse.observer
+        // `assertionFailure` ends the process; DEBUG's half of a report goes to a recorder.
+        PresentationMisuse.assertHandler = { [unowned self] message in self.misuse.append(message) }
+        PresentationMisuse.observer = { [unowned self] message in self.misuse.append(message) }
+    }
+
+    override func tearDown() {
+        fixtures = []
+        DeferredMisuseReportLifetime.end()
+        PresentationMisuse.assertHandler = originalHandler
+        PresentationMisuse.observer = originalObserver
+        originalHandler = nil
+        originalObserver = nil
+        super.tearDown()
+    }
+
+    // MARK: - Helpers
+
+    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition(), Date() < deadline {
+            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        }
+    }
+
+    /// Turns of the run loop with nothing timed, so a call that was going to come would have come.
+    private func drainTurns() {
+        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+    }
+
+    private func mounted() -> TestNavigationCoordinator {
+        let coordinator = TestNavigationCoordinator()
+        fixtures.append(HostFixture(coordinator: coordinator))
+        return coordinator
+    }
+
+    /// Runs `call` with a probe the closure it makes captures, and says whether the probe is gone
+    /// once `call` has returned.
+    private func closureIsLetGo(_ call: (CompletionProbe) -> Void) -> Bool {
+        weak var probe: CompletionProbe?
+        autoreleasepool {
+            let held = CompletionProbe()
+            probe = held
+            call(held)
+        }
+        return probe == nil
+    }
+
+    // MARK: - (a) before or after the call returns
+
+    /// Nothing is open and nothing is moving: `action` runs inside the call. Measured on the
+    /// empty stack, for `popLast` and for `popToRoot`.
+    func testPopLast_emptyStack_noTransition_actionRunsBeforeTheCallReturns() {
+        let coordinator = mounted()
+        var ran = 0
+        coordinator.popLast { ran += 1 }
+        XCTAssertEqual(ran, 1, "empty stack, nothing in flight: the action runs inside the call")
+        drainTurns()
+        XCTAssertEqual(ran, 1)
+    }
+
+    func testPopToRoot_emptyStack_noTransition_actionRunsBeforeTheCallReturns() {
+        let coordinator = mounted()
+        var ran = 0
+        coordinator.popToRoot { ran += 1 }
+        XCTAssertEqual(ran, 1, "empty stack, nothing in flight: the action runs inside the call")
+        drainTurns()
+        XCTAssertEqual(ran, 1)
+    }
+
+    /// A screen has just been asked for, so its transition is in flight: the close waits behind it
+    /// and the action comes in a later turn.
+    func testPopLast_whileAScreenIsArriving_actionRunsAfterTheCallReturns() {
+        let coordinator = mounted()
+        coordinator.route(to: \.detailView)
+        var ran = 0
+        coordinator.popLast { ran += 1 }
+        XCTAssertEqual(ran, 0, "a transition is in flight: the action is not run inside the call")
+        settle(until: { ran > 0 })
+        XCTAssertEqual(ran, 1)
+        drainTurns()
+        XCTAssertEqual(ran, 1)
+    }
+
+    func testPopToRoot_whileAScreenIsArriving_actionRunsAfterTheCallReturns() {
+        let coordinator = mounted()
+        coordinator.route(to: \.detailView)
+        var ran = 0
+        coordinator.popToRoot { ran += 1 }
+        XCTAssertEqual(ran, 0, "a transition is in flight: the action is not run inside the call")
+        settle(until: { ran > 0 })
+        XCTAssertEqual(ran, 1)
+        drainTurns()
+        XCTAssertEqual(ran, 1)
+    }
+
+    // MARK: - (b) a call that will not run its action lets the closure go
+
+    func testPopTo_unknownName_returnsFalseAndLetsTheClosureGo() {
+        let coordinator = mounted()
+        var found = true
+        XCTAssertTrue(closureIsLetGo { probe in
+            found = coordinator.popTo(id: "nowhere") { _ = probe }
+        })
+        XCTAssertFalse(found)
+    }
+
+    func testDismissCoordinator_askedAgainAfterItClosed_letsTheClosureGo() {
+        let coordinator = mounted()
+        let child = coordinator.route(to: \.childCoordinator)
+        guard let concrete = child.unwrap(TestChildCoordinator.self) else {
+            return XCTFail("the route must give the child coordinator back")
+        }
+        var first = 0
+        concrete.dismissCoordinator { first += 1 }
+        settle(until: { first > 0 })
+        XCTAssertEqual(first, 1, "precondition: the first close ran its action once")
+        misuse = []
+
+        var second = 0
+        XCTAssertTrue(closureIsLetGo { probe in
+            concrete.dismissCoordinator { second += 1; _ = probe }
+        })
+        drainTurns()
+        XCTAssertEqual(second, 0)
+        XCTAssertEqual(first, 1, "the first close's action is not run again")
+        XCTAssertEqual(misuse.count, 1, "the repeat is reported once")
+    }
+
+    func testDismissCoordinator_noParentAndNothingToClose_letsTheClosureGo() {
+        let orphan = TestChildCoordinator()
+        var ran = 0
+        XCTAssertTrue(closureIsLetGo { probe in
+            orphan.dismissCoordinator { ran += 1; _ = probe }
+        })
+        drainTurns()
+        XCTAssertEqual(ran, 0)
+        XCTAssertEqual(misuse.count, 1, "closing what has no screen and no parent is reported once")
+    }
+
+    // MARK: - (c) queued closes run their actions in the order they were asked for
+
+    func testTwoPopLasts_inARow_actionsRunInTheOrderAsked() {
+        let coordinator = mounted()
+        coordinator.route(to: \.detailView)
+        coordinator.route(to: \.secondDetailView)
+        var order: [Int] = []
+        coordinator.popLast { order.append(1) }
+        coordinator.popLast { order.append(2) }
+        settle(until: { order.count >= 2 })
+        drainTurns()
+        XCTAssertEqual(order, [1, 2])
+    }
+
+    func testPopLastThenPopToRoot_inARow_actionsRunInTheOrderAsked() {
+        let coordinator = mounted()
+        coordinator.route(to: \.detailView)
+        coordinator.route(to: \.secondDetailView)
+        var order: [Int] = []
+        coordinator.popLast { order.append(1) }
+        coordinator.popToRoot { order.append(2) }
+        settle(until: { order.count >= 2 })
+        drainTurns()
+        XCTAssertEqual(order, [1, 2])
+    }
+
+    // MARK: - (d) onDismiss before the action
+
+    /// No existing test pins the order of a closed screen's `onDismiss` and the close's action
+    /// (searched `Tests` and `Examples/App/HostedTests`); this one does, on the `popLast` path.
+    func testOnDismiss_runsBeforeThePopLastAction() {
+        let coordinator = mounted()
+        var order: [String] = []
+        coordinator.route(to: \.detailView, onDismiss: { order.append("onDismiss") })
+        coordinator.popLast { order.append("action") }
+        settle(until: { order.contains("action") })
+        XCTAssertEqual(order, ["onDismiss", "action"])
+    }
+}
