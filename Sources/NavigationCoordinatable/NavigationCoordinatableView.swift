@@ -92,6 +92,9 @@ struct NavigationRootView<T: NavigationCoordinatable>: View {
             slotView
         }
         .onAppear {
+            // Released by its parent: the close was carried out, only the screen is still
+            // on its way off. Neither the flag nor the parent is this view's to restore.
+            if coordinator.stack.parent == nil && coordinator.stack.hasHadParent { return }
             // Shown again: a close asked for before this rendering has nothing left to
             // protect. A forward that reached no one (a wrapper with no parent yet, a proxy
             // with nothing to close) cannot report that, and a parent that stayed the same
