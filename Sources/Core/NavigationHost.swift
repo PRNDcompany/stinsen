@@ -667,38 +667,61 @@ final class NavigationHost {
         }
     }
 
+    /// A transition that has not finished in this long is not going to. Fails the pending
+    /// records as `.timedOut` — removing them, reporting the failure, and running their
+    /// `onDismiss` once — rather than leaving them stranded in `.pending`.
+    private func failPendingAsTimedOut() {
+        retryDeadline = nil
+        let pendingIDs = routeRecords.filter { $0.state == .pending }.map(\.id)
+        for id in pendingIDs {
+            // An earlier `fail`'s `onDismiss` can re-enter `presentPendingRecords()` and
+            // promote or remove later records before the loop reaches them.
+            guard routeRecords.first(where: { $0.id == id })?.state == .pending else { continue }
+            fail(
+                id,
+                reason: .timedOut,
+                cause: "the previous transition did not finish within \(transitionTimeoutForTesting)s"
+            )
+        }
+    }
+
+    /// Puts the give-up time on the clock once, when a route is first held up by a busy
+    /// context (`retryDeadline` is nil). Not repeated: when it comes and the same deadline is
+    /// still standing, the records still pending are failed with `.timedOut`. Anything that
+    /// progresses the queue clears `retryDeadline`, which turns this into a no-op.
+    private func armBusyDeadline() {
+        // The unwind retry shares `retryDeadline`; if it set one, this bound uses it rather
+        // than leaving a busy record with no check at all once that retry stops.
+        let deadline = retryDeadline ?? Date().addingTimeInterval(transitionTimeoutForTesting)
+        retryDeadline = deadline
+        guard busyDeadlineArmed != deadline else { return }
+        busyDeadlineArmed = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow)) { [weak self] in
+            guard let self, self.retryDeadline == deadline else { return }
+            self.failPendingAsTimedOut()
+        }
+    }
+
+    /// The deadline `armBusyDeadline()` has a check on, so each deadline gets one check.
+    private var busyDeadlineArmed: Date?
+
     /// Tries again shortly, for as long as the only obstacle is a transition in flight.
     ///
-    /// Not a substitute for the wake-up signals — it exists because those cannot cover
-    /// everything. A transition nobody told us about (a back swipe, a sheet being
-    /// dragged, the tail of a presentation UIKit still reports as in-flight after the
-    /// screen has appeared) has no completion for us to ride. Retrying is bounded by
-    /// `transitionTimeoutForTesting` and only reschedules while the context exists and is
-    /// busy, so an off-screen coordinator does not spin.
+    /// Only the two unwind call sites (`unwindUnobserved`, `closeWhenIdleUnobserved`) use it
+    /// now: the screen they wait for leaves a hierarchy this host does not observe, so there
+    /// is no signal to ride. A busy context in `present(at:)` is woken by the transition's own
+    /// end (`wakeWhenBusyContextSettles()`) and is bounded by `armBusyDeadline()` instead.
+    /// Retrying is bounded by `transitionTimeoutForTesting` and only reschedules while the
+    /// context exists and is busy, so an off-screen coordinator does not spin.
     ///
     /// When that deadline runs out, polling stops and any still-pending records are failed
-    /// with `.timedOut` — removing them, reporting the failure, and running their
-    /// `onDismiss` once rather than leaving them stranded in `.pending`.
+    /// with `.timedOut` (see `failPendingAsTimedOut()`).
     private func scheduleRetry() {
         let now = Date()
         let deadline = retryDeadline ?? now.addingTimeInterval(transitionTimeoutForTesting)
         retryDeadline = deadline
         guard now < deadline else {
-            // A transition that has not finished in this long is not going to. Stop
-            // polling and fail the pending records as `.timedOut` rather than spinning a
-            // permanent 20Hz timer or leaving routes stranded in `.pending`.
-            retryDeadline = nil
-            let pendingIDs = routeRecords.filter { $0.state == .pending }.map(\.id)
-            for id in pendingIDs {
-                // An earlier `fail`'s `onDismiss` can re-enter `presentPendingRecords()` and
-                // promote or remove later records before the loop reaches them.
-                guard routeRecords.first(where: { $0.id == id })?.state == .pending else { continue }
-                fail(
-                    id,
-                    reason: .timedOut,
-                    cause: "the previous transition did not finish within \(transitionTimeoutForTesting)s"
-                )
-            }
+            failPendingAsTimedOut()
             return
         }
         guard !retryScheduled else { return }
@@ -727,14 +750,17 @@ final class NavigationHost {
     private weak var hookedCoordinator: AnyObject?
 
     /// Asks the transition that made the context busy to wake the queue when it ends, so the
-    /// route goes up at that moment rather than at the next tick of the retry clock. The clock
-    /// stays: it covers a busy with no coordinator to ride and a coordinator that refuses.
+    /// route goes up at that moment. There is no retry clock behind it: a busy with no
+    /// coordinator to ride, or a coordinator that refuses, is left to `armBusyDeadline()`.
     private func wakeWhenBusyContextSettles() {
         guard let base else { return }
         // The same context `resolveContext()` judged busy, read the same way `isTransitioning`
         // reads it: through `transitionCoordinator`, which reaches up to the ancestor running it.
         let context = ScreenChain.walk(from: base).last ?? base
         guard let coordinator = context.transitionCoordinator else {
+            // No signal to wait for, and no polling: only the give-up time in `armBusyDeadline()`
+            // covers this. Theoretical; remove this note when `busySignalStats[.noCoordinator]`
+            // and `[.animateRefused]` stay at 0 in measurement.
             #if DEBUG
             Self.busySignalStats[.noCoordinator, default: 0] += 1
             #endif
@@ -764,6 +790,7 @@ final class NavigationHost {
             Self.busySignalStats[.hooked, default: 0] += 1
             #endif
         } else {
+            // Same as `.noCoordinator` above: left to `armBusyDeadline()`, no polling.
             #if DEBUG
             Self.busySignalStats[.animateRefused, default: 0] += 1
             #endif
@@ -778,11 +805,8 @@ final class NavigationHost {
             retryDeadline = nil
             context = resolved
         case .busy:
-            #if DEBUG
-            retrySite = .presentBusy
-            #endif
             wakeWhenBusyContextSettles()
-            scheduleRetry()
+            armBusyDeadline()
             return false
         case .unavailable:
             // Nothing on screen to present from. The anchor appearing is the wake-up —
