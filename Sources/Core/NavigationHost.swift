@@ -207,6 +207,7 @@ final class NavigationHost {
     /// How many records `present(at:)` has handed to a presentation, ever. A wake progressed
     /// when this moved across its pending pass.
     private var presentedRecordCount = 0
+    var waitTicks = 0 // wait loop sleeps; tests only
 
     /// What `resolveContext()` says now, as a word a test can read.
     var debugContextState: String {
@@ -548,6 +549,9 @@ final class NavigationHost {
                 base?.navigationController?.viewIfLoaded?.window != nil ||
                 base?.parent?.viewIfLoaded?.window != nil { return true }
             try? await Task.sleep(nanoseconds: 20_000_000)
+            #if DEBUG
+            waitTicks += 1
+            #endif
         }
         return false
     }
@@ -559,6 +563,9 @@ final class NavigationHost {
             if record.state == .live, record.viewController?.isAttachedToHierarchy == true,
                transitionRecordID != id { return true }
             try? await Task.sleep(nanoseconds: 20_000_000)
+            #if DEBUG
+            waitTicks += 1
+            #endif
         }
         return false
     }
