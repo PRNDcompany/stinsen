@@ -549,7 +549,8 @@ final class NavigationCoordinatableTests: XCTestCase {
         tabs.addTab(Text("one"), tabItem: { _ in Text("one") })
 
         coordinator.route(.modal, to: tabs)
-        fixture.awaitHostIdle(of: [coordinator.host], "coordinator.stack.value.first?.viewController != nil", until: { self.coordinator.stack.value.first?.viewController != nil }, timeout: 3)
+        // A modal in a bare XCTest host never finishes its present, so the host never goes idle: watch the record itself.
+        fixture.awaitObserved("the modal tab coordinator's record holds its view controller", timeout: 3, until: { self.coordinator.stack.value.first?.viewController != nil })
 
         let presented = coordinator.stack.value.first?.viewController
         XCTAssertTrue(presented is UITabBarController,

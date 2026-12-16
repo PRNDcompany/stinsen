@@ -109,7 +109,8 @@ final class ConfigureHookTests: XCTestCase {
         let child = ConfiguringCoordinator()
 
         parent.route(.modal, to: child)
-        fixture.awaitHostIdle(of: [parent.host], "parent.stack.value.first?.viewController != nil", until: { parent.stack.value.first?.viewController != nil }, timeout: 3)
+        // A modal in a bare XCTest host never finishes its present, so the host never goes idle: watch the record itself.
+        awaitObserved("the modal child's record holds its view controller", timeout: 3, until: { parent.stack.value.first?.viewController != nil })
 
         XCTAssertEqual(child.configured.count, 1)
         XCTAssertTrue(child.configured.first === parent.stack.value.first?.viewController,

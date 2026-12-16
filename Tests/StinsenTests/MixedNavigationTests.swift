@@ -215,7 +215,9 @@ final class MixedNavigationTests: XCTestCase {
         sheet.modalPresentationStyle = .pageSheet
         presenter.present(sheet, animated: false)
         rig.window.layoutIfNeeded()
-        awaitObserved("sheet.presentingViewController != nil && sheet.viewIfLoaded?.win ...", timeout: 3, until: { sheet.presentingViewController != nil && sheet.viewIfLoaded?.window != nil && !sheet.isBeingPresented })
+        // Not `!isBeingPresented`: a bare XCTest host never finishes a present, so that never becomes true. What
+        // the next line asserts, and what the test needs, is that the sheet is up over its presenter.
+        awaitObserved("the sheet is presented over its presenter", timeout: 3, until: { sheet.presentingViewController != nil })
         XCTAssertNotNil(sheet.presentingViewController, "the sheet never came up")
         return sheet
     }
