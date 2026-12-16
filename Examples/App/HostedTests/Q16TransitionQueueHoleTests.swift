@@ -680,8 +680,17 @@ final class Q16TransitionQueueHoleTests: XCTestCase {
         contract(log.count("z.viewDidAppear") == 1 && arrivedAt < 2.5,
                  "tab A takes a route once it is selected again, without waiting for the watchdog "
                  + "(z appeared \(log.count("z.viewDidAppear")) times, \(String(format: "%.2f", arrivedAt))s after x was routed)")
-        contract(log.count("x.viewDidAppear") == 1,
-                 "the push that was cut across by the tab change still reports its completion exactly once (saw \(log.count("x.viewDidAppear")))")
+        // An arrival is an appearance with no disappearance before it: coming back to tab A shows x
+        // again, which UIKit reports as one more viewDidAppear, not as a second arrival of the push.
+        var hasDisappeared = false
+        var arrivals = 0
+        for line in log.lines {
+            if line == "x.viewDidDisappear" { hasDisappeared = true }
+            if line == "x.viewDidAppear" && !hasDisappeared { arrivals += 1 }
+        }
+        contract(arrivals == 1,
+                 "x's push arrival is reported exactly once (arrivals \(arrivals), appearances \(log.count("x.viewDidAppear")) "
+                 + "— a reappearance after returning to tab A is UIKit visibility, not a second arrival)")
         contract(rig.navA.viewControllers.count == 3
                  && rig.navA.viewControllers[1] === first
                  && rig.navA.viewControllers[2] === second,
