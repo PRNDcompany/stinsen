@@ -691,7 +691,13 @@ final class NavigationHost {
         // accidental protection this whole refactor keeps replacing with a deliberate
         // one, so the ordering is fixed rather than relied upon.
         let id = record.id
-        let token = beginTransition(endingWhen: viewController, recordID: id)
+        // The pending pass only gets here with the queue free, and a transition begun since
+        // is not this screen's to replace.
+        guard let token = beginTransition(endingWhen: viewController, recordID: id) else {
+            routeRecords[index].state = .pending
+            routeRecords[index].viewController = nil
+            return false
+        }
 
         if let push {
             guard push(viewController) else {
@@ -901,7 +907,9 @@ final class NavigationHost {
         guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
         routeRecords[index].state = .presenting
 
-        let token: UUID
+        // Another transition's token is left alone: the queue is held either way, and that
+        // one's own end releases it.
+        let token: UUID?
         if transitionRecordID == id, let current = transitionToken {
             token = current
         } else {
@@ -919,18 +927,25 @@ final class NavigationHost {
                 }
                 self.fail(id, reason: reason, hint: hint, cause: cause)
             }
-            self.endTransition(token)
+            if let token { self.endTransition(token) }
         }
     }
 
     // MARK: - Serialising transitions
 
+    /// Takes the queue for a transition, or returns `nil` when someone else already has it.
+    ///
+    /// An existing token is never replaced. Replacing it orphaned whatever was waiting on it —
+    /// the completion of the transition it stood for was dropped and the screen it was
+    /// waiting to see arrive no longer ended anything — which is how a close that began while
+    /// a route was still arriving lost the route's completion.
     @discardableResult
     private func beginTransition(
         endingWhen screen: UIViewController?,
         recordID: UUID? = nil,
         completion: (() -> Void)? = nil
-    ) -> UUID {
+    ) -> UUID? {
+        guard transitionToken == nil else { return nil }
         let token = UUID()
         transitionToken = token
         transitionScreen = screen
@@ -1162,6 +1177,19 @@ final class NavigationHost {
         routeRecords.removeAll { removedIDs.contains($0.id) }
 
         let target = keep > 0 ? current[keep - 1].viewController : base
+
+        // A transition of this host is in flight: closing waits its turn, like a route does.
+        // What the call itself owes is done inside it — the books are already emptied above,
+        // and the removed screens' `onDismiss` runs here, not after the animation. Taking the
+        // screens off UIKit and the completion wait for the transition to end
+        // (`closeWhenIdle`). Closing them now is what used to overwrite the transition's
+        // token, and with it the completion of the route that was still arriving.
+        if transitionToken != nil {
+            release(recorded)
+            closeWhenIdle(removed: removed, downTo: target, animated: animated, completion: completion)
+            return
+        }
+
         // Closing animates too, so it holds the queue like any other transition. That is
         // what makes "pop, then open that" work: the second call records its screen
         // immediately and it goes up when the pop is done.
@@ -1203,6 +1231,91 @@ final class NavigationHost {
         performTeardown(of: removed, downTo: target, animated: animated)
 
         release(recorded)
+    }
+
+    /// Takes `removed` off UIKit once this host's transition is over, and runs `completion`
+    /// when they are gone.
+    ///
+    /// The books and the `onDismiss` calls are not here: `unwind` has already done them, inside
+    /// the call. This is the half that waits.
+    ///
+    /// The queue is taken the moment the transition ends (`queueBehindTransition` runs inside
+    /// `endTransition`, ahead of the pending pass), so a route recorded after the close does not
+    /// go up before the screens it was meant to follow have come down. The take is then kept
+    /// across a run loop turn and across whatever UIKit is still running: the end is announced
+    /// from inside the appearance callback that completes the transition, and a screen cannot be
+    /// removed from inside the callback that says it arrived.
+    ///
+    /// Waits for this host's own transition only, not for those of hosts below it: a child's
+    /// transition is that child's to finish, and the close is the parent's.
+    private func closeWhenIdle(
+        removed: [RouteRecord],
+        downTo target: UIViewController?,
+        animated: Bool,
+        completion: (() -> Void)?
+    ) {
+        // Held strongly until then: the records keep their screens weakly, and a screen
+        // nothing else holds would be gone before there was anything to take off.
+        let screens = removed.compactMap(\.viewController)
+        queueBehindTransition { [weak self] in
+            guard let self else { return }
+            let hold = self.beginTransition(endingWhen: nil)
+            self.afterUIKitSettles { [weak self] in
+                guard let self else { return }
+                _ = screens
+                let departing = removed.first?.viewController
+                let isObserved = departing.map {
+                    ScreenLifecycleAttachment.attached(to: $0, receiver: self) != nil
+                } ?? false
+                // The hold can be gone if the watchdog ran out first; then there is no
+                // transition to hang the completion on, and it runs as soon as the screens
+                // have been asked to go.
+                if let hold, self.transitionToken == hold,
+                   departing?.viewIfLoaded?.window != nil, isObserved {
+                    self.transitionScreen = departing
+                    self.transitionCompletion = completion
+                    self.performTeardown(of: removed, downTo: target, animated: animated)
+                    return
+                }
+                self.performTeardown(of: removed, downTo: target, animated: animated)
+                completion?()
+                if let hold { self.endTransition(hold) }
+                if !isObserved, self.routeRecords.contains(where: { $0.state == .pending }) {
+                    self.scheduleRetry()
+                }
+            }
+        }
+    }
+
+    /// Runs `work` once this host has no transition in flight, with the host still free at that
+    /// point: a waiter ahead in the same drain may have taken it again, and then this one goes
+    /// back to waiting.
+    private func queueBehindTransition(_ work: @escaping () -> Void) {
+        whenIdle { [weak self] in
+            guard let self else { return }
+            guard self.transitionToken == nil else {
+                self.queueBehindTransition(work)
+                return
+            }
+            work()
+        }
+    }
+
+    /// Runs `action` a run loop turn from now, and once UIKit has finished whatever it is
+    /// running under this host's screens.
+    private func afterUIKitSettles(then action: @escaping () -> Void) {
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            guard let running = self.runningUIKitTransition else {
+                action()
+                return
+            }
+            // A coordinator that cannot take a completion has nothing to wait on.
+            let queued = running.animate(alongsideTransition: nil) { [weak self] _ in
+                self?.afterUIKitSettles(then: action)
+            }
+            if !queued { action() }
+        }
     }
 
     /// Takes the screens down, newest first, collapsing runs of built-in presentations
