@@ -1818,10 +1818,12 @@ extension NavigationHost: ScreenLifecycleReceiver {
     /// Deliberately not tied to `transitionCoordinator`. Riding it works for a push but
     /// not for a presentation — a completion registered from `viewDidAppear` there is
     /// simply never called (measured), and the queue then sat until the watchdog. So the
-    /// arrival itself is the signal, and the remaining slack — UIKit still reports the
-    /// screen as `isBeingPresented` for a moment afterwards — is absorbed by the retry
-    /// in `presentPendingRecords`, which is needed for externally driven transitions
-    /// anyway.
+    /// arrival itself is the signal. UIKit still reports the screen as `isBeingPresented`
+    /// for a moment afterwards (about 0.2 s after a non-animated present, measured); a route
+    /// asked for in that moment finds the context busy with a `transitionCoordinator`, and
+    /// `wakeWhenBusyContextSettles()` rides its completion (measured: hooked, never the
+    /// coordinator-less branch; R16SignalSourceTests.testModalThenNextRoute_*). There is no
+    /// retry behind it.
     private func endTransitionOnArrival(of viewController: UIViewController) {
         guard viewController === transitionScreen, let token = transitionToken else { return }
         endTransition(token)

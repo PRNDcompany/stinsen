@@ -24,13 +24,13 @@
 //     by the screen itself and no `ScreenProbe` child is put in it. The app-facing callbacks of the
 //     coordinator still come, once each.
 //
-//  4. `testModalThenNextRoute_*` (R1.6a2: a library modal ends with `present(completion:)`)
+//  4. `testModalThenNextRoute_*` (R1.6a2: the tail after a library modal arrives)
 //     A library modal, then, from the first screen's `screenDidAppear` (the turn the host's own
 //     `didAppear` handling has just run), the next modal. UIKit still reads the first screen as
-//     `isBeingPresented` there. Written before the Sources change (`.local/r1/r1.6a2/sources.diff`).
-//     Expected on HEAD (not run): animated false red if UIKit gives no `transitionCoordinator` in that
-//     tail (the next route lands in the noCoordinator branch), green if it does (hooked); animated true
-//     most likely green (a running presentation has a coordinator). Neither is measured.
+//     `isBeingPresented` there. Written to see whether that tail reaches the noCoordinator branch: it
+//     does not. Measured green before any Sources change, animated false and true (busy, but UIKit
+//     gives a `transitionCoordinator`, so the hooked wake carries it). Kept as guards of that path;
+//     no Sources change was made for it.
 //
 //  Waits are `settle(until:)` and `drainTurns()`; nothing is timed.
 //
@@ -249,7 +249,7 @@ final class R16SignalSourceTests: XCTestCase {
         XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
     }
 
-    // MARK: - 3. R1.6a2: the end of a library modal is UIKit's own
+    // MARK: - 3. R1.6a2: the tail after a library modal is carried by the transition coordinator
 
     /// The next route is asked for in the first modal's `screenDidAppear`, the turn after the host's
     /// `didAppear` handling. It must go up within 2s (the give-up check is 3s) and never through the
