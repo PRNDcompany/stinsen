@@ -1422,8 +1422,20 @@ final class NavigationHost {
             let uikitBusy = runningUIKitTransition != nil
             performTeardown(of: removed, downTo: target, animated: animated)
             release(recorded)
-            if let completion, uikitBusy {
-                Self.afterUIKitSettles(of: [self], then: completion)
+            // And after it: an animated close of a screen in the window starts a UIKit transition
+            // of its own, which is what "closed" is waiting for just the same. A screen that is not
+            // in a window starts none, so that one still runs the completion at once.
+            let running: () -> UIViewControllerTransitionCoordinator? = { [self] in
+                if let hosted = runningUIKitTransition { return hosted }
+                for screen in [departing, target] {
+                    if let transition = screen?.transitionCoordinator ?? screen?.navigationController?.transitionCoordinator {
+                        return transition
+                    }
+                }
+                return nil
+            }
+            if let completion, uikitBusy || running() != nil {
+                Self.afterSettles(watching: running, then: completion)
             } else {
                 completion?()
             }
@@ -1522,14 +1534,26 @@ final class NavigationHost {
     /// the very appearance callback that completes it, and a screen cannot be removed from
     /// inside the callback that says it arrived.
     private static func afterUIKitSettles(of hosts: [NavigationHost], then action: @escaping () -> Void) {
+        afterSettles(watching: { hosts.lazy.compactMap(\.runningUIKitTransition).first }, then: action)
+    }
+
+    /// `afterUIKitSettles` for a transition the caller finds itself rather than through a host:
+    /// runs `action` a run loop turn from now, and once `running` has nothing left to report.
+    ///
+    /// `running` is read again after each transition it names has ended, because UIKit can
+    /// still report the container as transitioning from inside that transition's completion.
+    static func afterSettles(
+        watching running: @escaping () -> UIViewControllerTransitionCoordinator?,
+        then action: @escaping () -> Void
+    ) {
         DispatchQueue.main.async {
-            guard let running = hosts.lazy.compactMap(\.runningUIKitTransition).first else {
+            guard let current = running() else {
                 action()
                 return
             }
             // A coordinator that cannot take a completion has nothing to wait on.
-            let queued = running.animate(alongsideTransition: nil) { _ in
-                afterUIKitSettles(of: hosts, then: action)
+            let queued = current.animate(alongsideTransition: nil) { _ in
+                afterSettles(watching: running, then: action)
             }
             if !queued { action() }
         }

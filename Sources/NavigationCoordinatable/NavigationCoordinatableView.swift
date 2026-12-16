@@ -175,12 +175,12 @@ final class DismissProxy: ChildDismissable {
                 navigationController.popToViewController(
                     navigationController.viewControllers[index - 1], animated: context.animated
                 )
-                action?()
+                afterPop(of: navigationController, action)
                 return true
             }
             if let (outerNav, previous) = enclosingNavigationPopTarget(for: navigationController) {
                 outerNav.popToViewController(previous, animated: context.animated)
-                action?()
+                afterPop(of: outerNav, action)
                 return true
             }
             if let presenting = navigationController.presentingViewController {
@@ -201,6 +201,19 @@ final class DismissProxy: ChildDismissable {
             current = controller.parent
         }
         return false
+    }
+
+    /// Runs `action` once the pop just asked of `navigationController` has finished: when the
+    /// transition that pop started completes (finished or cancelled), or at once when it started
+    /// none (not animated) or its coordinator will not take a completion.
+    private static func afterPop(of navigationController: UINavigationController, _ action: (() -> Void)?) {
+        guard let action, let transition = navigationController.transitionCoordinator else {
+            action?()
+            return
+        }
+        if !transition.animate(alongsideTransition: nil, completion: { _ in action() }) {
+            action()
+        }
     }
 
     /// Returns the enclosing navigation controller and preceding stack entry when
