@@ -22,6 +22,7 @@ final class RouteLineWaitTests: XCTestCase {
     func testAnimatedStepEndsOnItsSignalNotOnTheDeadline() async throws {
         let coordinator = WaitCoordinator()
         let fixture = AppHostFixture(coordinator: coordinator)
+        NavigationHost.resetWaitStats()
         coordinator.host.transitionTimeoutForTesting = 30
         let started = Date()
         let result = await coordinator.openRouteLine([
@@ -32,6 +33,12 @@ final class RouteLineWaitTests: XCTestCase {
         XCTAssertTrue(result.completed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertLessThan(Date().timeIntervalSince(started), 2)
+        // The base was on screen when asked; the arrival came with a signal, never a deadline.
+        let stats = NavigationHost.waitStats
+        XCTAssertEqual(stats["immediate"], 1)
+        XCTAssertEqual(stats.filter { $0.key.hasPrefix("wake.") || $0.key == "state" }.values.reduce(0, +), 1)
+        XCTAssertEqual(stats.filter { $0.key.hasPrefix("deadline") }.count, 0)
+        XCTAssertNil(stats["cancelled"])
     }
 }
 #endif

@@ -14,6 +14,8 @@
 //  Each section has the same shape:
 //      wakeStats       {reason: {wakes, progressed}}
 //      busySignalStats {outcome: count}
+//      waitStats       {how a route line wait ended: count}; "deadlineSucceeded.<path>" is a wait
+//                      that came true with no signal and was found true at its deadline
 //
 //  Per test class: the counters are read before and after each test case and the difference is
 //  added to its class. A counter that went down across a case is taken as cleared, and only what
@@ -30,6 +32,7 @@ final class R1StatsObserver: NSObject, XCTestObservation {
     private struct Snapshot {
         var wake: [String: [String: Int]] = [:]
         var busy: [String: Int] = [:]
+        var wait: [String: Int] = [:]
     }
 
     private var before = Snapshot()
@@ -49,6 +52,7 @@ final class R1StatsObserver: NSObject, XCTestObservation {
         for (signal, count) in NavigationHost.busySignalStats {
             snapshot.busy[signal.rawValue] = count
         }
+        snapshot.wait = NavigationHost.waitStats
         return snapshot
     }
 
@@ -64,10 +68,13 @@ final class R1StatsObserver: NSObject, XCTestObservation {
         for (key, value) in after.busy {
             target.busy[key, default: 0] += gain(value, before.busy[key] ?? 0)
         }
+        for (key, value) in after.wait {
+            target.wait[key, default: 0] += gain(value, before.wait[key] ?? 0)
+        }
     }
 
     private static func json(_ snapshot: Snapshot) -> [String: Any] {
-        ["wakeStats": snapshot.wake, "busySignalStats": snapshot.busy]
+        ["wakeStats": snapshot.wake, "busySignalStats": snapshot.busy, "waitStats": snapshot.wait]
     }
     #endif
 

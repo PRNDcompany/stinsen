@@ -542,7 +542,7 @@ final class NavigationHost {
     func waitForBase() async -> Bool {
         // A push removes the covered root's view from the window while its
         // navigation container remains visible and can present the next route.
-        await wait(until: { [weak self] in
+        await wait(path: "base", until: { [weak self] in
             guard let base = self?.base else { return nil }
             return base.viewIfLoaded?.window != nil ||
                 base.navigationController?.viewIfLoaded?.window != nil ||
@@ -551,7 +551,7 @@ final class NavigationHost {
     }
 
     func waitForArrival(of id: UUID) async -> Bool {
-        await wait(until: { [weak self] in
+        await wait(path: "arrival \(record(with: id).map { "\($0.route)" } ?? "?")", until: { [weak self] in
             guard let record = self?.record(with: id) else { return false }
             return record.state == .live && record.viewController?.isAttachedToHierarchy == true &&
                 self?.transitionRecordID != id ? true : nil
@@ -565,20 +565,23 @@ final class NavigationHost {
     /// conditions read, so no write of theirs can go unseen), and once more when the wait has lasted
     /// twice the transition timeout, where a condition that has come true without a signal still
     /// counts as success.
-    private func wait(until check: @escaping () -> Bool?) async -> Bool {
-        if let answer = check() { return answer }
+    private func wait(path: String, until check: @escaping () -> Bool?) async -> Bool {
+        if let answer = check() { return ended("immediate", answer) }
         let id = UUID()
         return await withTaskCancellationHandler {
             await withCheckedContinuation { k in
-                guard !Task.isCancelled else { return k.resume(returning: false) }
+                guard !Task.isCancelled else { return k.resume(returning: ended("cancelled", false)) }
                 waiters[id] = (check, k)
                 DispatchQueue.main.asyncAfter(deadline: .now() + transitionTimeoutForTesting * 2) { [weak self] in
                     guard let waiter = self?.waiters.removeValue(forKey: id) else { return }
-                    waiter.k.resume(returning: waiter.check() ?? false)
+                    let answer = waiter.check() ?? false
+                    waiter.k.resume(returning: self?.ended(answer ? "deadlineSucceeded.\(path)" : "deadline", answer) ?? answer)
                 }
             }
         } onCancel: {
-            DispatchQueue.main.async { [weak self] in self?.waiters.removeValue(forKey: id)?.k.resume(returning: false) }
+            DispatchQueue.main.async { [weak self] in
+                self?.waiters.removeValue(forKey: id)?.k.resume(returning: self?.ended("cancelled", false) ?? false)
+            }
         }
     }
 
@@ -591,14 +594,24 @@ final class NavigationHost {
         resolveScheduled = true
         DispatchQueue.main.async { [weak self] in
             self?.resolveScheduled = false
-            self?.resolveWaiters()
+            self?.resolveWaiters("state")
         }
     }
 
-    private func resolveWaiters() {
+    private func resolveWaiters(_ cause: String) {
         for (id, waiter) in waiters {
-            if let answer = waiter.check(), waiters.removeValue(forKey: id) != nil { waiter.k.resume(returning: answer) }
+            if let answer = waiter.check(), waiters.removeValue(forKey: id) != nil {
+                waiter.k.resume(returning: ended(cause, answer))
+            }
         }
+    }
+
+    /// Counts how a wait ended, in DEBUG; passes the answer through.
+    private func ended(_ how: String, _ answer: Bool) -> Bool {
+        #if DEBUG
+        Self.waitStats[how, default: 0] += 1
+        #endif
+        return answer
     }
 
     /// What asked the queue to be looked at again. Every caller that used to run the pending
@@ -635,6 +648,13 @@ final class NavigationHost {
 
     static func resetWakeStats() { wakeStats = [:] }
 
+    /// How a `wait(until:)` ended, by count: `immediate`, `wake.<reason>`, `state` (the records, the base
+    /// or the transition's record changed), `cancelled`, `deadline` (false), and
+    /// `deadlineSucceeded.<base | arrival <route>>` (true with no signal). Counted and read only.
+    static var waitStats: [String: Int] = [:]
+
+    static func resetWaitStats() { waitStats = [:] }
+
     /// What `present(at:)` did about a busy context, by outcome. Counted and read only.
     enum BusySignal: String, CaseIterable {
         /// A completion was put on the coordinator that made the context busy.
@@ -667,7 +687,7 @@ final class NavigationHost {
             Self.wakeStats[reason] = entry
         }
         #endif
-        defer { resolveWaiters() }
+        defer { resolveWaiters("wake.\(reason.rawValue)") }
         presentPendingRecords()
     }
 
