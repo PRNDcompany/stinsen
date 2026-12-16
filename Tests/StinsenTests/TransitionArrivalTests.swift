@@ -540,7 +540,7 @@ final class TransitionArrivalTests: XCTestCase {
         return (window, navigation, base)
     }
 
-    /// `scheduleRetry()` bounds how long a `.busy` context holds queued routes. Once the
+    /// `armBusyDeadline()` bounds how long a `.busy` context holds queued routes. Once the
     /// timeout expires, pending routes fail with `.timedOut` (logged, not DEBUG-asserted),
     /// run `onDismiss` once each, and clear the stack so a subsequent push lands once the
     /// context stops being busy.

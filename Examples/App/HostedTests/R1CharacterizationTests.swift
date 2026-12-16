@@ -26,13 +26,9 @@
 //                            (coordinator.completion, present.completion, <screen>.viewDidAppear, window.attached, ...)
 //    col4  ctxInCoordinatorCompletion / ctxInPresentCompletion / ctxInLibCompletion
 //                            `resolveContext()` read inside those completions (null: there was none)
-//    col5  pollingStats / pollingStatsBeforeAttach
-//                            per scheduleRetry call site: scheduled (an asyncAfter was put on the clock) and
-//                            progressed (the retry's pending pass brought a record up)
 //
 //  Waits are pumps with a deadline and a condition; there is no fixed-time wait. An out-of-window row
-//  is over when nothing is in flight and no retry is on the clock (`debugRetryScheduled`): a retry is
-//  put on the clock by the call or by an earlier retry, never by time passing, so that state is final.
+//  is over when nothing is in flight (`hasActiveTransition`, no coordinator).
 //  `transitionTimeoutForTesting` is 1 s, so a stuck record is failed by the host inside the deadline.
 //
 
@@ -447,7 +443,6 @@ final class R1CharacterizationTests: XCTestCase {
         let precondOK = prepOK && (spec.inWindow ? precondState == "ready" : precondState != "ready")
 
         // The call
-        NavigationHost.resetPollingStats()
         rig.log.start()
         rig.armed = true
         var pathName = spec.path
@@ -554,16 +549,15 @@ final class R1CharacterizationTests: XCTestCase {
             rig?.nextTurnState = rig?.host.debugContextState
         }
 
-        // Column 3, in the window. An out-of-window row is over once nothing is in flight and no retry is scheduled.
+        // Column 3, in the window. An out-of-window row is over once nothing is in flight.
         let limit: TimeInterval = 1.8
         rig.pump(until: {
             rig.nextTurnState != nil
                 && (self.isDone(spec, rig)
-                    || (!spec.inWindow && !rig.anyCoordinator && !rig.host.hasActiveTransition && !rig.host.debugRetryScheduled))
+                    || (!spec.inWindow && !rig.anyCoordinator && !rig.host.hasActiveTransition))
         }, timeout: limit)
         let doneBeforeAttach = isDone(spec, rig)
         let pendingBeforeAttach = rig.host.debugPendingRecordCount
-        let statsBeforeAttach = statsJSON()
 
         // Then the window comes (or, in a window row, nothing more happens).
         var attachedAtMs: Any = NSNull()
@@ -622,8 +616,6 @@ final class R1CharacterizationTests: XCTestCase {
         out["ctxInCoordinatorCompletion"] = rig.ctxInCoordinatorCompletion
         out["ctxInPresentCompletion"] = orNull(rig.ctxInPresentCompletion)
         out["ctxInLibCompletion"] = orNull(rig.ctxInLibCompletion)
-        out["pollingStatsBeforeAttach"] = statsBeforeAttach
-        out["pollingStats"] = statsJSON()
         out["doneBeforeAttach"] = doneBeforeAttach
         out["pendingBeforeAttach"] = pendingBeforeAttach
         out["pendingAtEnd"] = rig.host.debugPendingRecordCount
@@ -632,14 +624,5 @@ final class R1CharacterizationTests: XCTestCase {
         out["elapsedMs"] = elapsed
         out["events"] = rig.events.map { "\($0.ms) \($0.name) [\($0.state)]" }
         return out
-    }
-
-    private func statsJSON() -> [String: [String: Int]] {
-        var result: [String: [String: Int]] = [:]
-        for site in NavigationHost.PollSite.allCases {
-            let stat = NavigationHost.pollingStats[site] ?? (scheduled: 0, progressed: 0)
-            result[site.rawValue] = ["scheduled": stat.scheduled, "progressed": stat.progressed]
-        }
-        return result
     }
 }

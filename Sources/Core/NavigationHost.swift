@@ -199,34 +199,12 @@ final class NavigationHost {
     /// writes it.
     var transitionTimeoutForTesting: TimeInterval = NavigationHost.transitionTimeout
 
-    /// How long to wait before re-checking a context that was busy.
-    private static let retryInterval: TimeInterval = 0.05
-
-    private var retryScheduled = false
+    /// When a route held up by a busy context is given up on. Set by `armBusyDeadline()`, cleared
+    /// by anything that progresses the queue.
     private var retryDeadline: Date?
 
     #if DEBUG
-    /// Which of the three places that ask `scheduleRetry()` a retry belongs to. Measurement only.
-    enum PollSite: String, CaseIterable {
-        /// `present(at:)` found the context busy.
-        case presentBusy
-        /// `unwind`, the pop whose departing screen this host does not observe.
-        case unwindUnobserved
-        /// `closeWhenIdle`, the same case after the wait.
-        case closeWhenIdleUnobserved
-    }
-
-    /// Per call site: how many retries were actually put on the clock (`scheduled`), and how many
-    /// of those found the pending pass bringing at least one record up (`progressed`). Counted
-    /// and read only; nothing in the host looks at it.
-    static var pollingStats: [PollSite: (scheduled: Int, progressed: Int)] = [:]
-
-    static func resetPollingStats() { pollingStats = [:] }
-
-    /// Written by each call site just before `scheduleRetry()`.
-    private var retrySite: PollSite = .presentBusy
-
-    /// How many records `present(at:)` has handed to a presentation, ever. A retry progressed
+    /// How many records `present(at:)` has handed to a presentation, ever. A wake progressed
     /// when this moved across its pending pass.
     private var presentedRecordCount = 0
 
@@ -240,9 +218,6 @@ final class NavigationHost {
     }
 
     var debugPendingRecordCount: Int { routeRecords.filter { $0.state == .pending }.count }
-
-    /// Whether a retry is on the clock right now.
-    var debugRetryScheduled: Bool { retryScheduled }
     #endif
 
     init() {}
@@ -600,8 +575,6 @@ final class NavigationHost {
         case reconciledRemoved
         /// `append(_:)` recorded a screen.
         case recordAdded
-        /// The retry clock set by `scheduleRetry()` ran out.
-        case retryTimer
         /// The UIKit transition a close of screens this host does not observe started has ended.
         case closeSettled
         /// `endTransition(_:)` closed the transition in flight.
@@ -630,9 +603,9 @@ final class NavigationHost {
         /// The context was busy under a coordinator that already carries one.
         case alreadyHooked
         /// Busy, but no `transitionCoordinator` to ride (`isBeingPresented`, `isBeingDismissed`, ...):
-        /// the retry timer is the only thing waiting.
+        /// one look a turn later and the give-up check are all that wait.
         case noCoordinator
-        /// The coordinator would not take a completion; the retry timer is the only thing waiting.
+        /// The coordinator would not take a completion; the give-up check is the only thing waiting.
         case animateRefused
         /// A hooked completion ran and woke the queue.
         case fired
@@ -715,8 +688,6 @@ final class NavigationHost {
     /// still standing, the records still pending are failed with `.timedOut`. Anything that
     /// progresses the queue clears `retryDeadline`, which turns this into a no-op.
     private func armBusyDeadline() {
-        // The unwind retry shares `retryDeadline`; if it set one, this bound uses it rather
-        // than leaving a busy record with no check at all once that retry stops.
         let deadline = retryDeadline ?? Date().addingTimeInterval(transitionTimeoutForTesting)
         retryDeadline = deadline
         guard busyDeadlineArmed != deadline else { return }
@@ -732,46 +703,6 @@ final class NavigationHost {
 
     /// The deadline a no-coordinator busy has already been given its one wake for.
     private var noCoordinatorWakeEpisode: Date?
-
-    /// Tries again shortly, for as long as the only obstacle is a transition in flight.
-    ///
-    /// Only the two unwind call sites (`unwindUnobserved`, `closeWhenIdleUnobserved`) use it
-    /// now: the screen they wait for leaves a hierarchy this host does not observe, so there
-    /// is no signal to ride. A busy context in `present(at:)` is woken by the transition's own
-    /// end (`wakeWhenBusyContextSettles()`) and is bounded by `armBusyDeadline()` instead.
-    /// Retrying is bounded by `transitionTimeoutForTesting` and only reschedules while the
-    /// context exists and is busy, so an off-screen coordinator does not spin.
-    ///
-    /// When that deadline runs out, polling stops and any still-pending records are failed
-    /// with `.timedOut` (see `failPendingAsTimedOut()`).
-    private func scheduleRetry() {
-        let now = Date()
-        let deadline = retryDeadline ?? now.addingTimeInterval(transitionTimeoutForTesting)
-        retryDeadline = deadline
-        guard now < deadline else {
-            failPendingAsTimedOut()
-            return
-        }
-        guard !retryScheduled else { return }
-        retryScheduled = true
-        #if DEBUG
-        let site = retrySite
-        Self.pollingStats[site, default: (scheduled: 0, progressed: 0)].scheduled += 1
-        #endif
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryInterval) { [weak self] in
-            guard let self else { return }
-            self.retryScheduled = false
-            #if DEBUG
-            let presentedBefore = self.presentedRecordCount
-            #endif
-            self.wake(.retryTimer)
-            #if DEBUG
-            if self.presentedRecordCount > presentedBefore {
-                Self.pollingStats[site, default: (scheduled: 0, progressed: 0)].progressed += 1
-            }
-            #endif
-        }
-    }
 
     /// The coordinator the busy context was found busy under, already carrying our completion.
     /// Weak and by identity: a new transition has a new coordinator and gets its own hook.
@@ -1340,15 +1271,15 @@ final class NavigationHost {
         // to present" from the second navigation onwards — permanently.
         let context = ScreenChain.walk(from: base).last ?? base
         // Busy before on-screen, in that order: a screen in the middle of being
-        // presented has no window *yet*, and calling that "unavailable" would stop the
-        // retry that is the only thing waiting for it.
+        // presented has no window *yet*, and calling that "unavailable" would drop the
+        // wake (`wakeWhenBusyContextSettles()`) that is the only thing waiting for it.
         if isTransitioning(context) { return .busy }
         // A screen arriving that we did not start — the app's own push, or another
         // coordinator's onto the same navigation controller — was expected to land here
         // and strand: `.unavailable` means "wait to be told", and the wake-ups are our own
         // screens' probes, which that screen does not have. It does not strand, because
         // `isTransitioning` above sees the transition through the shared navigation
-        // controller and asks for a retry instead. Tried to construct a case where the
+        // controller and waits for its end instead. Tried to construct a case where the
         // window check is reached with a foreign screen still on its way and could not, so
         // there is no extra branch here for one.
         guard context.viewIfLoaded?.window != nil else { return .unavailable }
@@ -1536,7 +1467,7 @@ final class NavigationHost {
     /// Looks at the queue once, when the transition a close of screens this host does not hear
     /// started has ended. A screen of the app's own with no probe says nothing when it arrives:
     /// it waits for its next event (`didAppear`, `didShow`) after this one look, as the 50ms
-    /// timer it replaces did (it looked once and stopped; measured progressed 0). No new deadline.
+    /// timer this replaced did (it looked once and stopped; measured progressed 0). No new deadline.
     private func wakeWhenClosedScreensSettle(departing: UIViewController?, target: UIViewController?) {
         Self.afterSettles(
             watching: { [weak self] in self?.runningCloseTransition(departing: departing, target: target) },

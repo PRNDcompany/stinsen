@@ -2,7 +2,7 @@
 //  R1StatsObserver.swift
 //  StinsenHostedTests
 //
-//  R1.3a. Reads the host's DEBUG counters (pollingStats, wakeStats, busySignalStats) out of the
+//  R1.3a. Reads the host's DEBUG counters (wakeStats, busySignalStats) out of the
 //  app process the hosted tests run in, so a full HostedTests run reports them. A measuring
 //  instrument: it asserts nothing and changes no test.
 //
@@ -12,14 +12,12 @@
 //      R1STATS {"total": {...}, "byClass": {"<TestClass>": {...}}}
 //
 //  Each section has the same shape:
-//      pollingStats    {site: {scheduled, progressed}}
 //      wakeStats       {reason: {wakes, progressed}}
 //      busySignalStats {outcome: count}
 //
 //  Per test class: the counters are read before and after each test case and the difference is
-//  added to its class. `R1CharacterizationTests` clears `pollingStats` between its own rows; a
-//  counter that went down across a case is taken as cleared, and only what it holds after is
-//  counted, so that class's pollingStats undercount what happened before each clearing.
+//  added to its class. A counter that went down across a case is taken as cleared, and only what
+//  it holds after is counted.
 //
 
 import XCTest
@@ -30,7 +28,6 @@ import Foundation
 final class R1StatsObserver: NSObject, XCTestObservation {
     #if DEBUG
     private struct Snapshot {
-        var polling: [String: [String: Int]] = [:]
         var wake: [String: [String: Int]] = [:]
         var busy: [String: Int] = [:]
     }
@@ -46,9 +43,6 @@ final class R1StatsObserver: NSObject, XCTestObservation {
 
     @MainActor private static func readOnMain() -> Snapshot {
         var snapshot = Snapshot()
-        for (site, stat) in NavigationHost.pollingStats {
-            snapshot.polling[site.rawValue] = ["scheduled": stat.scheduled, "progressed": stat.progressed]
-        }
         for (reason, stat) in NavigationHost.wakeStats {
             snapshot.wake[reason.rawValue] = ["wakes": stat.wakes, "progressed": stat.progressed]
         }
@@ -62,11 +56,6 @@ final class R1StatsObserver: NSObject, XCTestObservation {
     private static func gain(_ after: Int, _ before: Int) -> Int { after >= before ? after - before : after }
 
     private static func add(_ target: inout Snapshot, from after: Snapshot, since before: Snapshot) {
-        for (key, fields) in after.polling {
-            for (field, value) in fields {
-                target.polling[key, default: [:]][field, default: 0] += gain(value, before.polling[key]?[field] ?? 0)
-            }
-        }
         for (key, fields) in after.wake {
             for (field, value) in fields {
                 target.wake[key, default: [:]][field, default: 0] += gain(value, before.wake[key]?[field] ?? 0)
@@ -78,7 +67,7 @@ final class R1StatsObserver: NSObject, XCTestObservation {
     }
 
     private static func json(_ snapshot: Snapshot) -> [String: Any] {
-        ["pollingStats": snapshot.polling, "wakeStats": snapshot.wake, "busySignalStats": snapshot.busy]
+        ["wakeStats": snapshot.wake, "busySignalStats": snapshot.busy]
     }
     #endif
 

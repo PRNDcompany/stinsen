@@ -17,7 +17,6 @@
 //      dismiss finished [root, target], no modal   dismiss cancelled [root, target], modal still up
 //  - `busySignalStats[.hooked] == 1` while it is held (the route was held up by that coordinator, once)
 //  - `busySignalStats[.fired] >= 1` (that coordinator reported its end)
-//  - `wakeStats[.retryTimer].progressed == 0` (the signal brought the route up, not the poll)
 //
 //  Every value is printed as one line, `R1INTERACTIVE {json}`.
 //
@@ -318,11 +317,8 @@ final class R1InteractiveTransitionTests: XCTestCase {
 
     private func assertSignal(hookedHeld: Int) {
         let busy = NavigationHost.busySignalStats
-        let wake = NavigationHost.wakeStats
         contract(hookedHeld == 1, "busySignalStats[.hooked] was \(hookedHeld) while the transition was held, not 1")
         contract(busy[.fired, default: 0] >= 1, "busySignalStats[.fired] is \(busy[.fired, default: 0]): the coordinator never reported its end")
-        let polled = wake[.retryTimer]?.progressed ?? 0
-        contract(polled == 0, "wakeStats[.retryTimer].progressed is \(polled): the poll brought the route up, not the signal")
     }
 
     // Q1.6 hole found in R1.3t (DRI 2026-12-16): a container the app hands to a route keeps
@@ -379,16 +375,14 @@ final class R1InteractiveTransitionTests: XCTestCase {
         return (coordinator, window, nav)
     }
 
-    /// Nothing in flight: no UIKit transition, nothing queued, no retry on the clock.
+    /// Nothing in flight: no UIKit transition, nothing queued.
     private func quiet(_ nav: UINavigationController, _ host: NavigationHost) -> Bool {
         nav.transitionCoordinator == nil
             && nav.presentedViewController?.transitionCoordinator == nil
             && host.debugPendingRecordCount == 0
-            && !host.debugRetryScheduled
     }
 
     private func resetStats() {
-        NavigationHost.resetPollingStats()
         NavigationHost.resetWakeStats()
         NavigationHost.resetBusySignalStats()
     }
@@ -396,20 +390,14 @@ final class R1InteractiveTransitionTests: XCTestCase {
     private func report(_ name: String, _ extra: [String: Any]) {
         var out = extra
         out["test"] = name
-        var polling: [String: [String: Int]] = [:]
-        for (site, stat) in NavigationHost.pollingStats {
-            polling[site.rawValue] = ["scheduled": stat.scheduled, "progressed": stat.progressed]
-        }
         var wake: [String: [String: Int]] = [:]
         for (reason, stat) in NavigationHost.wakeStats {
             wake[reason.rawValue] = ["wakes": stat.wakes, "progressed": stat.progressed]
         }
         var busy: [String: Int] = [:]
         for (signal, count) in NavigationHost.busySignalStats { busy[signal.rawValue] = count }
-        out["pollingStats"] = polling
         out["wakeStats"] = wake
         out["busySignalStats"] = busy
-        out["retryTimerProgressed"] = NavigationHost.wakeStats[.retryTimer]?.progressed ?? 0
         out["misuse"] = misuse
         let data = try! JSONSerialization.data(withJSONObject: out, options: [.sortedKeys])
         print("R1INTERACTIVE " + String(decoding: data, as: UTF8.self))

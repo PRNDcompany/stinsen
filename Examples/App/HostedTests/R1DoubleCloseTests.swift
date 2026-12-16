@@ -452,12 +452,11 @@ final class R1DoubleCloseTests: XCTestCase {
         nav.viewControllers.map { ($0 as? R1dScreen)?.name ?? "root" }
     }
 
-    /// Nothing in flight: no UIKit transition, nothing queued, no retry on the clock.
+    /// Nothing in flight: no UIKit transition, nothing queued.
     private func quiet(_ nav: UINavigationController, _ host: NavigationHost) -> Bool {
         nav.transitionCoordinator == nil
             && nav.presentedViewController?.transitionCoordinator == nil
             && host.debugPendingRecordCount == 0
-            && !host.debugRetryScheduled
     }
 
     private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
