@@ -602,6 +602,8 @@ final class NavigationHost {
         case recordAdded
         /// The retry clock set by `scheduleRetry()` ran out.
         case retryTimer
+        /// The UIKit transition a close of screens this host does not observe started has ended.
+        case closeSettled
         /// `endTransition(_:)` closed the transition in flight.
         case transitionEnded
         /// `unwind` finished tearing down screens this host does not observe.
@@ -1480,31 +1482,21 @@ final class NavigationHost {
             // of its own, which is what "closed" is waiting for just the same. A screen that is not
             // in a window starts none, so that one still runs the completion at once.
             let running: () -> UIViewControllerTransitionCoordinator? = { [self] in
-                if let hosted = runningUIKitTransition { return hosted }
-                for screen in [departing, target] {
-                    if let transition = screen?.transitionCoordinator ?? screen?.navigationController?.transitionCoordinator {
-                        return transition
-                    }
-                }
-                return nil
+                runningCloseTransition(departing: departing, target: target)
             }
             if let finish, uikitBusy || running() != nil {
                 Self.afterSettles(watching: running, then: finish)
             } else if let finish {
-                // A turn later, not before the call returns. The retry below is asked again
-                // after it, since a route the completion records is not there to be seen yet.
-                DispatchQueue.main.async { [weak self] in
-                    finish()
-                    self?.retryIfUnobservedRouteIsPending(isObserved: isObserved)
-                }
+                // A turn later, not before the call returns.
+                DispatchQueue.main.async { finish() }
             }
             wake(.unwindFinished)
-            // Nothing here will be told when the screens that are left finish settling, and a
-            // route the completion recorded is waiting for exactly that: right after a pop
-            // the screen it goes onto is often not in a window yet, which reads as "nowhere
-            // to present" and is not retried. Nothing of ours is on that screen to wake the
-            // queue, so ask again shortly. Bounded like every retry.
-            retryIfUnobservedRouteIsPending(isObserved: isObserved)
+            // A route the completion records is waiting for the screens that are left to settle,
+            // and right after a pop the one it goes onto is often not in a window yet. A screen
+            // this host observes says when it arrives (`wake(.screenAppeared)`); one it does not
+            // is looked at once, after the completion and the UIKit transition above (queued
+            // behind them, so the route the completion recorded is there to be seen).
+            if !isObserved { wakeWhenClosedScreensSettle(departing: departing, target: target) }
             return
         }
 
@@ -1527,13 +1519,29 @@ final class NavigationHost {
         }
     }
 
-    private func retryIfUnobservedRouteIsPending(isObserved: Bool) {
-        if !isObserved, routeRecords.contains(where: { $0.state == .pending }) {
-            #if DEBUG
-            retrySite = .unwindUnobserved
-            #endif
-            scheduleRetry()
+    /// The transition a close of `departing` down to `target` started, if one is still running.
+    private func runningCloseTransition(
+        departing: UIViewController?,
+        target: UIViewController?
+    ) -> UIViewControllerTransitionCoordinator? {
+        if let hosted = runningUIKitTransition { return hosted }
+        for screen in [departing, target] {
+            if let transition = screen?.transitionCoordinator ?? screen?.navigationController?.transitionCoordinator {
+                return transition
+            }
         }
+        return nil
+    }
+
+    /// Looks at the queue once, when the transition a close of screens this host does not hear
+    /// started has ended. A screen of the app's own with no probe says nothing when it arrives:
+    /// it waits for its next event (`didAppear`, `didShow`) after this one look, as the 50ms
+    /// timer it replaces did (it looked once and stopped; measured progressed 0). No new deadline.
+    private func wakeWhenClosedScreensSettle(departing: UIViewController?, target: UIViewController?) {
+        Self.afterSettles(
+            watching: { [weak self] in self?.runningCloseTransition(departing: departing, target: target) },
+            then: { [weak self] in self?.wake(.closeSettled) }
+        )
     }
 
     /// Takes `removed` off UIKit once this host's transition is over, and runs `completion`
@@ -1580,10 +1588,7 @@ final class NavigationHost {
                 completion?()
                 if let hold { self.endTransition(hold) }
                 if !isObserved, self.routeRecords.contains(where: { $0.state == .pending }) {
-                    #if DEBUG
-                    self.retrySite = .closeWhenIdleUnobserved
-                    #endif
-                    self.scheduleRetry()
+                    self.wakeWhenClosedScreensSettle(departing: departing, target: target)
                 }
             }
         }
