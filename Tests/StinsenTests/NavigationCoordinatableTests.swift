@@ -44,6 +44,30 @@ final class NavigationCoordinatableTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.currentRoute, -1)
     }
 
+    /// The helpers in `HostFixture` end on their event, not on their ceiling: with the event one run loop
+    /// turn away and a 5 s ceiling, each returns in a fraction of a second, and the three together stay
+    /// under half of one.
+    func testAwaitHelpersReturnOnTheEventNotOnTheCeiling() {
+        let fixture = HostFixture(coordinator: coordinator)
+        let ceiling: TimeInterval = 5
+        let started = Date()
+
+        XCTAssertTrue(fixture.awaitCallback("a callback one turn away", timeout: ceiling) { fulfill in
+            DispatchQueue.main.async { fulfill() }
+        })
+
+        let idleFlag = ImmediateExitFlag()
+        DispatchQueue.main.async { idleFlag.set = true }
+        XCTAssertTrue(fixture.awaitHostIdle(of: [coordinator.host], "an idle host with a flag set one turn away",
+                                            until: { idleFlag.set }, timeout: ceiling))
+
+        let observedFlag = ImmediateExitFlag()
+        DispatchQueue.main.async { observedFlag.set = true }
+        XCTAssertTrue(fixture.awaitObserved("a flag set one turn away", timeout: ceiling) { observedFlag.set })
+
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.5, "a wait that ends on its event does not pay for the ceiling")
+    }
+
     func testRouteToViewAppendsToStack() {
         // When
         coordinator.route(to: \.detailView)
@@ -767,4 +791,8 @@ private final class NavigationAwareScreen: UIViewController {
 @MainActor
 private final class NonForwardingContainer: UIViewController {
     override var shouldAutomaticallyForwardAppearanceMethods: Bool { false }
+}
+
+private final class ImmediateExitFlag {
+    var set = false
 }

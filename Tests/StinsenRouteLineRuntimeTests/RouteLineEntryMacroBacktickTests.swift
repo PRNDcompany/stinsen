@@ -19,6 +19,31 @@ final class RouteLineEntryMacroBacktickTests: XCTestCase {
         XCTAssertEqual(coordinator.captureRouteLineSnapshot().steps.map(\.identifier), coordinator.seenFunctionTexts)
     }
 
+    /// The helpers in `HostFixture` end on their event, not on their ceiling: with the event one run loop
+    /// turn away and a 5 s ceiling, each returns in a fraction of a second, and the three together stay
+    /// under half of one.
+    func testAwaitHelpersReturnOnTheEventNotOnTheCeiling() {
+        let coordinator = BacktickCoordinator()
+        let fixture = HostFixture(coordinator: coordinator)
+        let ceiling: TimeInterval = 5
+        let started = Date()
+
+        XCTAssertTrue(fixture.awaitCallback("a callback one turn away", timeout: ceiling) { fulfill in
+            DispatchQueue.main.async { fulfill() }
+        })
+
+        let idleFlag = ImmediateExitFlag()
+        DispatchQueue.main.async { idleFlag.set = true }
+        XCTAssertTrue(fixture.awaitHostIdle(of: [coordinator.host], "an idle host with a flag set one turn away",
+                                            until: { idleFlag.set }, timeout: ceiling))
+
+        let observedFlag = ImmediateExitFlag()
+        DispatchQueue.main.async { observedFlag.set = true }
+        XCTAssertTrue(fixture.awaitObserved("a flag set one turn away", timeout: ceiling) { observedFlag.set })
+
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.5, "a wait that ends on its event does not pay for the ceiling")
+    }
+
     private func settle<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) {
         fixture.settle(until: { fixture.navigation.viewControllers.count == count &&
             !coordinator.host.hasActiveTransition &&
@@ -51,4 +76,8 @@ private final class BacktickCoordinator: RouteLineProviding {
         seenFunctionTexts.append(#function)
         route(.push, to: Text("in \(x)"))
     }
+}
+
+private final class ImmediateExitFlag {
+    var set = false
 }

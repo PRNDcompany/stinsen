@@ -19,6 +19,31 @@ private final class WaitCoordinator: RouteLineProviding {
 /// on a deadline: with the deadline put far out, the animated push still ends the wait.
 @MainActor
 final class RouteLineWaitTests: XCTestCase {
+    /// The helpers in `AppHostFixture` end on their event, not on their ceiling: with the event one run loop
+    /// turn away and a 5 s ceiling, each returns in a fraction of a second, and the three together stay
+    /// under half of one.
+    func testAwaitHelpersReturnOnTheEventNotOnTheCeiling() {
+        let coordinator = WaitCoordinator()
+        let fixture = AppHostFixture(coordinator: coordinator)
+        let ceiling: TimeInterval = 5
+        let started = Date()
+
+        XCTAssertTrue(fixture.awaitCallback("a callback one turn away", timeout: ceiling) { fulfill in
+            DispatchQueue.main.async { fulfill() }
+        })
+
+        let idleFlag = ImmediateExitFlag()
+        DispatchQueue.main.async { idleFlag.set = true }
+        XCTAssertTrue(fixture.awaitHostIdle(of: [coordinator.host], "an idle host with a flag set one turn away",
+                                            until: { idleFlag.set }, timeout: ceiling))
+
+        let observedFlag = ImmediateExitFlag()
+        DispatchQueue.main.async { observedFlag.set = true }
+        XCTAssertTrue(fixture.awaitObserved("a flag set one turn away", timeout: ceiling) { observedFlag.set })
+
+        XCTAssertLessThan(Date().timeIntervalSince(started), 0.5, "a wait that ends on its event does not pay for the ceiling")
+    }
+
     func testAnimatedStepEndsOnItsSignalNotOnTheDeadline() async throws {
         let coordinator = WaitCoordinator()
         let fixture = AppHostFixture(coordinator: coordinator)
@@ -42,3 +67,7 @@ final class RouteLineWaitTests: XCTestCase {
     }
 }
 #endif
+
+private final class ImmediateExitFlag {
+    var set = false
+}
