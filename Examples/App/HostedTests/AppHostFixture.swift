@@ -58,19 +58,6 @@ final class AppHostFixture {
                      "fixture is not on screen; the coordinator would have nowhere to present")
     }
 
-    /// Lets UIKit finish whatever transition is in flight.
-    func settle(_ duration: TimeInterval = 0.8) {
-        RunLoop.current.run(until: Date().addingTimeInterval(duration))
-    }
-
-    /// Pumps the run loop until `condition` holds, then stops.
-    func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     deinit {
         window.isHidden = true
     }
@@ -78,8 +65,7 @@ final class AppHostFixture {
 
 // MARK: - Waiting for the event, not for the clock
 //
-// The `settle` helpers above wait on time: a fixed duration, or a condition polled every 20 ms. The
-// helpers below wait on the thing itself, in this order of preference, and every one of them returns the
+// These wait on the thing itself, in this order of preference, and every one of them returns the
 // moment its event has happened. A `timeout` is a ceiling that fails the test with what was being
 // waited for; it is never a delay a passing test pays. None of them runs the run loop by hand or sleeps:
 // they hand an `XCTestExpectation` to `XCTWaiter`, which does the waiting.

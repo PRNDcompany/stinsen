@@ -57,10 +57,11 @@ final class RouteLineEntryMacroEncodingTests: XCTestCase {
         let coordinator = MacroCoordinator()
         let fixture = HostFixture(coordinator: coordinator)
         open(coordinator)
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 &&
-            !coordinator.host.hasActiveTransition &&
-            fixture.navigation.transitionCoordinator == nil &&
-            fixture.navigation.topViewController?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the screen has been pushed and the push is over", until: {
+            fixture.navigation.viewControllers.count == 2 &&
+                fixture.navigation.transitionCoordinator == nil &&
+                fixture.navigation.topViewController?.viewIfLoaded?.window != nil
+        }, timeout: 3, failsOnTimeout: false)
         let steps = coordinator.captureRouteLineSnapshot().steps
         XCTAssertEqual(steps.count, 1)
         return steps[0]

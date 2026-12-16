@@ -124,12 +124,12 @@ final class RouteLineRestorationPlanTests: XCTestCase {
         return try JSONEncoder().encode(saved)
     }
 
+    /// Suspends until the host has nothing in flight and the line holds `count` steps. Not failing on the
+    /// ceiling: the saved line asserted afterwards says what was missing.
     private func waitForRouteLine(_ market: RouteLineMarketCoordinator, count: Int) async {
-        let deadline = Date().addingTimeInterval(3)
-        while Date() < deadline {
-            if market.captureRouteLineSnapshot().steps.count == count && !market.host.hasActiveTransition { return }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        await awaitHostIdleAsync(of: [market.host], "the route line holds \(count) steps", until: {
+            market.captureRouteLineSnapshot().steps.count == count
+        }, timeout: 3, failsOnTimeout: false)
     }
 }
 

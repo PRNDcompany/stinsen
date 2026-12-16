@@ -45,10 +45,11 @@ final class RouteLineEntryMacroBacktickTests: XCTestCase {
     }
 
     private func settle<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) {
-        fixture.settle(until: { fixture.navigation.viewControllers.count == count &&
-            !coordinator.host.hasActiveTransition &&
-            fixture.navigation.transitionCoordinator == nil &&
-            fixture.navigation.topViewController?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the screen count is \(count) and the push is over", until: {
+            fixture.navigation.viewControllers.count == count &&
+                fixture.navigation.transitionCoordinator == nil &&
+                fixture.navigation.topViewController?.viewIfLoaded?.window != nil
+        }, timeout: 3, failsOnTimeout: false)
         XCTAssertEqual(fixture.navigation.viewControllers.count, count)
     }
 }

@@ -10,8 +10,9 @@ final class RouteLineEntryStableNameRuntimeTests: XCTestCase {
         let source = StableNameCoordinator()
         let sourceFixture = HostFixture(coordinator: source)
         source.routeToDetailV2(id: 7)
-        sourceFixture.settle(until: { sourceFixture.navigation.viewControllers.count == 2 &&
-            !source.host.hasActiveTransition })
+        awaitHostIdle(of: [source.host], "the screen has been pushed", until: {
+            sourceFixture.navigation.viewControllers.count == 2
+        }, timeout: 3, failsOnTimeout: false)
         let steps = source.captureRouteLineSnapshot().steps
         XCTAssertEqual(steps.map(\.identifier), ["app.detail"])
 

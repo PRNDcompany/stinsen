@@ -43,7 +43,9 @@ final class RouteLineEntryMacroRestoreTests: XCTestCase {
         let count = await restored.restoreRouteLineSnapshot(from: try JSONEncoder().encode(snapshot))
         XCTAssertEqual(count.opened, 3)
         XCTAssertTrue(count.completed)
-        await waitUntil { fixture.navigation.viewControllers.count == 4 && !restored.host.hasActiveTransition }
+        await awaitHostIdleAsync(of: [restored.host], "the restored screens are all up", until: {
+            fixture.navigation.viewControllers.count == 4
+        }, timeout: 10, failsOnTimeout: false)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 4)
         XCTAssertEqual(restored.opened, ["child:flow"])
         let child = try XCTUnwrap(restored.child)
@@ -69,7 +71,9 @@ final class RouteLineEntryMacroRestoreTests: XCTestCase {
         let count = await restored.restoreRouteLineSnapshot(from: data)
         XCTAssertEqual(count.opened, 3)
         XCTAssertTrue(count.completed)
-        await waitUntil { fixture.navigation.viewControllers.count == 4 && !restored.host.hasActiveTransition }
+        await awaitHostIdleAsync(of: [restored.host], "the restored screens are all up", until: {
+            fixture.navigation.viewControllers.count == 4
+        }, timeout: 10, failsOnTimeout: false)
         XCTAssertEqual(restored.child?.grand?.opened, ["detail"])
     }
 
@@ -96,7 +100,9 @@ final class RouteLineEntryMacroRestoreTests: XCTestCase {
         let count = await restored.restoreRouteLineSnapshot(from: broken)
         XCTAssertEqual(count.opened, 1)
         XCTAssertFalse(count.completed)
-        await waitUntil { fixture.navigation.viewControllers.count == 2 && !restored.host.hasActiveTransition }
+        await awaitHostIdleAsync(of: [restored.host], "the restored screen is up", until: {
+            fixture.navigation.viewControllers.count == 2
+        }, timeout: 10, failsOnTimeout: false)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
         XCTAssertEqual(restored.opened, ["child:flow"])
         XCTAssertEqual(restored.child?.opened, [])
@@ -143,22 +149,15 @@ final class RouteLineEntryMacroRestoreTests: XCTestCase {
         try XCTUnwrap(JSONSerialization.jsonObject(with: data) as? NSDictionary)
     }
 
-    /// For async tests: pumping the run loop from inside an async body does not let the host
-    /// finish its transition, so wait by suspending instead.
-    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-    }
-
+    /// For async tests: the run loop cannot be handed to a waiter from inside an async body without the host
+    /// being kept from finishing its transition, so this suspends and the host's idle wake resumes it. Not
+    /// failing on the ceiling: the count asserted after says what was missing.
     private func settleAsync<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) async {
-        await waitUntil {
+        await awaitHostIdleAsync(of: [coordinator.host], "the screen count is \(count) and the push is over", until: {
             fixture.navigation.viewControllers.count == count &&
-                !coordinator.host.hasActiveTransition &&
                 fixture.navigation.transitionCoordinator == nil &&
                 fixture.navigation.topViewController?.viewIfLoaded?.window != nil
-        }
+        }, timeout: 10, failsOnTimeout: false)
         XCTAssertEqual(fixture.navigation.viewControllers.count, count)
     }
 }

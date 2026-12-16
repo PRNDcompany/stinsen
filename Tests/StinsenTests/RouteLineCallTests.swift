@@ -55,7 +55,7 @@ final class RouteLineCallTests: XCTestCase {
         XCTAssertEqual(restored.opened, ["first:one", "second:2:two", "third:3:true"])
 
         // A restored line is recorded again, so it can be restored once more.
-        await waitUntil { !restored.host.hasActiveTransition }
+        await awaitHostIdleAsync(of: [restored.host], "the restored line's last transition is over", timeout: 10, failsOnTimeout: false)
         let again = restored.captureRouteLineSnapshot()
         XCTAssertEqual(again.steps.map(\.identifier), [first, second, third])
         guard again.steps.count == 3 else { return }
@@ -87,7 +87,9 @@ final class RouteLineCallTests: XCTestCase {
         fixture.window.layoutIfNeeded()
         // The snapshot judges a screen alive while it is attached to anything, so wait for
         // UIKit to let go of the popped one.
-        fixture.settle(until: { popped?.isAttachedToHierarchy != true })
+        // UIKit's letting go of a screen has no signal; asked at the end of every turn. Not failing on the
+        // ceiling: the count and the snapshot below say what was left.
+        awaitObserved("UIKit has let go of the popped screen", timeout: 3, failsOnTimeout: false, until: { popped?.isAttachedToHierarchy != true })
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
 
         XCTAssertEqual(coordinator.captureRouteLineSnapshot().steps.map(\.identifier), [first, second])
@@ -178,7 +180,9 @@ final class RouteLineCallTests: XCTestCase {
         XCTAssertEqual(count.opened, 1)
         XCTAssertFalse(count.completed)
         // The replay itself pushed the child's "early" leaf; the saved leaf was not pushed again.
-        await waitUntil { fixture.navigation.viewControllers.count == 3 && !restored.host.hasActiveTransition }
+        await awaitHostIdleAsync(of: [restored.host], "the early leaf has been pushed", until: {
+            fixture.navigation.viewControllers.count == 3
+        }, timeout: 10, failsOnTimeout: false)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3)
         XCTAssertEqual(restored.flowChild?.received, ["early"])
     }
@@ -191,7 +195,9 @@ final class RouteLineCallTests: XCTestCase {
             return 42
         }
         XCTAssertEqual(result, 42)
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
+        awaitHostIdle(of: [coordinator.host], "the plain screen has been pushed", until: {
+            fixture.navigation.viewControllers.count == 2
+        }, timeout: 3, failsOnTimeout: false)
         XCTAssertTrue(coordinator.unboundHost.records.allSatisfy { $0.routeLineCall == nil })
     }
 
@@ -252,30 +258,24 @@ final class RouteLineCallTests: XCTestCase {
         coordinator.unboundHost.records.compactMap { $0.routeLineCall?.identifier }
     }
 
-    /// For async tests: pumping the run loop from inside an async body does not let the host
-    /// finish its transition, so wait by suspending instead.
-    private func waitUntil(timeout: TimeInterval = 10, _ condition: () -> Bool) async {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-    }
-
+    /// For async tests: the run loop cannot be handed to a waiter from inside an async body without the host
+    /// being kept from finishing its transition, so this suspends and the host's idle wake resumes it. Not
+    /// failing on the ceiling: the count asserted after says what was missing.
     private func settleAsync<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) async {
-        await waitUntil {
+        await awaitHostIdleAsync(of: [coordinator.host], "the screen count is \(count) and the push is over", until: {
             fixture.navigation.viewControllers.count == count &&
-                !coordinator.host.hasActiveTransition &&
                 fixture.navigation.transitionCoordinator == nil &&
                 fixture.navigation.topViewController?.viewIfLoaded?.window != nil
-        }
+        }, timeout: 10, failsOnTimeout: false)
         XCTAssertEqual(fixture.navigation.viewControllers.count, count)
     }
 
     private func settle<T: NavigationCoordinatable>(_ fixture: HostFixture, _ coordinator: T, count: Int) {
-        fixture.settle(until: { fixture.navigation.viewControllers.count == count &&
-            !coordinator.host.hasActiveTransition &&
-            fixture.navigation.transitionCoordinator == nil &&
-            fixture.navigation.topViewController?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the screen count is \(count) and the push is over", until: {
+            fixture.navigation.viewControllers.count == count &&
+                fixture.navigation.transitionCoordinator == nil &&
+                fixture.navigation.topViewController?.viewIfLoaded?.window != nil
+        }, timeout: 3, failsOnTimeout: false)
         XCTAssertEqual(fixture.navigation.viewControllers.count, count)
     }
 }

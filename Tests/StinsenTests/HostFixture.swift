@@ -51,39 +51,6 @@ final class HostFixture {
                      "fixture is not on screen; the coordinator would have nowhere to present")
     }
 
-    /// Lets UIKit finish whatever transition is in flight.
-    ///
-    /// Not optional politeness. Navigation animates, and the host waits for each
-    /// transition before starting the next — so with no run loop being pumped, a
-    /// deferred screen never gets its turn and the test measures a stalled queue rather
-    /// than the behaviour it is asking about. Tests wait the same way a user does.
-    func settle(_ duration: TimeInterval = 0.8) {
-        RunLoop.current.run(until: Date().addingTimeInterval(duration))
-    }
-
-    /// Pumps the run loop until `condition` holds, then stops.
-    ///
-    /// Preferred over `settle(_:)` wherever a test is waiting for one specific outcome. A
-    /// fixed duration is a bet that the machine is as idle as it was when the number was
-    /// chosen: a push takes about a third of a second on its own, plus whatever the queue
-    /// waits before retrying, and running the suite makes both longer. When that bet loses
-    /// the failure reads as the behaviour being wrong rather than the wait being short,
-    /// which is the most expensive kind of test to own.
-    ///
-    /// Returns as soon as the condition holds, so a passing test also stops paying for the
-    /// wait it did not need.
-    func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-        if !condition() {
-            // A long turn can pass the deadline with work already queued; drain it once.
-            RunLoop.current.run(mode: .default, before: Date())
-            _ = condition()
-        }
-    }
-
     deinit {
         window.isHidden = true
     }
@@ -91,11 +58,11 @@ final class HostFixture {
 
 // MARK: - Waiting for the event, not for the clock
 //
-// The `settle` helpers above wait on time: a fixed duration, or a condition polled every 20 ms. The
-// helpers below wait on the thing itself, in this order of preference, and every one of them returns the
+// These wait on the thing itself, in this order of preference, and every one of them returns the
 // moment its event has happened. A `timeout` is a ceiling that fails the test with what was being
 // waited for; it is never a delay a passing test pays. None of them runs the run loop by hand or sleeps:
-// they hand an `XCTestExpectation` to `XCTWaiter`, which does the waiting.
+// they hand an `XCTestExpectation` to `XCTWaiter`, which does the waiting. An `async` test cannot do that and
+// still let the host finish, so `awaitHostIdleAsync` and `awaitObservedAsync` suspend on the same events instead.
 //
 //   1. The outcome announced itself          -> `awaitCallback`
 //   2. A later route's arrival (a sentinel)  -> `awaitArrival(of:on:)`
@@ -219,6 +186,86 @@ enum Await {
         }
         defer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
         return finishAwaiting(expectation, what, timeout, failsOnTimeout, file, line)
+    }
+
+    /// Layer 3 for an `async` test: the same wait as `awaitHostIdle`, suspending instead of blocking. An `async`
+    /// test body cannot hand the run loop to an `XCTWaiter` and have the host finish its transition meanwhile,
+    /// so it suspends and the host's idle wake resumes it. `timeout` is a ceiling.
+    @discardableResult
+    static func awaitHostIdleAsync(
+        of hosts: [NavigationHost],
+        _ what: String,
+        until condition: @escaping () -> Bool = { true },
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async -> Bool {
+        let state = AwaitState()
+        let finished = await suspendAwaiting(timeout: timeout) { resume in
+            func arm() {
+                NavigationHost.afterTransitions(of: hosts) {
+                    guard !state.finished else { return }
+                    if condition() {
+                        resume()
+                    } else {
+                        arm()
+                    }
+                }
+            }
+            arm()
+        }
+        state.finished = true
+        if !finished, failsOnTimeout {
+            XCTFail("gave up after the \(timeout) s ceiling waiting for: \(what)", file: file, line: line)
+        }
+        return finished
+    }
+
+    /// Layer 4 for an `async` test: `awaitObserved`, suspending instead of blocking.
+    @discardableResult
+    static func awaitObservedAsync(
+        _ what: String,
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        until condition: @escaping () -> Bool
+    ) async -> Bool {
+        if condition() { return true }
+        var observer: CFRunLoopObserver?
+        let finished = await suspendAwaiting(timeout: timeout) { resume in
+            observer = observeTurnEnds {
+                if condition() { resume() }
+            }
+        }
+        if let observer { CFRunLoopRemoveObserver(CFRunLoopGetMain(), observer, .commonModes) }
+        if !finished, failsOnTimeout {
+            XCTFail("gave up after the \(timeout) s ceiling waiting for: \(what)", file: file, line: line)
+        }
+        return finished
+    }
+
+    /// Suspends until `arm`'s `resume` is called (true) or `timeout` passes (false), whichever comes first.
+    private static func suspendAwaiting(
+        timeout: TimeInterval,
+        arm: (_ resume: @escaping () -> Void) -> Void
+    ) async -> Bool {
+        let state = AwaitState()
+        return await withCheckedContinuation { (continuation: CheckedContinuation<Bool, Never>) in
+            arm {
+                guard !state.finished else { return }
+                state.finished = true
+                continuation.resume(returning: true)
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + timeout) {
+                MainActor.assumeIsolated {
+                    guard !state.finished else { return }
+                    state.finished = true
+                    continuation.resume(returning: false)
+                }
+            }
+        }
     }
 
     /// "Nothing more happens", callback form. Prefer a sentinel route (route something afterwards and
@@ -352,6 +399,31 @@ extension XCTestCase {
         until condition: @escaping () -> Bool
     ) -> Bool {
         Await.awaitObserved(what, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line, until: condition)
+    }
+
+    @discardableResult
+    func awaitHostIdleAsync(
+        of hosts: [NavigationHost],
+        _ what: String,
+        until condition: @escaping () -> Bool = { true },
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) async -> Bool {
+        await Await.awaitHostIdleAsync(of: hosts, what, until: condition, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line)
+    }
+
+    @discardableResult
+    func awaitObservedAsync(
+        _ what: String,
+        timeout: TimeInterval = 5,
+        failsOnTimeout: Bool = true,
+        file: StaticString = #filePath,
+        line: UInt = #line,
+        until condition: @escaping () -> Bool
+    ) async -> Bool {
+        await Await.awaitObservedAsync(what, timeout: timeout, failsOnTimeout: failsOnTimeout, file: file, line: line, until: condition)
     }
 
     func awaitNothingMore(

@@ -44,20 +44,6 @@ final class NavlessHostFixture {
                      "fixture is not on screen; the coordinator would have nowhere to present")
     }
 
-    /// Pumps the run loop for `duration` regardless. Only for asserting that something does
-    /// *not* happen, which can never be waited for as a condition.
-    func settle(_ duration: TimeInterval = 0.8) {
-        RunLoop.current.run(until: Date().addingTimeInterval(duration))
-    }
-
-    /// Pumps the run loop until `condition` holds, then stops.
-    func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     deinit {
         window.isHidden = true
     }

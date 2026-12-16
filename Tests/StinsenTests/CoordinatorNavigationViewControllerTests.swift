@@ -13,24 +13,19 @@ final class CoordinatorNavigationViewControllerTests: XCTestCase {
         super.tearDown()
     }
 
-    private func show(_ viewController: UIViewController) {
+    /// Puts `viewController` in a key window and waits until it is in it. `ready` is what the test reads next
+    /// (an anchor SwiftUI binds on its first render, say): nothing announces it, so it is asked at the end of
+    /// every turn. Not failing on the ceiling there: the test's own assertion says what was missing.
+    private func show(_ viewController: UIViewController, until ready: (() -> Bool)? = nil) {
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
         window.rootViewController = viewController
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
         self.window = window
-        pump()
-    }
-
-    private func pump(
-        _ duration: TimeInterval = 0.5,
-        until condition: (() -> Bool)? = nil
-    ) {
-        let deadline = Date().addingTimeInterval(duration)
-        repeat {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.01))
-            if condition?() == true { return }
-        } while Date() < deadline
+        awaitObserved("the screen is in the window", timeout: 0.5, until: { viewController.viewIfLoaded?.window != nil })
+        if let ready {
+            awaitObserved("what the test reads next has been rendered", timeout: 0.5, failsOnTimeout: false, until: ready)
+        }
     }
 
     func testUIKitEntryBindsItsAnchorBeforeRendering() {
@@ -48,7 +43,7 @@ final class CoordinatorNavigationViewControllerTests: XCTestCase {
         let built = coordinator.viewController()
         let navigation = UINavigationController(rootViewController: built)
 
-        show(navigation)
+        show(navigation, until: { coordinator.rootController.parent === built })
 
         XCTAssertTrue(coordinator.rootController.parent === built)
         XCTAssertNotNil(coordinator.rootController.navigationControllerAtLoad,
@@ -67,8 +62,12 @@ final class CoordinatorNavigationViewControllerTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.first?.state, .pending)
 
         show(navigation)
-        pump(until: { navigation.viewControllers.count == 2 })
-        pump()
+        // The container's own didAppear wakes the host, which puts the recorded screen up: asked of the host,
+        // once it has nothing in flight and the push is over.
+        awaitHostIdle(of: [coordinator.host], "the recorded screen has been pushed and made live", until: {
+            navigation.viewControllers.count == 2 && navigation.transitionCoordinator == nil
+                && coordinator.stack.value.first?.state == .live
+        }, timeout: 0.5, failsOnTimeout: false)
 
         XCTAssertEqual(navigation.viewControllers.count, 2,
             "the container's own didAppear is the unavailable → ready wake-up")
@@ -81,7 +80,12 @@ final class CoordinatorNavigationViewControllerTests: XCTestCase {
         show(built)
 
         coordinator.root(\.native)
-        pump(until: { coordinator.nativeController.parent === built })
+        // The old root stays a child until the container's cross-fade ends, so the wait is on the end state the
+        // assertions below read, not on the new root arriving.
+        awaitObserved("the native root has replaced the hosting controller", timeout: 0.5, failsOnTimeout: false, until: {
+            coordinator.nativeController.parent === built && built.children.count == 1
+                && !(built.children.first is UIHostingController<AnyView>)
+        })
 
         XCTAssertTrue(coordinator.nativeController.parent === built)
         XCTAssertEqual(built.children.count, 1)
@@ -95,7 +99,11 @@ final class CoordinatorNavigationViewControllerTests: XCTestCase {
         let renderer = built.children.first
 
         coordinator.root(\.alternate, animation: .easeInOut)
-        pump()
+        // Inverted, with no sentinel: the claim is about this container's children, and no route on any host
+        // arrives after a SwiftUI-to-SwiftUI root change. The window is the old 0.5 s pause.
+        awaitNothingMoreObserved("the renderer is replaced or a second child appears", for: 0.5) {
+            built.children.first !== renderer || built.children.count != 1
+        }
 
         XCTAssertTrue(built.children.first === renderer,
             "SwiftUI root transitions stay in one renderer and one transaction tree")
@@ -107,15 +115,16 @@ final class CoordinatorNavigationViewControllerTests: XCTestCase {
         let hosting = UIHostingController(rootView: coordinator.view())
         let navigation = UINavigationController(rootViewController: hosting)
 
-        show(navigation)
+        show(navigation, until: { coordinator.host.base != nil })
 
         XCTAssertNotNil(coordinator.host.base)
         XCTAssertFalse(coordinator.host.base === hosting,
             "SwiftUI entry keeps a coordinator-local background anchor")
 
         coordinator.route(.push, to: Text("nested push"))
-        pump(until: { navigation.viewControllers.count == 2 })
-        pump()
+        awaitHostIdle(of: [coordinator.host], "the nested push has arrived", until: {
+            navigation.viewControllers.count == 2 && navigation.transitionCoordinator == nil
+        }, timeout: 0.5, failsOnTimeout: false)
         XCTAssertEqual(navigation.viewControllers.count, 2)
     }
 
@@ -127,7 +136,7 @@ final class CoordinatorNavigationViewControllerTests: XCTestCase {
             second.view()
         })
 
-        show(hosting)
+        show(hosting, until: { first.host.base != nil && second.host.base != nil })
 
         XCTAssertNotNil(first.host.base)
         XCTAssertNotNil(second.host.base)
@@ -142,7 +151,10 @@ final class CoordinatorNavigationViewControllerTests: XCTestCase {
 
         coordinator.root(\.native, animation: .linear(duration: 1))
         coordinator.root(\.alternate, animation: .linear(duration: 1))
-        pump()
+        // What the assertions read is the end state: the cross-fades are over once one child is left.
+        awaitObserved("the interrupted root transition has settled on one hosting child", timeout: 0.5, failsOnTimeout: false, until: {
+            built.children.count == 1 && built.children.first is UIHostingController<AnyView>
+        })
 
         XCTAssertEqual(built.children.count, 1,
             "an interrupted container transition must not leave either root attached")

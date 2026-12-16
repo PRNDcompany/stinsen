@@ -145,7 +145,8 @@ final class RouteLineSnapshotTests: XCTestCase {
 
         fixture.navigation.popViewController(animated: false)
         fixture.navigation.popViewController(animated: false)
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 3 })
+        // Popped from outside the host, which has no transition to announce it: asked at the end of every turn.
+        awaitObserved("the two screens have been popped", timeout: 3, failsOnTimeout: false, until: { fixture.navigation.viewControllers.count == 3 })
         coordinator.route(to: \.d, "D")
         settle(fixture, coordinator: coordinator, count: 4)
         XCTAssertEqual(coordinator.captureRouteLineSnapshot().steps.map(\.identifier),
@@ -200,7 +201,8 @@ final class RouteLineSnapshotTests: XCTestCase {
         externalCoordinator.route(to: \.a, "A")
         settle(externalFixture, coordinator: externalCoordinator, count: 2)
         externalFixture.navigation.pushViewController(UIViewController(), animated: false)
-        externalFixture.settle(until: { externalFixture.navigation.viewControllers.count == 3 })
+        // Pushed from outside the host, which has no transition to announce it: asked at the end of every turn.
+        awaitObserved("the outside push has arrived", timeout: 3, failsOnTimeout: false, until: { externalFixture.navigation.viewControllers.count == 3 })
         XCTAssertEqual(externalCoordinator.captureRouteLineSnapshot().steps.map(\.identifier),
                        ["a"])
     }
@@ -296,7 +298,9 @@ final class RouteLineSnapshotTests: XCTestCase {
         ])
         let data = try JSONEncoder().encode(snapshot)
         let task = Task { await coordinator.restoreRouteLineSnapshot(from: data) }
-        try? await Task.sleep(nanoseconds: 20_000_000)
+        // Nothing announces that the restore has started and parked itself on the missing anchor: it starts on
+        // the first suspension of this test, so a few yields let it run to its wait before the assertion.
+        for _ in 0..<5 { await Task.yield() }
         XCTAssertTrue(coordinator.stack.value.isEmpty)
 
         let fixture = HostFixture(coordinator: coordinator)
@@ -360,15 +364,14 @@ final class RouteLineSnapshotTests: XCTestCase {
         await waitForAppearance(sourceFixture.base)
         XCTAssertTrue(sourceFixture.base.didArrive)
         source.route(to: \.modal, "sheet")
-        await waitForArrival(source)
+        await waitForArrivalInBareHost(source)
         let sourceModal = source.stack.value.first?.viewController as? SnapshotObservedNavigationController
         XCTAssertTrue(sourceModal?.didArrive == true)
         source.route(to: \.pushed, "detail")
-        let sourceDeadline = Date().addingTimeInterval(3)
-        while sourceModal?.viewControllers.count != 2 && Date() < sourceDeadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        await waitForArrival(source)
+        await awaitObservedAsync("the pushed screen is in the modal navigation", timeout: 3, failsOnTimeout: false, until: {
+            sourceModal?.viewControllers.count == 2
+        })
+        await waitForArrivalInBareHost(source)
         let snapshot = source.captureRouteLineSnapshot()
         XCTAssertEqual(sourceModal?.viewControllers.count, 2)
         XCTAssertEqual(snapshot.steps.map(\.identifier),
@@ -389,25 +392,34 @@ final class RouteLineSnapshotTests: XCTestCase {
     }
 
     private func settle<T: NavigationCoordinatable>(_ fixture: HostFixture, coordinator: T, count: Int) {
-        fixture.settle(until: { fixture.navigation.viewControllers.count == count &&
-            !coordinator.host.hasActiveTransition &&
-            fixture.navigation.transitionCoordinator == nil &&
-            fixture.navigation.topViewController?.viewIfLoaded?.window != nil })
+        awaitHostIdle(of: [coordinator.host], "the screen count is \(count) and the push is over", until: {
+            fixture.navigation.viewControllers.count == count &&
+                fixture.navigation.transitionCoordinator == nil &&
+                fixture.navigation.topViewController?.viewIfLoaded?.window != nil
+        }, timeout: 3, failsOnTimeout: false)
         XCTAssertEqual(fixture.navigation.viewControllers.count, count)
     }
 
+    /// Suspends until the host has nothing in flight. Not failing on the ceiling: what the test asserts
+    /// afterwards says what was missing.
     private func waitForArrival<T: NavigationCoordinatable>(_ coordinator: T) async {
-        let deadline = Date().addingTimeInterval(3)
-        while coordinator.host.hasActiveTransition && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        await awaitHostIdleAsync(of: [coordinator.host], "the host has nothing in flight", timeout: 3, failsOnTimeout: false)
     }
 
+    /// For a modal over a bare XCTest host, whose present transition never finishes: the host is not idle
+    /// for UIKit's end of it, so it is asked directly whether it still holds a transition, once per turn.
+    private func waitForArrivalInBareHost<T: NavigationCoordinatable>(_ coordinator: T) async {
+        await awaitObservedAsync("the host holds no transition", timeout: 3, failsOnTimeout: false, until: {
+            !coordinator.host.hasActiveTransition
+        })
+    }
+
+    /// Suspends until the base's own `viewDidAppear` has run.
     private func waitForAppearance(_ base: SnapshotAppearingViewController) async {
-        let deadline = Date().addingTimeInterval(3)
-        while !base.didArrive && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        guard !base.didArrive else { return }
+        let appeared = XCTestExpectation(description: "the base appeared")
+        base.onArrive = { appeared.fulfill() }
+        await fulfillment(of: [appeared], timeout: 3)
     }
 }
 
@@ -581,10 +593,13 @@ private final class SnapshotObservedNavigationController: UINavigationController
 @MainActor
 private final class SnapshotAppearingViewController: UIViewController {
     var didArrive = false
+    /// Called from `viewDidAppear`, so a test waits on the appearance itself.
+    var onArrive: (() -> Void)?
 
     override func viewDidAppear(_ animated: Bool) {
         super.viewDidAppear(animated)
         didArrive = true
+        onArrive?()
     }
 }
 

@@ -8,7 +8,9 @@
 //  queue behind each other (c). The expectations were read off the code of the time
 //  (`NavigationHost.unwind`); a red test here is a place where the code and the words differ.
 //
-//  Waits are `settle(until:)` on the state the test is about. No fixed-time wait.
+//  Waits end on their event: the action the test hands the call (`awaitCallback`). "No further call comes" is
+//  a route sent behind the rest (`awaitSentinel`): once it has arrived, whatever the earlier calls set off has
+//  been handled, and the counts are read after it.
 //
 
 import SwiftUI
@@ -54,16 +56,20 @@ final class CompletionContractBoundaryTests: XCTestCase {
 
     // MARK: - Helpers
 
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 5) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+    /// A route behind everything already queued on `coordinator`. Once it has arrived, whatever the calls
+    /// before it set off has been handled, so a count read after it is final: "no further call comes"
+    /// without a window.
+    private func awaitSentinel(
+        on coordinator: TestNavigationCoordinator,
+        file: StaticString = #filePath,
+        line: UInt = #line
+    ) {
+        coordinator.route(.push(), to: Text("sentinel"), id: "sentinel")
+        guard let sentinel = coordinator.stack.value.last(where: { $0.route.name == "sentinel" }) else {
+            return XCTFail("the sentinel route was not recorded", file: file, line: line)
         }
-    }
-
-    /// Turns of the run loop with nothing timed, so a call that was going to come would have come.
-    private func drainTurns() {
-        for _ in 0..<5 { RunLoop.current.run(until: Date()) }
+        awaitArrival(of: sentinel.id, on: coordinator.host, "the sentinel route arrives after everything queued before it",
+                     file: file, line: line)
     }
 
     private func mounted() -> TestNavigationCoordinator {
@@ -91,18 +97,22 @@ final class CompletionContractBoundaryTests: XCTestCase {
     func testPopLast_emptyStack_noTransition_actionRunsAfterTheCallReturns() {
         let coordinator = mounted()
         var ran = 0
-        coordinator.popLast { ran += 1 }
-        XCTAssertEqual(ran, 0, "empty stack, nothing in flight: the action is not run inside the call")
-        drainTurns()
+        awaitCallback("the action of popLast on an empty stack runs") { fulfill in
+            coordinator.popLast { ran += 1; fulfill() }
+            XCTAssertEqual(ran, 0, "empty stack, nothing in flight: the action is not run inside the call")
+        }
+        awaitSentinel(on: coordinator)
         XCTAssertEqual(ran, 1)
     }
 
     func testPopToRoot_emptyStack_noTransition_actionRunsAfterTheCallReturns() {
         let coordinator = mounted()
         var ran = 0
-        coordinator.popToRoot { ran += 1 }
-        XCTAssertEqual(ran, 0, "empty stack, nothing in flight: the action is not run inside the call")
-        drainTurns()
+        awaitCallback("the action of popToRoot on an empty stack runs") { fulfill in
+            coordinator.popToRoot { ran += 1; fulfill() }
+            XCTAssertEqual(ran, 0, "empty stack, nothing in flight: the action is not run inside the call")
+        }
+        awaitSentinel(on: coordinator)
         XCTAssertEqual(ran, 1)
     }
 
@@ -112,9 +122,11 @@ final class CompletionContractBoundaryTests: XCTestCase {
         let coordinator = mounted()
         let child = TestNavigationCoordinator()
         var ran = 0
-        coordinator.dismissChild(coordinator: child) { ran += 1 }
-        XCTAssertEqual(ran, 0, "nothing to close: the action is not run inside the call")
-        drainTurns()
+        awaitCallback("the action of dismissChild with nothing to close runs") { fulfill in
+            coordinator.dismissChild(coordinator: child) { ran += 1; fulfill() }
+            XCTAssertEqual(ran, 0, "nothing to close: the action is not run inside the call")
+        }
+        awaitSentinel(on: coordinator)
         XCTAssertEqual(ran, 1)
     }
 
@@ -124,11 +136,12 @@ final class CompletionContractBoundaryTests: XCTestCase {
         let coordinator = mounted()
         coordinator.route(to: \.detailView)
         var ran = 0
-        coordinator.popLast { ran += 1 }
-        XCTAssertEqual(ran, 0, "a transition is in flight: the action is not run inside the call")
-        settle(until: { ran > 0 })
+        awaitCallback("the action of popLast behind the arriving screen runs") { fulfill in
+            coordinator.popLast { ran += 1; fulfill() }
+            XCTAssertEqual(ran, 0, "a transition is in flight: the action is not run inside the call")
+        }
         XCTAssertEqual(ran, 1)
-        drainTurns()
+        awaitSentinel(on: coordinator)
         XCTAssertEqual(ran, 1)
     }
 
@@ -136,11 +149,12 @@ final class CompletionContractBoundaryTests: XCTestCase {
         let coordinator = mounted()
         coordinator.route(to: \.detailView)
         var ran = 0
-        coordinator.popToRoot { ran += 1 }
-        XCTAssertEqual(ran, 0, "a transition is in flight: the action is not run inside the call")
-        settle(until: { ran > 0 })
+        awaitCallback("the action of popToRoot behind the arriving screen runs") { fulfill in
+            coordinator.popToRoot { ran += 1; fulfill() }
+            XCTAssertEqual(ran, 0, "a transition is in flight: the action is not run inside the call")
+        }
         XCTAssertEqual(ran, 1)
-        drainTurns()
+        awaitSentinel(on: coordinator)
         XCTAssertEqual(ran, 1)
     }
 
@@ -162,8 +176,9 @@ final class CompletionContractBoundaryTests: XCTestCase {
             return XCTFail("the route must give the child coordinator back")
         }
         var first = 0
-        concrete.dismissCoordinator { first += 1 }
-        settle(until: { first > 0 })
+        awaitCallback("the first close runs its action") { fulfill in
+            concrete.dismissCoordinator { first += 1; fulfill() }
+        }
         XCTAssertEqual(first, 1, "precondition: the first close ran its action once")
         misuse = []
 
@@ -171,7 +186,7 @@ final class CompletionContractBoundaryTests: XCTestCase {
         XCTAssertTrue(closureIsLetGo { probe in
             concrete.dismissCoordinator { second += 1; _ = probe }
         })
-        drainTurns()
+        awaitSentinel(on: coordinator)
         XCTAssertEqual(second, 0)
         XCTAssertEqual(first, 1, "the first close's action is not run again")
         XCTAssertEqual(misuse.count, 1, "the repeat is reported once")
@@ -183,7 +198,9 @@ final class CompletionContractBoundaryTests: XCTestCase {
         XCTAssertTrue(closureIsLetGo { probe in
             orphan.dismissCoordinator { ran += 1; _ = probe }
         })
-        drainTurns()
+        // Inverted: an orphan has no host and no parent, so there is no route to send behind the close and
+        // nothing to arrive. The window is the claim: the action does not come.
+        awaitNothingMoreObserved("the action of a close with nothing to close does not run", for: 0.2) { ran > 0 }
         XCTAssertEqual(ran, 0)
         XCTAssertEqual(misuse.count, 1, "closing what has no screen and no parent is reported once")
     }
@@ -195,10 +212,11 @@ final class CompletionContractBoundaryTests: XCTestCase {
         coordinator.route(to: \.detailView)
         coordinator.route(to: \.secondDetailView)
         var order: [Int] = []
-        coordinator.popLast { order.append(1) }
-        coordinator.popLast { order.append(2) }
-        settle(until: { order.count >= 2 })
-        drainTurns()
+        awaitCallback("both closes have run their actions") { fulfill in
+            coordinator.popLast { order.append(1) }
+            coordinator.popLast { order.append(2); fulfill() }
+        }
+        awaitSentinel(on: coordinator)
         XCTAssertEqual(order, [1, 2])
     }
 
@@ -207,10 +225,11 @@ final class CompletionContractBoundaryTests: XCTestCase {
         coordinator.route(to: \.detailView)
         coordinator.route(to: \.secondDetailView)
         var order: [Int] = []
-        coordinator.popLast { order.append(1) }
-        coordinator.popToRoot { order.append(2) }
-        settle(until: { order.count >= 2 })
-        drainTurns()
+        awaitCallback("both closes have run their actions") { fulfill in
+            coordinator.popLast { order.append(1) }
+            coordinator.popToRoot { order.append(2); fulfill() }
+        }
+        awaitSentinel(on: coordinator)
         XCTAssertEqual(order, [1, 2])
     }
 
@@ -222,8 +241,9 @@ final class CompletionContractBoundaryTests: XCTestCase {
         let coordinator = mounted()
         var order: [String] = []
         coordinator.route(to: \.detailView, onDismiss: { order.append("onDismiss") })
-        coordinator.popLast { order.append("action") }
-        settle(until: { order.contains("action") })
+        awaitCallback("the popLast action runs") { fulfill in
+            coordinator.popLast { order.append("action"); fulfill() }
+        }
         XCTAssertEqual(order, ["onDismiss", "action"])
     }
 }

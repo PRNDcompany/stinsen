@@ -27,20 +27,19 @@ final class RouteLineRestoreContextLeakTests: XCTestCase {
         }
 
         // Wait until the restore has opened its screen, then send another route to the same
-        // host while the restore is still waiting for that screen's arrival.
-        let deadline = Date().addingTimeInterval(3)
-        while restored.host.storedRecordIDs.isEmpty && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 1_000_000)
-        }
+        // host while the restore is still waiting for that screen's arrival. The host's own books are what
+        // say the screen is opened, and nothing announces a write to them: asked at the end of every turn.
+        // Not failing on the ceiling: `restoreWasInFlight` below says what was missing.
+        await awaitObservedAsync("the restore has opened its screen", timeout: 3, failsOnTimeout: false, until: {
+            !restored.host.storedRecordIDs.isEmpty
+        })
         let restoreWasInFlight = !restoreFinished
+        let otherPushed = LeakLog.expectEvent(withPrefix: "other:")
         restored.route(to: \.other, "other")
 
         let restoredCount = await task.value
         await waitForQuiet(restored)
-        let otherDeadline = Date().addingTimeInterval(3)
-        while !LeakLog.events.contains(where: { $0.hasPrefix("other:") }) && Date() < otherDeadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        await fulfillment(of: [otherPushed], timeout: 3)
 
         XCTAssertTrue(restoreWasInFlight, "the other route must be sent while the restore is waiting")
         XCTAssertEqual(restoredCount.opened, 1)
@@ -52,22 +51,37 @@ final class RouteLineRestoreContextLeakTests: XCTestCase {
     }
 
     private func waitForQuiet<T: NavigationCoordinatable>(_ coordinator: T) async {
-        let deadline = Date().addingTimeInterval(3)
-        while coordinator.host.hasActiveTransition && Date() < deadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
+        await awaitHostIdleAsync(of: [coordinator.host], "the host has nothing in flight", timeout: 3, failsOnTimeout: false)
     }
 }
 
 @MainActor
 private enum LeakLog {
     static var events: [String] = []
+    private static var awaited: [(prefix: String, expectation: XCTestExpectation)] = []
+
+    /// Fulfilled by the first event that starts with `prefix`, so a test waits on the push itself.
+    static func expectEvent(withPrefix prefix: String) -> XCTestExpectation {
+        let expectation = XCTestExpectation(description: "an event starting with \(prefix)")
+        if events.contains(where: { $0.hasPrefix(prefix) }) {
+            expectation.fulfill()
+        } else {
+            awaited.append((prefix, expectation))
+        }
+        return expectation
+    }
+
+    private static func record(_ event: String) {
+        events.append(event)
+        for waiting in awaited where event.hasPrefix(waiting.prefix) { waiting.expectation.fulfill() }
+        awaited.removeAll { event.hasPrefix($0.prefix) }
+    }
 
     static func presentation(_ name: String) -> AnyPresentationType {
         AnyPresentationType(
             make: { content, _ in UIHostingController(rootView: content) },
             push: { navigation, screen, context in
-                events.append("\(name):animated=\(context.animated):restoring=\(context.isRestoring)")
+                record("\(name):animated=\(context.animated):restoring=\(context.isRestoring)")
                 navigation.pushViewController(screen, animated: context.animated)
             },
             dismiss: { _ in }

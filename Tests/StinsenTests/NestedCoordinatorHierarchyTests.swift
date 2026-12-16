@@ -24,10 +24,6 @@ final class NestedCoordinatorHierarchyTests: XCTestCase {
         super.tearDown()
     }
 
-    private func pump(_ duration: TimeInterval = 0.6) {
-        RunLoop.current.run(until: Date().addingTimeInterval(duration))
-    }
-
     /// Reports the chain as types, so a failure says what was built rather than that a
     /// number was wrong.
     private func describe(_ navigation: UINavigationController) -> String {
@@ -41,19 +37,25 @@ final class NestedCoordinatorHierarchyTests: XCTestCase {
         window.rootViewController = navigation
         window.makeKeyAndVisible()
         window.layoutIfNeeded()
-        pump()
+        // The anchor is bound by the first render, which nothing announces: asked at the end of every turn.
+        // Not failing on the ceiling here or below: the assertion that follows says what was missing.
+        awaitObserved("the parent's anchor is bound by its render", timeout: 0.5, failsOnTimeout: false, until: { parent.host.base != nil })
 
         XCTAssertNotNil(parent.host.base, "the parent's anchor comes from its own render")
 
         let child = parent.route(.push, to: InnerCoordinator())
-        pump()
-
         let childCoordinator = child as InnerCoordinator
+        awaitHostIdle(of: [parent.host, childCoordinator.host], "the child has arrived and rendered its anchor", until: {
+            childCoordinator.host.base != nil
+        }, timeout: 0.5, failsOnTimeout: false)
+
         XCTAssertNotNil(childCoordinator.host.base,
             "the child gets an anchor of its own from its own render — hierarchy: \(describe(navigation))")
 
         childCoordinator.route(.push, to: Text("grandchild"))
-        pump()
+        awaitHostIdle(of: [parent.host, childCoordinator.host], "the grandchild has been pushed", until: {
+            navigation.viewControllers.count == 3 && navigation.transitionCoordinator == nil
+        }, timeout: 0.5, failsOnTimeout: false)
 
         print("STINSEN-HIERARCHY: \(describe(navigation))")
         print("STINSEN-PARENT-BASE: \(String(describing: parent.host.base.map { type(of: $0) }))")
