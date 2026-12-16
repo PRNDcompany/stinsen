@@ -27,6 +27,7 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     ///
     /// **Guaranteed**
     /// - `action` runs on the main actor, at most once per call.
+    /// - `action` runs after the call has returned.
     /// - A close that was accepted runs `action` once, after the closing transition has ended,
     ///   even if the transition is cancelled. `action` says the request is over, not that the
     ///   screen is gone.
@@ -51,8 +52,6 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     ///   unless the app set that parent.
     /// - A coordinator or host that is released before the transition ends: `action` does not
     ///   run today.
-    /// - Whether `action` runs before the call returns. It does when there is nothing to close
-    ///   and nothing is moving, and not when a transition is in flight; do not depend on either.
     ///
     /// How many times `action` runs, by call:
     ///
@@ -341,7 +340,8 @@ public extension NavigationCoordinatable {
         host.reconcile()
 
         guard !stack.value.isEmpty else {
-            action?() // Still call the action if provided
+            // Still call the action if provided, but not before this call returns.
+            if let action { DispatchQueue.main.async { action() } }
             return
         }
 

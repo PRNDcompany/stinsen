@@ -1369,8 +1369,9 @@ final class NavigationHost {
             // transition and for UIKit to finish it.
             if let completion, transitionToken != nil {
                 Self.afterTransitions(of: [self], then: completion)
-            } else {
-                completion?()
+            } else if let completion {
+                // Not before the call returns, whatever there is or is not to wait for.
+                DispatchQueue.main.async { completion() }
             }
             return
         }
@@ -1436,8 +1437,13 @@ final class NavigationHost {
             }
             if let completion, uikitBusy || running() != nil {
                 Self.afterSettles(watching: running, then: completion)
-            } else {
-                completion?()
+            } else if let completion {
+                // A turn later, not before the call returns. The retry below is asked again
+                // after it, since a route the completion records is not there to be seen yet.
+                DispatchQueue.main.async { [weak self] in
+                    completion()
+                    self?.retryIfUnobservedRouteIsPending(isObserved: isObserved)
+                }
             }
             wake(.unwindFinished)
             // Nothing here will be told when the screens that are left finish settling, and a
@@ -1445,12 +1451,7 @@ final class NavigationHost {
             // the screen it goes onto is often not in a window yet, which reads as "nowhere
             // to present" and is not retried. Nothing of ours is on that screen to wake the
             // queue, so ask again shortly. Bounded like every retry.
-            if !isObserved, routeRecords.contains(where: { $0.state == .pending }) {
-                #if DEBUG
-                retrySite = .unwindUnobserved
-                #endif
-                scheduleRetry()
-            }
+            retryIfUnobservedRouteIsPending(isObserved: isObserved)
             return
         }
 
@@ -1458,6 +1459,15 @@ final class NavigationHost {
         performTeardown(of: removed, downTo: target, animated: animated)
 
         release(recorded)
+    }
+
+    private func retryIfUnobservedRouteIsPending(isObserved: Bool) {
+        if !isObserved, routeRecords.contains(where: { $0.state == .pending }) {
+            #if DEBUG
+            retrySite = .unwindUnobserved
+            #endif
+            scheduleRetry()
+        }
     }
 
     /// Takes `removed` off UIKit once this host's transition is over, and runs `completion`

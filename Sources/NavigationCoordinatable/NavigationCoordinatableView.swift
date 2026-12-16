@@ -213,15 +213,17 @@ final class DismissProxy: ChildDismissable {
     }
 
     /// Runs `action` once the pop just asked of `navigationController` has finished: when the
-    /// transition that pop started completes (finished or cancelled), or at once when it started
-    /// none (not animated) or its coordinator will not take a completion.
+    /// transition that pop started completes (finished or cancelled), or a run loop turn later
+    /// when it started none (not animated) or its coordinator will not take a completion.
     private static func afterPop(of navigationController: UINavigationController, _ action: (() -> Void)?) {
-        guard let action, let transition = navigationController.transitionCoordinator else {
-            action?()
+        guard let action else { return }
+        // Never before the call returns: a pop that started no transition runs it a turn later.
+        guard let transition = navigationController.transitionCoordinator else {
+            DispatchQueue.main.async { action() }
             return
         }
         if !transition.animate(alongsideTransition: nil, completion: { _ in action() }) {
-            action()
+            DispatchQueue.main.async { action() }
         }
     }
 
