@@ -2,20 +2,19 @@
 //  R16ContainerCallbackTests.swift
 //  StinsenHostedTests
 //
-//  R1.6b measurement. NOT a contract test: it records, it does not pin.
+//  CONTRACT of a documented limit. If the host ever synthesises will/did callbacks for a route that
+//  is an app-made container (option B), THESE TESTS CHANGE.
 //
-//  Two questions for the diff `.local/r1/r1.6b/sources.diff` (no probe on a route that is an app-made
-//  container), asked on HEAD and again with the diff:
-//   1. Which public `CoordinatorLifecycleAware` callbacks does a modal route that is an app-made
-//      `UINavigationController` / `UITabBarController` get, how many of each, in what order, on the way
-//      up and on the way out?
-//   2. With `animated: false`, how long after the container arrived does the next modal route go up?
-//      (the give-up check is `transitionTimeout`, 3s)
+//  A route that is a container the app built (`UINavigationController`, `UITabBarController`) gets none
+//  of `screenWillAppear` / `screenDidAppear` / `screenWillDisappear` / `screenDidDisappear` for the
+//  container itself. It does get `onDismiss`, and `screenDidFailToAppear` when it never gets on screen.
+//  The screens inside the container are the app's to watch and are not counted here. The way round is to
+//  route the inner screen.
 //
-//  Only two things are asserted: no failure was reported, and the next route went up within `settle`'s 5s.
-//  Callback counts and times are only printed, one line each: `R16CONTAINER {json}`.
+//  Needs `.local/r1/r1.6b/sources2.diff` (no probe on an app-made container). On HEAD without it the
+//  navigation container reports four callbacks and the tab bar container one, so (a) is red there.
 //
-//  Waits are `settle(until:)` and `drainTurns()`. The elapsed time is a `Date` difference, for the record.
+//  Waits are `settle(until:)` and `drainTurns()`.
 //
 
 import XCTest
@@ -30,14 +29,12 @@ private final class R16cCoordinator: NavigationCoordinatable, CoordinatorLifecyc
 
     private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
 
-    /// Every app-facing callback, in order: its name, the class of its view controller, whether that is
-    /// the container route itself, and the seconds since the test started recording.
-    private(set) var seen: [(event: String, type: String, isContainer: Bool, at: TimeInterval)] = []
+    /// Every app-facing callback whose view controller is the container route itself, in order.
+    private(set) var containerEvents: [String] = []
     var container: UIViewController?
-    var origin = Date()
 
     private func record(_ event: String, _ viewController: UIViewController) {
-        seen.append((event, String(describing: type(of: viewController)), viewController === container, Date().timeIntervalSince(origin)))
+        if viewController === container { containerEvents.append(event) }
     }
 
     func screenWillAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {
@@ -64,7 +61,7 @@ private final class R16cCoordinator: NavigationCoordinatable, CoordinatorLifecyc
 }
 
 @MainActor
-final class R16ContainerCallbackTests: XCTestCase {
+final class R16ContainerRouteCallbackLimitContractTests: XCTestCase {
 
     private var window: UIWindow?
     private var hosts: [NavigationHost] = []
@@ -96,22 +93,32 @@ final class R16ContainerCallbackTests: XCTestCase {
         super.tearDown()
     }
 
-    // MARK: - Tests
+    // MARK: - Tests (documented limit: a container route gets no will/did of its own)
 
-    func testNavigationContainerModal_animatedTrue() {
-        measure(kind: "nav", animated: true) { UINavigationController(rootViewController: UIViewController()) }
+    func testNavigationContainerRoute_getsNoWillDidCallbacks_animatedTrue() {
+        assertNoWillDidButOnDismiss(animated: true) { UINavigationController(rootViewController: UIViewController()) }
     }
 
-    func testNavigationContainerModal_animatedFalse() {
-        measure(kind: "nav", animated: false) { UINavigationController(rootViewController: UIViewController()) }
+    func testNavigationContainerRoute_getsNoWillDidCallbacks_animatedFalse() {
+        assertNoWillDidButOnDismiss(animated: false) { UINavigationController(rootViewController: UIViewController()) }
     }
 
-    func testTabBarContainerModal_animatedTrue() {
-        measure(kind: "tab", animated: true, make: Self.makeTabBar)
+    func testTabBarContainerRoute_getsNoWillDidCallbacks_animatedTrue() {
+        assertNoWillDidButOnDismiss(animated: true, make: Self.makeTabBar)
     }
 
-    func testTabBarContainerModal_animatedFalse() {
-        measure(kind: "tab", animated: false, make: Self.makeTabBar)
+    func testTabBarContainerRoute_getsNoWillDidCallbacks_animatedFalse() {
+        assertNoWillDidButOnDismiss(animated: false, make: Self.makeTabBar)
+    }
+
+    /// A container route that never gets on screen: pushed where there is no navigation container to
+    /// push onto. It still gets `screenDidFailToAppear` and its `onDismiss`, and the route after it goes up.
+    func testNavigationContainerRoute_thatFailsToAppear_getsDidFailToAppearAndOnDismiss() {
+        assertFailureAndOnDismiss { UINavigationController(rootViewController: UIViewController()) }
+    }
+
+    func testTabBarContainerRoute_thatFailsToAppear_getsDidFailToAppearAndOnDismiss() {
+        assertFailureAndOnDismiss(make: Self.makeTabBar)
     }
 
     private static func makeTabBar() -> UIViewController {
@@ -120,78 +127,82 @@ final class R16ContainerCallbackTests: XCTestCase {
         return tabs
     }
 
-    // MARK: - Measurement
+    // MARK: - Contract
 
-    private func measure(kind: String, animated: Bool, make: () -> UIViewController, file: StaticString = #filePath, line: UInt = #line) {
-        let coordinator = R16cCoordinator()
+    private func makeHost(_ coordinator: R16cCoordinator) -> NavigationHost {
         let base = UIViewController()
         show(base)
         let host = coordinator.host
         DeferredMisuseReportLifetime.register(host)
         hosts.append(host)
         host.bind(base: base)
+        return host
+    }
 
+    private func assertNoWillDidButOnDismiss(animated: Bool, make: () -> UIViewController, file: StaticString = #filePath, line: UInt = #line) {
+        let coordinator = R16cCoordinator()
+        let host = makeHost(coordinator)
         let container = make()
         let next = UIViewController()
         coordinator.container = container
-        coordinator.origin = Date()
+        var containerDismissed = 0
 
         host.restorationContext = PresentationContext(animated: animated)
-        coordinator.route(.modal, to: container)
+        coordinator.route(.modal, to: container, onDismiss: { containerDismissed += 1 })
         host.restorationContext = nil
-
-        // The container is on screen: presented and in a window. Not asserted; a miss shows as null.
         settle(until: { container.presentingViewController != nil && container.viewIfLoaded?.window != nil })
-        let containerUpAt: Double? = container.presentingViewController != nil ? Date().timeIntervalSince(coordinator.origin) : nil
+        XCTAssertNotNil(container.presentingViewController, "precondition: the container route went up", file: file, line: line)
 
-        // Straight away, the next route, from the turn the container is seen up.
-        let askedAt = Date()
         host.restorationContext = PresentationContext(animated: animated)
         coordinator.route(.modal, to: next)
         host.restorationContext = nil
         settle(until: { next.presentingViewController != nil })
-        let nextUp = next.presentingViewController != nil
-        let nextAfter: Double? = nextUp ? Date().timeIntervalSince(askedAt) : nil
-        XCTAssertTrue(nextUp, "the next route went up within 5s (give-up check is 3s)", file: file, line: line)
+        XCTAssertNotNil(next.presentingViewController, "the next route went up", file: file, line: line)
 
         settle(until: { !host.hasActiveTransition }, timeout: 5)
         drainTurns()
-        let arrivalEvents = coordinator.seen.map { $0.event }.count
+        // (a) on the way up
+        XCTAssertEqual(coordinator.containerEvents, [], "(a) no will/did for the container route on the way up", file: file, line: line)
+        XCTAssertEqual(containerDismissed, 0, file: file, line: line)
 
-        // Close the container route (and the one over it) the way the app does.
-        let closeAt = Date()
         coordinator.popToRoot()
         settle(until: { container.presentingViewController == nil && container.view.window == nil && !host.hasActiveTransition })
         drainTurns()
-        let closedAfter: Double? = container.presentingViewController == nil ? Date().timeIntervalSince(closeAt) : nil
 
-        func round3(_ value: Double?) -> Any { value.map { (($0 * 1000).rounded()) / 1000 } ?? NSNull() }
-        let events: [[String: Any]] = coordinator.seen.map {
-            ["e": $0.event, "vc": $0.type, "container": $0.isContainer, "at": round3($0.at)]
-        }
-        let containerEvents = coordinator.seen.filter { $0.isContainer }.map { $0.event }
-        var counts: [String: Int] = [:]
-        containerEvents.forEach { counts[$0, default: 0] += 1 }
-        let record: [String: Any] = [
-            "kind": kind,
-            "animated": animated,
-            "containerUpAt": round3(containerUpAt),
-            "nextUp": nextUp,
-            "nextAfterSeconds": round3(nextAfter),
-            "closedAfterSeconds": round3(closedAfter),
-            "containerCounts": counts,
-            "containerOrder": containerEvents,
-            "eventsBeforeClose": arrivalEvents,
-            "events": events,
-            "failures": coordinator.failures.count,
-            "misuse": misuse.count,
-        ]
-        if let data = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
-           let text = String(data: data, encoding: .utf8) {
-            print("R16CONTAINER \(text)")
-        }
-
+        // (a) on the way out, (b)
+        XCTAssertEqual(coordinator.containerEvents, [], "(a) no will/did for the container route on the way out", file: file, line: line)
+        XCTAssertEqual(containerDismissed, 1, "(b) onDismiss ran once", file: file, line: line)
         XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)", file: file, line: line)
+    }
+
+    private func assertFailureAndOnDismiss(make: () -> UIViewController, file: StaticString = #filePath, line: UInt = #line) {
+        let coordinator = R16cCoordinator()
+        let host = makeHost(coordinator)
+        let container = make()
+        let next = UIViewController()
+        coordinator.container = container
+        var containerDismissed = 0
+
+        // The base screen is not in a navigation controller, so a push has nowhere to go.
+        host.restorationContext = PresentationContext(animated: false)
+        coordinator.route(.push, to: container, onDismiss: { containerDismissed += 1 })
+        host.restorationContext = nil
+        settle(until: { containerDismissed == 1 && !coordinator.failures.isEmpty })
+        drainTurns()
+
+        // (c)
+        XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer], "(c) screenDidFailToAppear is delivered", file: file, line: line)
+        // (b) for a route that never arrived
+        XCTAssertEqual(containerDismissed, 1, "onDismiss ran once", file: file, line: line)
+        // (a)
+        XCTAssertEqual(coordinator.containerEvents, [], "no will/did for a container route that never arrived", file: file, line: line)
+
+        host.restorationContext = PresentationContext(animated: false)
+        coordinator.route(.modal, to: next)
+        host.restorationContext = nil
+        settle(until: { next.presentingViewController != nil })
+        XCTAssertNotNil(next.presentingViewController, "the next route went up", file: file, line: line)
+        XCTAssertEqual(coordinator.failures.count, 1, "no further failure", file: file, line: line)
     }
 
     // MARK: - Helpers
