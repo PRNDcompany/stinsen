@@ -28,9 +28,15 @@ import UIKit
 @testable import Stinsen
 
 @MainActor
-private final class R1cCoordinator: NavigationCoordinatable {
+private final class R1cCoordinator: NavigationCoordinatable, CoordinatorLifecycleAware {
     let stack = NavigationStack<R1cCoordinator>(initial: \.main)
     @Root var main = makeMain
+
+    private(set) var failures: [(route: RouteKey, reason: ScreenPresentationFailure)] = []
+
+    func screenDidFailToAppear(_ route: RouteKey, reason: ScreenPresentationFailure) {
+        failures.append((route, reason))
+    }
 
     func makeMain() -> some View { Text("r1c") }
 }
