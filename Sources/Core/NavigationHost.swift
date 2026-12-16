@@ -1159,7 +1159,15 @@ final class NavigationHost {
     func unwind(keepingFirst count: Int, animated: Bool, completion: (() -> Void)? = nil) {
         let current = records
         guard count < current.count else {
-            completion?()
+            // Nothing left on the books to close, but a close of this host's own may still be
+            // coming off UIKit (a child's `dismissCoordinator` this host is carrying out). The
+            // books being empty is not the screens being gone, so the completion waits for that
+            // transition and for UIKit to finish it.
+            if let completion, transitionToken != nil {
+                Self.afterTransitions(of: [self], then: completion)
+            } else {
+                completion?()
+            }
             return
         }
         let keep = max(0, count)
@@ -1204,9 +1212,17 @@ final class NavigationHost {
             ScreenLifecycleAttachment.attached(to: $0, receiver: self) != nil
         } ?? false
         guard departing?.viewIfLoaded?.window != nil, isObserved else {
+            // Read before the teardown: a transition already running under these screens (a
+            // child's pop on the same navigation controller) is still running when the books
+            // are cleared, and "closed" is when UIKit has finished it, not when it was asked.
+            let uikitBusy = runningUIKitTransition != nil
             performTeardown(of: removed, downTo: target, animated: animated)
             release(recorded)
-            completion?()
+            if let completion, uikitBusy {
+                Self.afterUIKitSettles(of: [self], then: completion)
+            } else {
+                completion?()
+            }
             presentPendingRecords()
             // Nothing here will be told when the screens that are left finish settling, and a
             // route the completion recorded is waiting for exactly that: right after a pop
