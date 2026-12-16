@@ -686,6 +686,9 @@ final class TransitionQueueContractTests: XCTestCase {
 
         // The parent closes the child it opened. The child's container and its screen are in range.
         var stackAtCompletion: [UIViewController] = []
+        #if DEBUG
+        let watchdogBefore = NavigationHost.watchdogStats.values.reduce(0, +)
+        #endif
         log.add("close.call")
         shell.popLast {
             stackAtCompletion = navigation.viewControllers
@@ -722,6 +725,13 @@ final class TransitionQueueContractTests: XCTestCase {
             contract(!stackAtCompletion.contains { $0 === childContainer } && !stackAtCompletion.contains { $0 === screen },
                      "UIKit has finished removing the screens when the completion runs (stack then: \(titles(stackAtCompletion)))")
         }
+        // Same hole as the child dismiss during a child push: closing while the child's push is in flight, the child
+        // container's only disappear is `.covered` once, so the close completion has come from the 3 s watchdog.
+        // Time instead of UIKit's signal; red until fixed (DRI 2026-12-17).
+        #if DEBUG
+        contract(NavigationHost.watchdogStats.values.reduce(0, +) == watchdogBefore,
+                 "the close completes on UIKit's signal, not on the host's 3 s watchdog")
+        #endif
     }
 
     // MARK: - 7. An animated root switch between two SwiftUI roots
