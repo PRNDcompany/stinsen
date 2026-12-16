@@ -42,6 +42,7 @@
 		E1A1000000000000000000FC /* R1StatsObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000FB /* R1StatsObserver.swift */; };
 		E1A1000000000000000000FE /* R1InteractiveTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000FD /* R1InteractiveTransitionTests.swift */; };
 		E1A100000000000000000101 /* R1CompletionContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A100000000000000000100 /* R1CompletionContractTests.swift */; };
+		E1A1000000000000000001F1 /* R1DoubleCloseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000001F0 /* R1DoubleCloseTests.swift */; };
 		D7162C74D961B4D0EC7B9706 /* EmbeddingDemos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */; };
 		DF7DEFE289EA12122F126469 /* RevoltUISystemBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F9B2CE5B980E3490ED986CD /* RevoltUISystemBoundaryTests.swift */; };
 		EB24976426C9192200A4C2D4 /* Stinsen in Frameworks */ = {isa = PBXBuildFile; productRef = EB24976326C9192200A4C2D4 /* Stinsen */; };
@@ -308,6 +309,7 @@
 		E1A1000000000000000000FB /* R1StatsObserver.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1StatsObserver.swift; sourceTree = "<group>"; };
 		E1A1000000000000000000FD /* R1InteractiveTransitionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1InteractiveTransitionTests.swift; sourceTree = "<group>"; };
 		E1A100000000000000000100 /* R1CompletionContractTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1CompletionContractTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000001F0 /* R1DoubleCloseTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1DoubleCloseTests.swift; sourceTree = "<group>"; };
 		98119509A87612CF4D3DFD97 /* AnyPresentationType+Animator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Animator.swift"; sourceTree = "<group>"; };
 		9B1771D1DA9C63AF46DF68ED /* AnyPresentationType+Push.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Push.swift"; sourceTree = "<group>"; };
 		9B1A8AD16D656EFF9D5132F0 /* Doubles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Doubles.swift; sourceTree = "<group>"; };
@@ -511,6 +513,7 @@
 				E1A1000000000000000000FB /* R1StatsObserver.swift */,
 				E1A1000000000000000000FD /* R1InteractiveTransitionTests.swift */,
 				E1A100000000000000000100 /* R1CompletionContractTests.swift */,
+				E1A1000000000000000001F0 /* R1DoubleCloseTests.swift */,
 			);
 			name = HostedTests;
 			path = HostedTests;
@@ -1162,6 +1165,7 @@
 				E1A1000000000000000000FC /* R1StatsObserver.swift in Sources */,
 				E1A1000000000000000000FE /* R1InteractiveTransitionTests.swift in Sources */,
 				E1A100000000000000000101 /* R1CompletionContractTests.swift in Sources */,
+				E1A1000000000000000001F1 /* R1DoubleCloseTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
