@@ -352,6 +352,7 @@ final class NavigationHost {
             guard let viewController = record.viewController,
                   viewController.isAttachedToHierarchy,
                   !viewController.isBeingDismissed,
+                  !ScreenLifecycleAttachment.isAppContainer(viewController),
                   ScreenLifecycleAttachment.attached(to: viewController, receiver: self) == nil else { continue }
 
             #if DEBUG

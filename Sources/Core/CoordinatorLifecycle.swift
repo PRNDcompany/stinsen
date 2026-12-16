@@ -74,6 +74,13 @@ public enum ScreenPresentationFailure: Hashable, Sendable {
 /// forwarding off — reports nothing at all, and neither does one whose view controller is
 /// released before UIKit gets round to telling us.
 ///
+/// A route that is a container the app built — a `UINavigationController`,
+/// `UITabBarController`, `UISplitViewController` or `UIPageViewController` passed to
+/// `route(_:to:)` — gets none of the four appearance callbacks for the container itself.
+/// Its `onDismiss` runs and `screenDidFailToAppear` is delivered as for any route. The
+/// screens inside it are the app's to watch; if you need callbacks for one of them, make
+/// that screen the route.
+///
 /// `route(_:to:onDismiss:)` is the commitment. Its closure runs exactly once, whichever
 /// path removed the screen, because the coordinator runs it itself when it drops the
 /// record rather than waiting to be told. Use `onDismiss` for work that has to happen and
@@ -175,7 +182,22 @@ enum ScreenLifecycleAttachment {
                 receiver: receiver
             )
         }
+        guard !isAppContainer(viewController) else { return nil }
         return ScreenProbe.attach(to: viewController, route: route, receiver: receiver)
+    }
+
+    /// A container the app built and gave us as a route: its children are the app's.
+    ///
+    /// A probe is a child, and a navigation controller or tab bar controller shows its
+    /// children as screens, so the probe would turn up in the app's own stack or tab list.
+    /// Such a container is not observed; the screens inside it are the app's to watch.
+    /// A library screen reports itself and never reaches a probe, so it is not asked.
+    static func isAppContainer(_ viewController: UIViewController) -> Bool {
+        guard !(viewController is any ScreenLifecycleReporting) else { return false }
+        return viewController is UINavigationController
+            || viewController is UITabBarController
+            || viewController is UISplitViewController
+            || viewController is UIPageViewController
     }
 }
 
