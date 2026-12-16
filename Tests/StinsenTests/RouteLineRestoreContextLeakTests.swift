@@ -17,8 +17,11 @@ final class RouteLineRestoreContextLeakTests: XCTestCase {
         let data = try JSONEncoder().encode(source.captureRouteLineSnapshot())
 
         LeakLog.events = []
+        LeakLog.holdsSavedPush = true
+        defer { LeakLog.holdsSavedPush = false }
         let restored = LeakCoordinator()
         let fixture = HostFixture(coordinator: restored)
+        let held = LeakLog.expectSavedPushHeld()
         var restoreFinished = false
         let task = Task { () -> RouteLineOpenOutcome in
             let count = await restored.restoreRouteLineSnapshot(from: data)
@@ -26,16 +29,16 @@ final class RouteLineRestoreContextLeakTests: XCTestCase {
             return count
         }
 
-        // Wait until the restore has opened its screen, then send another route to the same
-        // host while the restore is still waiting for that screen's arrival. The host's own books are what
-        // say the screen is opened, and nothing announces a write to them: asked at the end of every turn.
-        // Not failing on the ceiling: `restoreWasInFlight` below says what was missing.
-        await awaitObservedAsync("the restore has opened its screen", timeout: 3, failsOnTimeout: false, until: {
-            !restored.host.storedRecordIDs.isEmpty
-        })
+        // Wait until the restore has handed its screen to the presentation, then send another route to the
+        // same host while the restore is still waiting for that screen's arrival. The saved screen's push is
+        // held by the presentation (test-owned) until the other route has been sent, so the restore cannot
+        // arrive in between: the window is open for as long as the test keeps it open, and no turn of the run
+        // loop can close it. A turn-end observer was too coarse for it, the whole restore fitting in one turn.
+        await fulfillment(of: [held], timeout: 3)
         let restoreWasInFlight = !restoreFinished
         let otherPushed = LeakLog.expectEvent(withPrefix: "other:")
         restored.route(to: \.other, "other")
+        LeakLog.releaseSavedPush()
 
         let restoredCount = await task.value
         await waitForQuiet(restored)
@@ -58,6 +61,24 @@ final class RouteLineRestoreContextLeakTests: XCTestCase {
 @MainActor
 private enum LeakLog {
     static var events: [String] = []
+    /// While set, the "saved" presentation does not push until `releaseSavedPush()`, so a test can act while
+    /// the restore waits for that screen's arrival.
+    static var holdsSavedPush = false
+    private static var heldPush: (() -> Void)?
+    private static var heldSignal: XCTestExpectation?
+
+    static func expectSavedPushHeld() -> XCTestExpectation {
+        let expectation = XCTestExpectation(description: "the saved screen's push is held")
+        heldSignal = expectation
+        return expectation
+    }
+
+    static func releaseSavedPush() {
+        let push = heldPush
+        heldPush = nil
+        push?()
+    }
+
     private static var awaited: [(prefix: String, expectation: XCTestExpectation)] = []
 
     /// Fulfilled by the first event that starts with `prefix`, so a test waits on the push itself.
@@ -81,8 +102,16 @@ private enum LeakLog {
         AnyPresentationType(
             make: { content, _ in UIHostingController(rootView: content) },
             push: { navigation, screen, context in
-                record("\(name):animated=\(context.animated):restoring=\(context.isRestoring)")
-                navigation.pushViewController(screen, animated: context.animated)
+                let push = {
+                    record("\(name):animated=\(context.animated):restoring=\(context.isRestoring)")
+                    navigation.pushViewController(screen, animated: context.animated)
+                }
+                if name == "saved", holdsSavedPush {
+                    heldPush = push
+                    heldSignal?.fulfill()
+                } else {
+                    push()
+                }
             },
             dismiss: { _ in }
         )
