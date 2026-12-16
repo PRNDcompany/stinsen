@@ -1506,6 +1506,21 @@ final class NavigationHost {
         beginTransition(endingWhen: departing, completion: finish)
         performTeardown(of: removed, downTo: target, animated: animated)
 
+        // A UIKit transition under the close (the push of a screen of a child, say) already used up the
+        // container's one `.covered` disappear, so no `viewDidDisappear` is left to end the queue. When
+        // UIKit is done, end it if the screen is really gone; a coordinator that was only the push's
+        // is waited out again by `afterSettles`. A screen still up when no UIKit transition is left has not
+        // left at all, so there is no later signal to wait for: that case is the watchdog's.
+        if let departing, runningCloseTransition(departing: departing, target: target) != nil {
+            Self.afterSettles(
+                watching: { [weak self] in self?.runningCloseTransition(departing: departing, target: target) },
+                then: { [weak self] in
+                    guard departing.parent == nil, departing.presentingViewController == nil else { return }
+                    self?.endTransitionOnDeparture(of: departing)
+                }
+            )
+        }
+
         release(recorded)
     }
 
