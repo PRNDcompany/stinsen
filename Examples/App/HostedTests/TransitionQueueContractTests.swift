@@ -47,13 +47,23 @@ import UIKit
 
 // MARK: - Waits
 
+/// A route that has not been presented yet (`.pending`, waiting behind a transition) has no `viewController` on its
+/// record; the screen it will present is the one it was given.
+private extension RouteRecord {
+    func carries(_ screen: UIViewController) -> Bool {
+        if viewController === screen { return true }
+        if case .viewController(let given) = content { return given === screen }
+        return false
+    }
+}
+
 @MainActor
 private extension XCTestCase {
     /// The arrival of the route that put `screen` on the host's books; the wait is the host's own.
     @discardableResult
     func awaitScreenArrival(_ screen: UIViewController, on host: NavigationHost, _ what: String,
                             timeout: TimeInterval = 5, file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        guard let id = host.records.first(where: { $0.viewController === screen })?.id else {
+        guard let id = host.records.first(where: { $0.carries(screen) })?.id else {
             XCTFail("the screen is not on the host's books: \(what)", file: file, line: line)
             return false
         }
@@ -592,11 +602,15 @@ final class TransitionQueueContractTests: XCTestCase {
             shell.root(\.incoming, animation: .easeInOut)
             log.add("root.returned")
 
-            awaitHostIdle(of: [shell.host], "x has appeared and gone, the outgoing root is released and UIKit is still", until: {
-                weakOutgoing == nil
-                    && log.count("x.viewDidAppear") >= 1
+            // Not `weakOutgoing == nil`: inside this pool an object UIKit autoreleased while the switch ran cannot be
+            // gone yet, so the release is read after the pool (below). What ends this wait is the switch being over:
+            // x came and went, UIKit is still, and the shell shows the incoming root.
+            awaitHostIdle(of: [shell.host], "x has appeared and gone, the shell shows the incoming root and UIKit is still", until: {
+                log.count("x.viewDidAppear") >= 1
                     && log.count("x.viewDidDisappear") >= 1
                     && navigation.transitionCoordinator == nil
+                    && shellContainer.children.count == 1
+                    && !(shellContainer.children[0] is CoordinatorNavigationViewController<FlowCoordinator>)
             }, timeout: 3)
 
             // The stack is asserted before the sentinel, which puts a screen of its own on it; the counts after it.

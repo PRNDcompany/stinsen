@@ -23,13 +23,23 @@ import SwiftUI
 import UIKit
 @testable import Stinsen
 
+/// A route that has not been presented yet (`.pending`, waiting behind a transition) has no `viewController` on its
+/// record; the screen it will present is the one it was given.
+private extension RouteRecord {
+    func carries(_ screen: UIViewController) -> Bool {
+        if viewController === screen { return true }
+        if case .viewController(let given) = content { return given === screen }
+        return false
+    }
+}
+
 @MainActor
 private extension XCTestCase {
     /// The arrival of the route that put `screen` on the host's books; the wait is the host's own.
     @discardableResult
     func awaitScreenArrival(_ screen: UIViewController, on host: NavigationHost, _ what: String,
                             file: StaticString = #filePath, line: UInt = #line) -> Bool {
-        guard let id = host.records.first(where: { $0.viewController === screen })?.id else {
+        guard let id = host.records.first(where: { $0.carries(screen) })?.id else {
             XCTFail("the screen is not on the host's books: \(what)", file: file, line: line)
             return false
         }

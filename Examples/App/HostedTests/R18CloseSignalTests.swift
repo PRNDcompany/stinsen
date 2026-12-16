@@ -21,6 +21,16 @@ import SwiftUI
 import UIKit
 @testable import Stinsen
 
+/// A route that has not been presented yet (`.pending`, waiting behind a transition) has no `viewController` on its
+/// record; the screen it will present is the one it was given.
+private extension RouteRecord {
+    func carries(_ screen: UIViewController) -> Bool {
+        if viewController === screen { return true }
+        if case .viewController(let given) = content { return given === screen }
+        return false
+    }
+}
+
 @MainActor
 private final class R18Coordinator: NavigationCoordinatable, CoordinatorLifecycleAware {
     let stack = NavigationStack<R18Coordinator>(initial: \.main)
@@ -115,7 +125,7 @@ final class R18CloseSignalTests: XCTestCase {
         // close had queued is still to come, so the counts below are read after everything ahead of it ran.
         let sentinel = UIViewController()
         coordinator.route(.push, to: sentinel, id: "sentinel")
-        guard let sentinelID = host.records.first(where: { $0.viewController === sentinel })?.id else {
+        guard let sentinelID = host.records.first(where: { $0.carries(sentinel) })?.id else {
             XCTFail("the sentinel is not on the host's books")
             return
         }
