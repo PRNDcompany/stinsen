@@ -96,18 +96,6 @@ struct ClosurePresentation<ViewController: UIViewController>: ContextualPresenta
         }
     }
 
-    func makePresented<T: NavigationCoordinatable>(content: StackItemContent, nextId: Int, coordinator: T) -> ViewControllerPresented? {
-        // The content is turned into a view controller as it is. It used to be wrapped in
-        // another `NavigationCoordinatableView` carrying `nextId`, whose only job was to
-        // introspect its way to a view controller so *the next* level could be presented
-        // from it. `NavigationHost` owns every level now, so there is nothing left for
-        // the wrapper to do — and `nextId` names a position that no longer exists.
-        ViewControllerPresented(
-            viewController: content.makeViewController(using: AnyPresentationType(self)),
-            presentationType: self
-        )
-    }
-
     func makeViewController<Content>(content: Content) -> UIViewController where Content : View {
         weak var dismissViewController: UIViewController?
         let viewController = makeUIViewController(AnyView(content), {

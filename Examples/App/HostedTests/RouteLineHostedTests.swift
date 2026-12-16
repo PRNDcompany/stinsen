@@ -217,10 +217,6 @@ private final class LegacyDismissPresentation: PresentationType {
         self.onDismiss = onDismiss
     }
 
-    func makePresented<T: NavigationCoordinatable>(
-        content: StackItemContent, nextId: Int, coordinator: T
-    ) -> ViewControllerPresented? { nil }
-
     func makeViewController<Content: View>(content: Content) -> UIViewController {
         UIHostingController(rootView: content)
     }

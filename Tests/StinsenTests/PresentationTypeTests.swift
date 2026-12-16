@@ -82,23 +82,6 @@ final class PresentationTypeTests: XCTestCase {
         XCTAssertNotNil(vc)
     }
 
-    // MARK: - 6.6: ViewControllerPresented uses PresentationType
-
-    func testViewControllerPresentedUsesPresentationType() {
-        let pt = TestDirectPresentationType()
-        let vc = UIViewController()
-
-        // Should accept PresentationType directly, not just UIKitPresentationType
-        let presented = ViewControllerPresented(
-            viewController: vc,
-            presentationType: pt
-        )
-
-        XCTAssertNotNil(presented.viewController)
-        presented.dismiss()
-        XCTAssertTrue(pt.dismissedCalled)
-    }
-
     // MARK: - Default dismiss on 2-argument UIKitPresentation(make:present:)
 
     /// Depth-1 pushed screen (`viewControllers.count == 2`) should pop via
@@ -172,14 +155,6 @@ private class TestDirectPresentationType: PresentationType {
     var makeViewControllerCalled = false
     var presentedCalled = false
     var dismissedCalled = false
-
-    func makePresented<T: NavigationCoordinatable>(
-        content: StackItemContent,
-        nextId: Int,
-        coordinator: T
-    ) -> ViewControllerPresented? {
-        return nil
-    }
 
     func makeViewController<Content: View>(content: Content) -> UIViewController {
         makeViewControllerCalled = true

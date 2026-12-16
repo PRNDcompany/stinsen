@@ -86,16 +86,6 @@ public extension CoordinatorStack {
     var currentRoute: Int {
         host.currentRecord()?.keyPath ?? -1
     }
-
-    /**
-    Checks if a particular KeyPath is in a stack
-     - Parameter keyPathHash:The hash of the keyPath
-     - Returns: Boolean indiacting whether the route is in the stack
-     */
-    @available(*, deprecated, message: "Use isInStack(_ keyPath: AnyKeyPath) — hashes can collide")
-    func isInStack(_ keyPathHash: Int) -> Bool {
-        host.liveRecords().contains { $0.keyPath == keyPathHash }
-    }
 }
 
 /// What a route produced, carried through the stack without being erased.

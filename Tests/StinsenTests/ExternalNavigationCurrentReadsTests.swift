@@ -91,7 +91,6 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
         pushStranger()
 
         XCTAssertTrue(coordinator.stack.isInStack(\TestNavigationCoordinator.detailView))
-        XCTAssertTrue(coordinator.stack.isInStack((\TestNavigationCoordinator.detailView).hashValue))
         XCTAssertFalse(coordinator.stack.isInStack(\TestNavigationCoordinator.secondDetailView))
     }
 

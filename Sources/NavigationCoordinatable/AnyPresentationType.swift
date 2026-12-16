@@ -98,10 +98,6 @@ public struct AnyPresentationType: PresentationType {
         self.presentationType = presentationType
     }
 
-    public func makePresented<T>(content: StackItemContent, nextId: Int, coordinator: T) -> ViewControllerPresented? where T: NavigationCoordinatable {
-        presentationType.makePresented(content: content, nextId: nextId, coordinator: coordinator)
-    }
-
     public func makeViewController<Content: View>(content: Content) -> UIViewController {
         presentationType.makeViewController(content: content)
     }
@@ -144,7 +140,7 @@ public struct AnyPresentationType: PresentationType {
 
 extension AnyPresentationType {
     /// Create an AnyPresentationType directly with closures.
-    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
+    // TODO(R62): 3.x 동안 남김, 4.0에서 제거.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
@@ -155,7 +151,7 @@ extension AnyPresentationType {
     }
 
     /// Create an AnyPresentationType with closures (default dismiss behavior).
-    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
+    // TODO(R62): 3.x 동안 남김, 4.0에서 제거.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,

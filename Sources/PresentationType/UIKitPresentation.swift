@@ -9,7 +9,7 @@ import SwiftUI
 
 
 
-// TODO(R62): 공용 lib의 UIKitPresentation 직접 호출 11곳이 AnyPresentationType으로 옮겨 가고, 모든 앱이 이 어댑터가 들어간 Stinsen 버전 이상이면 이 파일을 지운다.
+// TODO(R62): 3.x 동안 남김, 4.0에서 제거.
 public struct UIKitPresentation<ViewController: UIViewController>: ContextualPresentationType {
 
 
@@ -82,10 +82,6 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
                 kind: PresentationKind = .custom) {
         self.presentation = ClosurePresentation(make: makeUIViewController, present: presentHandler, kind: kind)
         self.kind = kind
-    }
-
-    public func makePresented<T: NavigationCoordinatable>(content: StackItemContent, nextId: Int, coordinator: T) -> ViewControllerPresented? {
-        presentation.makePresented(content: content, nextId: nextId, coordinator: coordinator)
     }
 
     public func makeViewController<Content>(content: Content) -> UIViewController where Content : View {
