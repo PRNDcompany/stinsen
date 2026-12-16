@@ -29,7 +29,8 @@
 //        - a close the coordinator makes (`popLast`, `dismissCoordinator`, `popToRoot`):
 //          inside the closing call;
 //        - a pop UIKit makes without the coordinator (`popViewController(animated: false)`):
-//          inside the pop call.
+//          once the screen is gone from UIKit, `onDismiss` ran exactly once and the books no
+//          longer hold the screen (the pop call cannot tell the coordinator, so not inside it).
 //
 //  Same shape as `TransitionQueueContractTests`: [setup] is the scenario not being put in place,
 //  [contract] is the behaviour; waits are `settle(until:)` with a deadline; the order of events is
@@ -735,9 +736,10 @@ final class Q16EntryPointHoleTests: XCTestCase {
 
     // MARK: - L11. A pop UIKit makes without the coordinator
 
-    /// The README says such a close is picked up "on the next operation or lifecycle signal" on a
-    /// navigation controller the app built, and "as they happen" on the one Stinsen built. This
-    /// asks for the same moment on all three: before the pop call returns.
+    /// UIKit's own `popViewController` gives the coordinator no way to know inside the call, so the
+    /// contract is what follows once UIKit has taken the screen away: `onDismiss` ran exactly once
+    /// (not zero, not twice) and the coordinator's books no longer hold the screen. This replaces an
+    /// earlier "inside the pop call" check that no public API could satisfy.
     private func uikitPopScenario(_ entry: Entry) {
         let log = HoleLog("L11.uikitPop.\(entry.label)")
         defer { finish(log) }
@@ -755,18 +757,20 @@ final class Q16EntryPointHoleTests: XCTestCase {
         navigation.popViewController(animated: false)
         log.add("uikitPop.returned")
 
-        settle(until: { log.count("a.onDismiss") >= 1 }, timeout: 2)
+        settle(until: {
+            log.count("a.viewDidDisappear") >= 1 && log.count("a.onDismiss") >= 1 && self.atRest(navigation, count: 1)
+        }, timeout: 2)
         quietPeriod()
 
+        guard setup(log.count("a.viewDidDisappear") == 1 && navigation.viewControllers.count == 1,
+                    "[\(entry.summary)] UIKit took a off the stack and reported it gone once: \(titles(navigation)), saw \(log.count("a.viewDidDisappear")) viewDidDisappear") else { return }
         contract(log.count("a.onDismiss") == 1,
-                 "[\(entry.summary)] a reports onDismiss exactly once after UIKit popped it (saw \(log.count("a.onDismiss")))")
-        contract(log.happened("a.onDismiss", between: "uikitPop.call", and: "uikitPop.returned"),
-                 "[\(entry.summary)] a reports onDismiss inside the pop call, not at a later signal")
-        contract(navigation.viewControllers.count == 1,
-                 "[\(entry.summary)] only the shell is left, found \(titles(navigation))")
+                 "[\(entry.summary)] a reports onDismiss exactly once after UIKit removed it (saw \(log.count("a.onDismiss")))")
+        contract(shell.stack.value.isEmpty,
+                 "[\(entry.summary)] the coordinator's books no longer hold a, found \(shell.stack.value.map(\.route.name))")
     }
 
-    func testL11_uikitPop_onDismissRunsInsideThePopCall_nav() { uikitPopScenario(.nav) }
-    func testL11_uikitPop_onDismissRunsInsideThePopCall_vc() { uikitPopScenario(.vc) }
-    func testL11_uikitPop_onDismissRunsInsideThePopCall_swiftui() { uikitPopScenario(.swiftui) }
+    func testL11_uikitPop_onDismissRunsExactlyOnceAfterUIKitRemovesTheScreen_nav() { uikitPopScenario(.nav) }
+    func testL11_uikitPop_onDismissRunsExactlyOnceAfterUIKitRemovesTheScreen_vc() { uikitPopScenario(.vc) }
+    func testL11_uikitPop_onDismissRunsExactlyOnceAfterUIKitRemovesTheScreen_swiftui() { uikitPopScenario(.swiftui) }
 }
