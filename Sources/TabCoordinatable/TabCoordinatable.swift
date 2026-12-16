@@ -58,7 +58,21 @@ extension TabCoordinatable {
 @MainActor
 public extension TabCoordinatable {
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)?) {
-        fatalError("Not implemented")
+        // A tab cannot be closed by what it shows: nothing is closed and `action` does not run.
+        // `dismissCoordinator` marked the child as asked to close before handing it up, and
+        // nothing will close it, so the mark is taken back or a second call would be reported
+        // as "already closed".
+        if let navigation = coordinator as? any NavigationCoordinatable {
+            Self.clearDismissalRequest(of: navigation)
+        }
+        PresentationMisuse.report("""
+            Stinsen: \(type(of: coordinator)) asked \(type(of: self)) to dismiss it, but a tab \
+            coordinator cannot close the screens it shows. Nothing was closed.
+            """)
+    }
+
+    private static func clearDismissalRequest<C: NavigationCoordinatable>(of coordinator: C) {
+        coordinator.stack.dismissalRequested = false
     }
 
     var parent: ChildDismissable? {

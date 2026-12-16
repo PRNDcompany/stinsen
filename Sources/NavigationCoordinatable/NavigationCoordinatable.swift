@@ -20,10 +20,57 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
      */
     func customize(_ view: AnyView) -> CustomizeViewType
     
+    /// Closes this coordinator, through whoever presented it.
+    ///
+    /// This is where the completion contract of every close is written down: `action` here, and
+    /// on `popLast(_:)`, `popTo(id:_:)`, `popToRoot(_:)` and `ChildDismissable.dismissChild`.
+    ///
+    /// **Guaranteed**
+    /// - `action` runs on the main actor, at most once per call.
+    /// - A close that was accepted runs `action` once, after the closing transition has ended,
+    ///   even if the transition is cancelled. `action` says the request is over, not that the
+    ///   screen is gone.
+    /// - The `onDismiss` closures of the screens that were closed run before `action`.
+    /// - `action` is not run when `popTo(id:_:)` returns `false`, nor on a second call to a
+    ///   coordinator that is already closed or already closing. Only the first call's `action`
+    ///   runs.
+    ///
+    /// **Approximate (may change)**
+    /// - When "ended" is: on the SwiftUI dismiss path, `action` runs a run loop turn after the
+    ///   dismissal was asked for, and after the UIKit transition under this coordinator, if one
+    ///   is running; and a transition that takes longer than the library's time limit is cut off
+    ///   and `action` runs then.
+    ///
+    /// **Unspecified (do not rely on it)**
+    /// - Misuse: closing a coordinator that is not one of its parent's screens, or one that has
+    ///   neither a screen to close nor a parent. DEBUG stops and release logs; whether `action`
+    ///   runs is whatever the code does today.
+    /// - Closing a child of a `TabCoordinatable`: nothing is closed and `action` does not run
+    ///   today, and that may change.
+    /// - A coordinator or host that is released before the transition ends: `action` does not
+    ///   run today.
+    /// - Whether `action` runs before the call returns. It does when there is nothing to close
+    ///   and nothing is moving, and not when a transition is in flight; do not depend on either.
+    ///
+    /// How many times `action` runs, by call:
+    ///
+    /// | call                                | something to close | nothing to close   | called again, already closed |
+    /// |-------------------------------------|--------------------|--------------------|------------------------------|
+    /// | `popLast`, `popToRoot`              | once               | once               | not applicable               |
+    /// | `popTo(id:)`                        | once               | never (`false`)    | never (`false`)              |
+    /// | `dismissCoordinator`, has a parent  | once               | unspecified        | never                        |
+    /// | `dismissCoordinator`, no parent     | once               | never, unspecified | never                        |
+    ///
+    /// - Note: The end of a transition is the completion of UIKit's `transitionCoordinator`, which
+    ///   UIKit also calls when the transition is cancelled, for example when the app's navigation
+    ///   delegate returns an interaction controller for a programmatic pop. The library's time
+    ///   limit for a transition that reports nothing is 3 seconds.
     func dismissCoordinator(_ action: (() -> ())?)
     
     /**
      Clears the stack.
+
+     `action` follows the completion contract written on `dismissCoordinator(_:)`.
      */
     @discardableResult func popToRoot(_ action: (() -> ())?) -> Self
 
@@ -356,7 +403,7 @@ public extension NavigationCoordinatable {
         self.stack.root = NavigationRoot(item: item, transition: transition ?? .identity)
     }
     
-    /// Closes the topmost screen.
+    /// Closes the topmost screen. `action` follows the completion contract on `dismissCoordinator(_:)`.
     func popLast(_ action: (() -> ())? = nil) {
         host.reconcile()
         host.unwind(keepingFirst: stack.value.count - 1, animated: true, completion: action)
@@ -370,6 +417,9 @@ public extension NavigationCoordinatable {
     /// When a name appears more than once this rewinds to the **nearest** one, which is
     /// what "go back to the list" means when you have been through two of them. Note
     /// that `focusFirst` does the opposite by design — hence the different verb.
+    ///
+    /// `action` follows the completion contract on `dismissCoordinator(_:)`, and is not run when
+    /// this returns `false`.
     ///
     /// - Returns: whether a screen with that name was found.
     @discardableResult func popTo(id: String, _ action: (() -> ())? = nil) -> Bool {

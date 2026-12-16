@@ -152,7 +152,16 @@ final class DismissProxy: ChildDismissable {
             return
         }
         dismissAction?()
-        action?()
+        guard let action else { return }
+        // SwiftUI says when it dismissed, not when the dismissal ended, so this is an
+        // approximation: a turn after asking, and once the UIKit transition under this
+        // coordinator's anchor, if there is one, has ended.
+        NavigationHost.afterSettles(
+            watching: { [weak host] in
+                host?.base?.transitionCoordinator ?? host?.base?.navigationController?.transitionCoordinator
+            },
+            then: action
+        )
     }
 
     /// Uses the bound anchor before SwiftUI's `onAppear` installs a proxy, including
