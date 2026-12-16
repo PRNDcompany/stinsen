@@ -136,6 +136,12 @@ private final class PromoRig {
     deinit { window.isHidden = true }
 
     func open(_ route: Route, onClosed: (() -> Void)? = nil) {
+        awaitOpened(route, after: issue(route, onClosed: onClosed))
+    }
+
+    /// Asks the coordinator for `route` and returns the snapshot before it. It does not wait, so it can run
+    /// inside a completion closure, where the host cannot be idle yet.
+    private func issue(_ route: Route, onClosed: (() -> Void)? = nil) -> String {
         let before = snapshot()
         let dismissed: () -> Void = { [weak self] in
             guard let self else { return }
@@ -153,6 +159,10 @@ private final class PromoRig {
         case .autoAppearFull: activeCoordinator.route(to: \.autoAppearFull, onDismiss: dismissed)
         case .autoInitFull: activeCoordinator.route(to: \.autoInitFull, onDismiss: dismissed)
         }
+        return before
+    }
+
+    private func awaitOpened(_ route: Route, after before: String) {
         awaitIdle("the route arrived") { self.snapshot() != before }
         if snapshot() == before { failures.append("route \(route) did not arrive") }
         screens.append(snapshot())
@@ -160,12 +170,16 @@ private final class PromoRig {
 
     func popThenOpen(_ route: Route) {
         let before = snapshot()
+        // The route is asked for inside the completion; its arrival is awaited after the pop's wait, as the
+        // host is not idle while the completion runs.
+        var opened: String?
         activeCoordinator.popLast { [weak self] in
             guard let self else { return }
             self.completion += 1
-            self.open(route)
+            opened = self.issue(route)
         }
         awaitIdle("the pop completed and the chain advanced") { self.completion > 0 && self.snapshot() != before }
+        if let opened { awaitOpened(route, after: opened) }
         if completion == 0 { failures.append("popLast completion never advanced the chain") }
     }
 
@@ -394,12 +408,10 @@ private final class PromoRig {
         window.layoutIfNeeded()
         screens.append(snapshot())
         // The app buffers a deep link until its new root is installed, then opens it.
-        Await.awaitCallback("the buffered route was opened", timeout: 3) { fulfill in
-            DispatchQueue.main.async { [weak self] in
-                self?.open(route)
-                fulfill()
-            }
+        Await.awaitCallback("the buffered route is due", timeout: 3) { fulfill in
+            DispatchQueue.main.async { fulfill() }
         }
+        open(route)
         if screens.last == "root" { failures.append("deferred route never ran after root swap") }
     }
 
@@ -447,7 +459,10 @@ private final class PromoRig {
         // The late return only has to come after the route above is done and nothing is in flight.
         awaitIdle("the detail route is at rest") { true }
         child.dismissCoordinator { [weak self] in self?.completion += 1 }
-        awaitIdle("the late completion ran") { self.completion > 0 }
+        // The share child was already closed from outside, so the late dismissal is a reported no-op and its
+        // completion never runs (the old wait for `completion > 0` timed out silently). What the test asserts is
+        // that nothing else closed, so wait for the host to be at rest instead.
+        awaitIdle("the late dismissal has been handled") { true }
         if snapshot() != marker { failures.append("late share completion closed another screen") }
         screens.append(snapshot())
     }
@@ -466,11 +481,15 @@ private final class PromoRig {
         child.popLast { [weak self] in self?.completion += 1 }
         awaitIdle("the popup closed") { !self.snapshot().contains("popup") }
         screens.append(snapshot())
+        let beforeClose = completion
+        var reopened: String?
         child.dismissCoordinator { [weak self] in
             guard let self else { return }
             self.completion += 1
-            self.open(.popup)
+            reopened = self.issue(.popup)
         }
+        awaitIdle("the apply child closed and its completion ran") { self.completion > beforeClose }
+        if let reopened { awaitOpened(.popup, after: reopened) }
         waitFor("popup")
         popThenOpen(.full)
         pop()

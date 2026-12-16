@@ -535,6 +535,12 @@ private final class CustomerRig {
     }
 
     private func route(_ screen: Screen) {
+        awaitRouted(screen, after: issueRoute(screen))
+    }
+
+    /// Asks the coordinator for `screen` and returns what was on top before. It does not wait, so it can run
+    /// inside a completion closure, where the host cannot be idle yet.
+    private func issueRoute(_ screen: Screen) -> ObjectIdentifier {
         let previous = ObjectIdentifier(top)
         switch screen {
         case .a: coordinator.route(to: \.a, onDismiss: { self.onDismiss += 1 })
@@ -547,6 +553,10 @@ private final class CustomerRig {
         case .variantFull: coordinator.route(to: \.variantFull, onDismiss: { self.onDismiss += 1 })
         case .variantSheet: coordinator.route(to: \.variantSheet, onDismiss: { self.onDismiss += 1 })
         }
+        return previous
+    }
+
+    private func awaitRouted(_ screen: Screen, after previous: ObjectIdentifier) {
         Await.awaitHostIdle(of: [coordinator.host], "the routed screen is on top and settled", until: { ObjectIdentifier(self.top) != previous && self.topIsSettled }, timeout: 3)
         if ObjectIdentifier(top) == previous { failures.append("route \(screen) did not arrive") }
         snapshot()
@@ -573,8 +583,12 @@ private final class CustomerRig {
                 snapshot()
             case .popThen(let screen):
                 let before = completion
-                coordinator.popLast { self.completion += 1; self.route(screen) }
+                // The route is asked for inside the completion; its arrival is awaited after the pop's wait, as the
+                // host is not idle while the completion runs.
+                var routed: ObjectIdentifier?
+                coordinator.popLast { self.completion += 1; routed = self.issueRoute(screen) }
                 Await.awaitHostIdle(of: [coordinator.host], "the pop completed", until: { self.completion > before }, timeout: 3)
+                if let routed { awaitRouted(screen, after: routed) }
                 if completion == before { failures.append("popThenRoute completion missing") }
                 snapshot()
             case .externalPresent(let title):
