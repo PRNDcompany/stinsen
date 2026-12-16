@@ -24,6 +24,14 @@
 //     by the screen itself and no `ScreenProbe` child is put in it. The app-facing callbacks of the
 //     coordinator still come, once each.
 //
+//  4. `testModalThenNextRoute_*` (R1.6a2: a library modal ends with `present(completion:)`)
+//     A library modal, then, from the first screen's `screenDidAppear` (the turn the host's own
+//     `didAppear` handling has just run), the next modal. UIKit still reads the first screen as
+//     `isBeingPresented` there. Written before the Sources change (`.local/r1/r1.6a2/sources.diff`).
+//     Expected on HEAD (not run): animated false red if UIKit gives no `transitionCoordinator` in that
+//     tail (the next route lands in the noCoordinator branch), green if it does (hooked); animated true
+//     most likely green (a running presentation has a coordinator). Neither is measured.
+//
 //  Waits are `settle(until:)` and `drainTurns()`; nothing is timed.
 //
 
@@ -61,8 +69,12 @@ private final class R16Coordinator: NavigationCoordinatable, CoordinatorLifecycl
         seen.append((.willAppear, viewController))
     }
 
+    /// Runs inside `screenDidAppear`, after the event is recorded.
+    var onDidAppear: ((UIViewController) -> Void)?
+
     func screenDidAppear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {
         seen.append((.didAppear, viewController))
+        onDidAppear?(viewController)
     }
 
     func screenWillDisappear(_ route: RouteKey, viewController: UIViewController, animated: Bool) {
@@ -235,6 +247,66 @@ final class R16SignalSourceTests: XCTestCase {
         )
         XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
         XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
+    }
+
+    // MARK: - 3. R1.6a2: the end of a library modal is UIKit's own
+
+    /// The next route is asked for in the first modal's `screenDidAppear`, the turn after the host's
+    /// `didAppear` handling. It must go up within 2s (the give-up check is 3s) and never through the
+    /// noCoordinator branch. Each transition ends once: `.transitionEnded` wakes are counted, and a
+    /// completion that came on top of `didAppear` (or the other way round) would make a third.
+    func testModalThenNextRoute_animatedFalse() {
+        modalThenNextRoute(animated: false)
+    }
+
+    func testModalThenNextRoute_animatedTrue() {
+        modalThenNextRoute(animated: true)
+    }
+
+    private func modalThenNextRoute(animated: Bool, file: StaticString = #filePath, line: UInt = #line) {
+        let coordinator = R16Coordinator()
+        let base = UIViewController()
+        show(base)
+        let host = coordinator.host
+        DeferredMisuseReportLifetime.register(host)
+        hosts.append(host)
+        host.bind(base: base)
+
+        let first = UIViewController()
+        let second = UIViewController()
+        var asked = false
+        coordinator.onDidAppear = { [unowned coordinator] screen in
+            guard screen === first, !asked else { return }
+            asked = true
+            host.restorationContext = PresentationContext(animated: animated)
+            coordinator.route(.modal, to: second)
+            host.restorationContext = nil
+        }
+        let noCoordinatorBefore = NavigationHost.busySignalStats[.noCoordinator, default: 0]
+        let endedBefore = NavigationHost.wakeStats[.transitionEnded]?.wakes ?? 0
+
+        host.restorationContext = PresentationContext(animated: animated)
+        coordinator.route(.modal, to: first)
+        host.restorationContext = nil
+
+        settle(until: { asked })
+        guard asked else {
+            XCTFail("[setup] the first modal never reported didAppear", file: file, line: line)
+            return
+        }
+
+        settle(until: { second.presentingViewController === first }, timeout: 2)
+        XCTAssertTrue(second.presentingViewController === first, "the next route is up within 2s, long before the 3s give-up check", file: file, line: line)
+
+        settle(until: { !host.hasActiveTransition }, timeout: 2)
+        drainTurns()
+        let entered = NavigationHost.busySignalStats[.noCoordinator, default: 0] - noCoordinatorBefore
+        let ended = (NavigationHost.wakeStats[.transitionEnded]?.wakes ?? 0) - endedBefore
+        XCTAssertEqual(entered, 0, "the next route never met a busy with no coordinator", file: file, line: line)
+        XCTAssertEqual(ended, 2, "two modals, two ends: one each, however many signals came", file: file, line: line)
+        XCTAssertFalse(host.hasActiveTransition, "the queue is free", file: file, line: line)
+        XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)", file: file, line: line)
+        XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)", file: file, line: line)
     }
 
     // MARK: - Helpers
