@@ -573,7 +573,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(observed.count, 2)
         XCTAssertTrue(asserted.isEmpty)
 
-        busy.base.simulatedBusy = false
+        busy.base.endSimulatedBusy()
         let nextScreen = UIViewController()
         coordinator.route(.push, to: nextScreen)
 
@@ -626,7 +626,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertTrue(coordinator.failures.isEmpty)
         XCTAssertEqual(coordinator.stack.value.count, 1)
 
-        busy.base.simulatedBusy = false
+        busy.base.endSimulatedBusy()
 
         let pushDeadline = Date().addingTimeInterval(2)
         while (busy.navigation.viewControllers.last !== nextScreen || coordinator.stack.value.first?.state != .live),
@@ -714,7 +714,19 @@ private final class SilentContainer: UIViewController {
 private final class BusyControlViewController: UIViewController {
     var simulatedBusy = false
 
-    override var isBeingDismissed: Bool {
-        simulatedBusy || super.isBeingDismissed
+    override var isBeingPresented: Bool {
+        simulatedBusy || super.isBeingPresented
+    }
+
+    /// Ends the busy the way UIKit ends a presentation that has no coordinator: the screen
+    /// finishes appearing, so it gets `viewDidAppear` (and its lifecycle probe hears it).
+    /// The screen is first taken out of the appeared state, because UIKit sends no
+    /// `viewDidAppear` to one that already is.
+    func endSimulatedBusy() {
+        beginAppearanceTransition(false, animated: false)
+        endAppearanceTransition()
+        simulatedBusy = false
+        beginAppearanceTransition(true, animated: false)
+        endAppearanceTransition()
     }
 }
