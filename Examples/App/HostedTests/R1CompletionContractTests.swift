@@ -35,6 +35,22 @@ private final class R1cCoordinator: NavigationCoordinatable {
     func makeMain() -> some View { Text("r1c") }
 }
 
+/// Writes down when it appeared and what the navigation controller looked like when it was about to.
+private final class R1cProbe: UIViewController {
+    private(set) var didAppear = false
+    var onWillAppear: (() -> Void)?
+
+    override func viewWillAppear(_ animated: Bool) {
+        super.viewWillAppear(animated)
+        onWillAppear?()
+    }
+
+    override func viewDidAppear(_ animated: Bool) {
+        super.viewDidAppear(animated)
+        didAppear = true
+    }
+}
+
 /// What the completion saw the moment it ran.
 private struct Seen {
     /// (a) the screen that was closed is no longer in the navigation controller.
@@ -271,5 +287,60 @@ final class R1CompletionContractTests: XCTestCase {
             uikitIdleAtCompletion.first, true,
             "the completion ran while UIKit was still running the push it had nothing to do with"
         )
+    }
+
+    /// DRI decision: a close with nothing on the books does not wait for a UIKit transition that is not the
+    /// host's own (a foreign animated push); its completion runs at once. What is promised instead is that a
+    /// route made from inside that completion is safe, because the queue waits for that transition as a
+    /// signal before it puts the screen up.
+    ///
+    /// `host.unwind(keepingFirst: records.count)` and not the coordinator's `popLast`/`popTo`: those close
+    /// from the coordinator's own stack, and a screen that was not opened here is a stand-in on the books
+    /// that `popLast` would close, so no public call has "nothing to close" with a foreign push running.
+    func testNothingToClose_whileAForeignPushRuns_routeFromTheActionGoesUpAfterThePushOnce() {
+        let coordinator = R1cCoordinator()
+        let nav = coordinator.navigationController()
+        show(nav)
+        nav.loadViewIfNeeded()
+        let base = nav.viewControllers[0]
+        settle(until: { base.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
+        let host = coordinator.host
+        DeferredMisuseReportLifetime.register(host)
+
+        let foreign = R1cProbe()
+        nav.pushViewController(foreign, animated: true)
+        XCTAssertNotNil(nav.transitionCoordinator, "precondition: UIKit is running the push")
+        XCTAssertFalse(host.hasActiveTransition, "precondition: the host was not told, it has no token")
+        host.reconcile()
+        let onTheBooks = host.records.count
+        XCTAssertEqual(onTheBooks, 1, "precondition: the pushed screen is the only one on the books")
+
+        let screen = R1cProbe()
+        var foreignDoneAtAppear: [Bool] = []
+        screen.onWillAppear = { [unowned foreign] in
+            foreignDoneAtAppear.append(foreign.didAppear)
+        }
+        var completions = 0
+        var busyAtCompletion: [Bool] = []
+        host.unwind(keepingFirst: onTheBooks, animated: true) {
+            completions += 1
+            busyAtCompletion.append(nav.transitionCoordinator != nil)
+            coordinator.route(.push, to: screen, id: "from-the-action")
+        }
+
+        settle(until: { screen.viewIfLoaded?.window != nil && nav.transitionCoordinator == nil })
+        drainTurns()
+
+        XCTAssertEqual(completions, 1, "the completion ran once")
+        XCTAssertEqual(busyAtCompletion, [true], "it did not wait: the foreign push was still running")
+        XCTAssertEqual(nav.viewControllers.filter { $0 === screen }.count, 1, "the new screen is up exactly once")
+        XCTAssertEqual(
+            nav.viewControllers.map { ObjectIdentifier($0) },
+            [base, foreign, screen].map { ObjectIdentifier($0) },
+            "on top of the foreign screen"
+        )
+        XCTAssertEqual(foreignDoneAtAppear, [true], "it went up after the foreign push had ended")
+        XCTAssertTrue(coordinator.failures.isEmpty, "no failure reported: \(coordinator.failures)")
+        XCTAssertTrue(misuse.isEmpty, "nothing was misused: \(misuse)")
     }
 }
