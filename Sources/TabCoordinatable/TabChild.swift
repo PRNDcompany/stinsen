@@ -31,13 +31,32 @@ public class TabChild: ObservableObject {
     
     public var activeTab: Int {
         didSet {
-            allItems[activeTab].onTapped(oldValue == activeTab)
+            // Only the user tapping a tab is announced to `onTapped`, as UIKit does with
+            // `didSelect`: choosing a tab from code (`selectTab`, `focusFirst`, this setter)
+            // is not a tap, and was reported as a re-tap whenever it named the showing tab.
+            if isUserSelection {
+                allItems[activeTab].onTapped(oldValue == activeTab)
+            }
             // Announced even when the value did not change, so a re-tap is observable.
             activeTabDidChange.send(activeTab)
             guard oldValue != activeTab else { return }
             let newItem = allItems[activeTab]
             self.activeItem = newItem
         }
+    }
+
+    /// Set while `userSelectedTab(_:)` assigns, so `activeTab`'s `didSet` can tell the
+    /// user's tap from a selection made in code.
+    private var isUserSelection = false
+
+    /// The user chose the tab at `index`, by tapping it in the tab bar.
+    ///
+    /// Selects it like assigning `activeTab` does and additionally announces it to the
+    /// tab's `onTapped`, with `isRepeat` set when it was already the active tab.
+    func userSelectedTab(_ index: Int) {
+        isUserSelection = true
+        defer { isUserSelection = false }
+        activeTab = index
     }
 
     /// Fires whenever `activeTab` is assigned.

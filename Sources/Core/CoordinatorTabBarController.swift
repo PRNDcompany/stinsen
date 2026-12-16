@@ -153,7 +153,7 @@ extension CoordinatorTabBarController: UITabBarControllerDelegate {
         // Assigned unconditionally, including when it is already the active tab: that is
         // what makes "tapped the tab I am already on" observable, which is how a tab
         // coordinator is told to pop its flow back to the start.
-        child.activeTab = index
+        child.userSelectedTab(index)
         isSyncing = false
     }
 }

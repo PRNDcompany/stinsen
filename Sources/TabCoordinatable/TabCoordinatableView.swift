@@ -11,7 +11,7 @@ struct TabCoordinatableView<T: TabCoordinatable, U: View>: View {
     var body: some View {
         customize(
             AnyView(
-                TabView(selection: $child.activeTab) {
+                TabView(selection: Binding(get: { child.activeTab }, set: { child.userSelectedTab($0) })) {
                     ForEach(Array(views.enumerated()), id: \.offset) { view in
                         view
                             .element

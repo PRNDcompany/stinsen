@@ -69,19 +69,26 @@ final class TabCoordinatableTests: XCTestCase {
         })
         coordinator.addTab(Text("Tab 2"), tabItem: { _ in Text("T2") })
 
-        // Select same tab again → isRepeat = true
+        // Changed with Q1.6c-TAB: choosing a tab from code is not a user tap (as in UIKit), so
+        // onTapped is reached through the user's path, `userSelectedTab`, and not `selectTab`.
         coordinator.selectTab(0)
-        XCTAssertEqual(tappedRepeat, true)
-
-        // Select different tab → isRepeat = false
         coordinator.selectTab(1)
         coordinator.selectTab(0)
+        XCTAssertNil(tappedRepeat)
+
+        // User taps the same tab again → isRepeat = true
+        coordinator.child.userSelectedTab(0)
+        XCTAssertEqual(tappedRepeat, true)
+
+        // User taps a different tab → isRepeat = false
+        coordinator.child.userSelectedTab(1)
+        coordinator.child.userSelectedTab(0)
         XCTAssertEqual(tappedRepeat, false)
     }
 
     // MARK: - TabChild Tests
 
-    func testTabChildActiveTabDidSetTriggersOnTapped() {
+    func testTabChildUserSelectionTriggersOnTapped_codeAssignmentDoesNot() {
         let child = TabChild(activeTab: 0)
         var tappedCount = 0
 
@@ -103,7 +110,12 @@ final class TabCoordinatableTests: XCTestCase {
         ]
         child.activeItem = child.allItems[0]
 
+        // Changed with Q1.6c-TAB: assigning activeTab from code is not a user tap; only
+        // userSelectedTab (the tab bar's path) announces to onTapped.
         child.activeTab = 1
+        XCTAssertEqual(tappedCount, 0)
+
+        child.userSelectedTab(0)
         XCTAssertEqual(tappedCount, 1)
     }
 
@@ -163,9 +175,11 @@ final class TabCoordinatableTests: XCTestCase {
             weakCoordinator = WeakObject(coordinator)
             weakTabs = coordinator.tabbedCoordinators.map { WeakObject($0) }
 
-            coordinator.selectTab(1)
-            coordinator.selectTab(0)
-            coordinator.selectTab(0)
+            // Changed with Q1.6c-TAB: onTapped is reached by user taps only, so the taps that
+            // exercise the closures (and what they capture) are the user's, not selectTab's.
+            coordinator.child.userSelectedTab(1)
+            coordinator.child.userSelectedTab(0)
+            coordinator.child.userSelectedTab(0)
 
             // Guards against a test that taps nothing and passes for the wrong reason.
             XCTAssertEqual(coordinator.taps, [false, false, true])
