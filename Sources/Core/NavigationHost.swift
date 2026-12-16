@@ -935,10 +935,8 @@ final class NavigationHost {
 
     /// Takes the queue for a transition, or returns `nil` when someone else already has it.
     ///
-    /// An existing token is never replaced. Replacing it orphaned whatever was waiting on it —
-    /// the completion of the transition it stood for was dropped and the screen it was
-    /// waiting to see arrive no longer ended anything — which is how a close that began while
-    /// a route was still arriving lost the route's completion.
+    /// An existing token is never replaced: that dropped the completion of the transition it
+    /// stood for, and the screen it was waiting to see arrive no longer ended anything.
     @discardableResult
     private func beginTransition(
         endingWhen screen: UIViewController?,
@@ -1010,7 +1008,7 @@ final class NavigationHost {
 
     /// Runs `action` when this host has no transition in flight: now if it has none, from
     /// the end of the current one otherwise.
-    func whenIdle(_ action: @escaping () -> Void) {
+    private func whenIdle(_ action: @escaping () -> Void) {
         guard transitionToken != nil else {
             action()
             return
@@ -1028,26 +1026,23 @@ final class NavigationHost {
     }
 
     /// Runs `action` once none of `hosts` has a transition in flight, and UIKit has finished
-    /// the ones it was running under them. Now when there is nothing to wait for.
+    /// the ones it was running under them.
     ///
-    /// A hop of one run loop turn lies between the end of a host's transition and `action`:
-    /// the end is announced from inside the very appearance callback that completes the
-    /// transition, and a screen cannot be removed from inside the callback that says it
-    /// arrived.
+    /// The wait is in two halves, the host's own transition and then UIKit's
+    /// (`afterUIKitSettles`), and a host may have taken a token again by the time the second is
+    /// over, so the first is checked again after it.
     static func afterTransitions(of hosts: [NavigationHost], then action: @escaping () -> Void) {
         if let busy = hosts.first(where: \.hasActiveTransition) {
-            busy.whenIdle {
-                DispatchQueue.main.async { afterTransitions(of: hosts, then: action) }
-            }
+            busy.whenIdle { afterTransitions(of: hosts, then: action) }
             return
         }
-        if let running = hosts.lazy.compactMap(\.runningUIKitTransition).first {
-            running.animate(alongsideTransition: nil) { _ in
-                DispatchQueue.main.async { afterTransitions(of: hosts, then: action) }
+        afterUIKitSettles(of: hosts) {
+            if hosts.contains(where: \.hasActiveTransition) {
+                afterTransitions(of: hosts, then: action)
+            } else {
+                action()
             }
-            return
         }
-        action()
     }
 
     /// Promotes a record once there is something on screen for it to be live *as*.
@@ -1178,10 +1173,7 @@ final class NavigationHost {
 
         let target = keep > 0 ? current[keep - 1].viewController : base
 
-        // A transition of this host is in flight: closing waits its turn, like a route does.
-        // What the call itself owes is done inside it — the books are already emptied above,
-        // and the removed screens' `onDismiss` runs here, not after the animation. Taking the
-        // screens off UIKit and the completion wait for the transition to end
+        // A transition of this host is in flight: the screens come off UIKit when it ends
         // (`closeWhenIdle`). Closing them now is what used to overwrite the transition's
         // token, and with it the completion of the route that was still arriving.
         if transitionToken != nil {
@@ -1236,15 +1228,11 @@ final class NavigationHost {
     /// Takes `removed` off UIKit once this host's transition is over, and runs `completion`
     /// when they are gone.
     ///
-    /// The books and the `onDismiss` calls are not here: `unwind` has already done them, inside
-    /// the call. This is the half that waits.
-    ///
-    /// The queue is taken the moment the transition ends (`queueBehindTransition` runs inside
-    /// `endTransition`, ahead of the pending pass), so a route recorded after the close does not
-    /// go up before the screens it was meant to follow have come down. The take is then kept
-    /// across a run loop turn and across whatever UIKit is still running: the end is announced
-    /// from inside the appearance callback that completes the transition, and a screen cannot be
-    /// removed from inside the callback that says it arrived.
+    /// The half of `unwind` that waits: the books and the `onDismiss` calls have already been
+    /// done inside the call. The queue is taken the moment the transition ends
+    /// (`queueBehindTransition` runs inside `endTransition`, ahead of the pending pass), so a
+    /// route recorded after the close does not go up before the screens it was meant to follow
+    /// have come down; the take is then kept across `afterUIKitSettles`.
     ///
     /// Waits for this host's own transition only, not for those of hosts below it: a child's
     /// transition is that child's to finish, and the close is the parent's.
@@ -1260,7 +1248,7 @@ final class NavigationHost {
         queueBehindTransition { [weak self] in
             guard let self else { return }
             let hold = self.beginTransition(endingWhen: nil)
-            self.afterUIKitSettles { [weak self] in
+            Self.afterUIKitSettles(of: [self]) { [weak self] in
                 guard let self else { return }
                 _ = screens
                 let departing = removed.first?.viewController
@@ -1302,17 +1290,20 @@ final class NavigationHost {
     }
 
     /// Runs `action` a run loop turn from now, and once UIKit has finished whatever it is
-    /// running under this host's screens.
-    private func afterUIKitSettles(then action: @escaping () -> Void) {
-        DispatchQueue.main.async { [weak self] in
-            guard let self else { return }
-            guard let running = self.runningUIKitTransition else {
+    /// running under the screens of `hosts`.
+    ///
+    /// The turn is not a preference. The end of a host's transition is announced from inside
+    /// the very appearance callback that completes it, and a screen cannot be removed from
+    /// inside the callback that says it arrived.
+    private static func afterUIKitSettles(of hosts: [NavigationHost], then action: @escaping () -> Void) {
+        DispatchQueue.main.async {
+            guard let running = hosts.lazy.compactMap(\.runningUIKitTransition).first else {
                 action()
                 return
             }
             // A coordinator that cannot take a completion has nothing to wait on.
-            let queued = running.animate(alongsideTransition: nil) { [weak self] _ in
-                self?.afterUIKitSettles(then: action)
+            let queued = running.animate(alongsideTransition: nil) { _ in
+                afterUIKitSettles(of: hosts, then: action)
             }
             if !queued { action() }
         }

@@ -265,8 +265,6 @@ public extension NavigationCoordinatable {
     }
 
     /// The coordinators this one shows as its root, as objects. Read-only: nothing is set up.
-    ///
-    /// Only the root half of `ownedChildren`; ask that for who is beneath this coordinator.
     internal var rootCoordinators: [AnyObject] {
         guard let root = stack.root else { return [] }
         return root.slots.compactMap { slot -> AnyObject? in
@@ -783,17 +781,12 @@ public extension NavigationCoordinatable {
     /// Not animated. The root change is the visual event; animating the screens away as
     /// well interleaves two transitions to say one thing.
     ///
-    /// The order depends on whether anything beneath is in the middle of a transition:
+    /// A screen cannot be removed while UIKit is still bringing it in, so when anything beneath
+    /// is in the middle of a transition the call itself only empties the books and runs every
+    /// `onDismiss`; closing the screens through UIKit, replacing the slot and finishing the
+    /// switch wait for the transition to end.
     ///
-    /// - **Nothing is.** The screens are closed through UIKit, deepest coordinator first;
-    ///   each host reports its `onDismiss` as its screens go (and so the cascade reaches
-    ///   the coordinators the screens held); then the slot is replaced. All inside the call.
-    /// - **Something is.** A screen cannot be removed while UIKit is still bringing it in.
-    ///   What the call itself owes is done inside it: every `onDismiss` runs and the books
-    ///   are emptied. Closing the screens through UIKit, replacing the slot and finishing
-    ///   the switch wait for the transition to end.
-    ///
-    /// Either way, once an animated switch is over the slot it left is emptied
+    /// Once an animated switch is over the slot it left is emptied
     /// (`CoordinatorNavigationViewController`), so the outgoing root can be released.
     private func switchRoot(
         to newItem: NavigationRootItem,
