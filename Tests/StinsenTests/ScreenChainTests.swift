@@ -464,9 +464,11 @@ final class ScreenChainTests: XCTestCase {
     }
 
     /// A screen carrying a probe for `host`, which is how a host watches a screen.
+    /// A screen `host` keeps: on its books (as its base), which is what makes it that host's
+    /// since R1.5, and with the probe it also gets in the app.
     private func watched(by host: NavigationHost, label: String) -> UIViewController {
         let screen = vc(label)
-        ScreenProbe.attach(to: screen, route: .anonymous(), receiver: host)
+        host.bind(base: screen)
         return screen
     }
 
