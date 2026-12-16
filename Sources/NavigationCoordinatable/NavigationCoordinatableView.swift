@@ -48,6 +48,14 @@ struct NavigationCoordinatableView<T: NavigationCoordinatable>: View {
                     coordinator.host.bind(base: $0)
                 })
             ))
+            // This is the `view()` entry: no `CoordinatorNavigationViewController` runs a
+            // containment transition here, so nothing else empties the slot an animated
+            // switch left, and its item would keep the outgoing coordinator alive until the
+            // next switch overwrote it. The renderer reads only the active slot, and
+            // SwiftUI keeps the outgoing view value itself for its removal transition.
+            .onChange(of: root.activeSlotIndex) { _ in
+                root.releaseInactiveSlot()
+            }
     }
 
     init(coordinator: T) {
