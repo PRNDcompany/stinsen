@@ -63,7 +63,7 @@ public struct AnyPresentationType: PresentationType {
     /// Whether this library built the presentation, rather than the app.
     ///
     /// Not the same question as `kind`, and the difference matters. `kind` is *declared*
-    /// by whoever built the presentation — the initialisers take it as a parameter — so an
+    /// by whoever built the presentation — an app's own `PresentationType` returns it — so an
     /// app's own presentation is free to call itself `.push`, and one that does is not a
     /// push at all. Teardown used to read `kind`: a presentation claiming `.push` was
     /// batch-popped through UIKit, and its `dismiss` closure — the reverse animation, the
@@ -143,54 +143,48 @@ extension AnyPresentationType {
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
-        dismiss: @escaping (UIViewController) -> Void,
-        kind: PresentationKind = .custom
+        dismiss: @escaping (UIViewController) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: .custom))
     }
 
     /// Create an AnyPresentationType with closures (default dismiss behavior).
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
-        present: @escaping (UIViewController, VC) -> Void,
-        kind: PresentationKind = .custom
+        present: @escaping (UIViewController, VC) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, kind: .custom))
     }
 
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC, PresentationContext) -> Void,
-        dismiss: @escaping (UIViewController) -> Void,
-        kind: PresentationKind = .custom
+        dismiss: @escaping (UIViewController) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: .custom))
     }
 
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
-        dismiss: @escaping (UIViewController, PresentationContext) -> Void,
-        kind: PresentationKind = .custom
+        dismiss: @escaping (UIViewController, PresentationContext) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: .custom))
     }
 
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC, PresentationContext) -> Void,
-        dismiss: @escaping (UIViewController, PresentationContext) -> Void,
-        kind: PresentationKind = .custom
+        dismiss: @escaping (UIViewController, PresentationContext) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: .custom))
     }
 
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
-        present: @escaping (UIViewController, VC, PresentationContext) -> Void,
-        kind: PresentationKind = .custom
+        present: @escaping (UIViewController, VC, PresentationContext) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, kind: .custom))
     }
 
     /// Create an AnyPresentationType that pushes onto a navigation container the core
@@ -354,7 +348,7 @@ extension AnyPresentationType {
         target: PresentationTarget = .frontmostScreen,
         contextualPush: ((UINavigationController, UIViewController, PresentationContext) -> Bool)? = nil
     ) -> AnyPresentationType {
-        var presentation = AnyPresentationType(make: make, present: present, kind: kind)
+        var presentation = AnyPresentationType(ClosurePresentation(make: make, present: present, kind: kind))
         presentation.isBuiltIn = true
         presentation.target = target
         presentation.contextualPush = contextualPush

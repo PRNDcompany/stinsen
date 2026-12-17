@@ -494,7 +494,7 @@ public extension NavigationCoordinatable {
     /// inside a dismissal handler used to be truncated by the very pop that triggered it.
     private func appendRecord(
         presentation: PresentationType,
-        content: StackItemContent,
+        content: Screen,
         route: RouteKey,
         keyPath: Int,
         input: Any?,

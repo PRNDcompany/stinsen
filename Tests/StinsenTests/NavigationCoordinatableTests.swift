@@ -496,32 +496,20 @@ final class NavigationCoordinatableTests: XCTestCase {
 
     /// An app's own presentation that declares itself a `.push`.
     ///
-    /// `kind` is a parameter of the initialiser, so it is a claim rather than a fact, and
-    /// teardown used to believe it: a presentation declaring `.push` was folded into the
-    /// batch `popToViewController` that closing a run of built-in screens uses, and its
-    /// own `dismiss` closure — the reverse animation, the app's cleanup — never ran at all.
-    /// Nothing warned, because from the outside the screen did go away.
+    /// `kind` is returned by whoever conforms to `PresentationType`, so it is a claim rather
+    /// than a fact, and teardown used to believe it: a presentation declaring `.push` was
+    /// folded into the batch `popToViewController` that closing a run of built-in screens
+    /// uses, and its own `dismiss` closure — the reverse animation, the app's cleanup —
+    /// never ran at all. Nothing warned, because from the outside the screen did go away.
     func testAppPresentationClaimingPushIsStillTornDownByItsOwnClosure() {
         let fixture = HostFixture(coordinator: coordinator)
         var dismissCalls = 0
         let tornDown = expectation(description: "the presentation's own dismiss closure ran")
 
-        let containmentClaimingPush = AnyPresentationType(
-            make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-            present: { parent, viewController in
-                parent.addChild(viewController)
-                parent.view.addSubview(viewController.view)
-                viewController.didMove(toParent: parent)
-            },
-            dismiss: { viewController in
-                dismissCalls += 1
-                if dismissCalls == 1 { tornDown.fulfill() }
-                viewController.willMove(toParent: nil)
-                viewController.view.removeFromSuperview()
-                viewController.removeFromParent()
-            },
-            kind: .push
-        )
+        let containmentClaimingPush = AnyPresentationType(ContainmentClaimingPush(onDismiss: {
+            dismissCalls += 1
+            if dismissCalls == 1 { tornDown.fulfill() }
+        }))
 
         coordinator.route(containmentClaimingPush, to: Text("overlay"))
         fixture.awaitHostIdle(of: [coordinator.host], "coordinator.stack.value.first?.state == .live", until: { self.coordinator.stack.value.first?.state == .live }, timeout: 3)
@@ -821,4 +809,29 @@ private final class NonForwardingContainer: UIViewController {
 
 private final class ImmediateExitFlag {
     var set = false
+}
+
+/// A containment presentation that declares itself a `.push`.
+@MainActor
+private struct ContainmentClaimingPush: PresentationType {
+    let onDismiss: () -> Void
+
+    var kind: PresentationKind { .push }
+
+    func makeViewController<Content: View>(content: Content) -> UIViewController {
+        UIHostingController(rootView: content)
+    }
+
+    func presented(parent: UIViewController, content: UIViewController, onAppeared: @escaping () -> Void, onDismissed: @escaping () -> Void) {
+        parent.addChild(content)
+        parent.view.addSubview(content.view)
+        content.didMove(toParent: parent)
+    }
+
+    func dismissed(viewController: UIViewController) {
+        onDismiss()
+        viewController.willMove(toParent: nil)
+        viewController.view.removeFromSuperview()
+        viewController.removeFromParent()
+    }
 }

@@ -559,8 +559,7 @@ private enum SnapshotModalPresentation {
             present: { parent, navigation in
                 parent.present(navigation, animated: true)
             },
-            dismiss: { $0.dismiss(animated: false) },
-            kind: .modal
+            dismiss: { $0.dismiss(animated: false) }
         )
     }
 }

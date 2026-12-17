@@ -102,7 +102,7 @@ struct RouteRecord {
         route: RouteKey,
         keyPath: Int,
         input: Any?,
-        content: StackItemContent,
+        content: Screen,
         presentation: AnyPresentationType,
         presentationContext: PresentationContext = PresentationContext(),
         onDismiss: (() -> Void)? = nil

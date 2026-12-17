@@ -89,8 +89,7 @@ final class UIKitPresentationAdapterTests: XCTestCase {
                 directSeen.screens.append(screen)
                 directSeen.contexts.append(self.describe(context))
             },
-            dismiss: { directSeen.dismissed.append($0) },
-            kind: .fullScreen
+            dismiss: { directSeen.dismissed.append($0) }
         )
 
         let adapterSeen = Seen()
@@ -108,8 +107,11 @@ final class UIKitPresentationAdapterTests: XCTestCase {
         let fromDirect = observe(direct, seen: directSeen)
         let fromAdapter = observe(adapter, seen: adapterSeen)
 
-        XCTAssertEqual(fromAdapter, fromDirect, "wrapping the adapter must not change what it does")
-        XCTAssertEqual(fromDirect.kind, .fullScreen)
+        // The adapter still takes a `kind`; the direct build no longer does and is `.custom`.
+        var expectedFromAdapter = fromDirect
+        expectedFromAdapter.kind = .fullScreen
+        XCTAssertEqual(fromAdapter, expectedFromAdapter, "wrapping the adapter must not change what it does")
+        XCTAssertEqual(fromDirect.kind, .custom)
         XCTAssertTrue(fromDirect.targetIsFrontmostScreen)
         XCTAssertFalse(fromDirect.isBuiltIn)
         XCTAssertTrue(fromDirect.isContextual)
@@ -216,8 +218,7 @@ final class UIKitPresentationAdapterTests: XCTestCase {
             present: { parent, screen in
                 directSeen.parents.append(parent)
                 directSeen.screens.append(screen)
-            },
-            kind: .modal
+            }
         )
 
         let adapterSeen = Seen()
@@ -233,8 +234,11 @@ final class UIKitPresentationAdapterTests: XCTestCase {
         let fromDirect = observe(direct, seen: directSeen)
         let fromAdapter = observe(adapter, seen: adapterSeen)
 
-        XCTAssertEqual(fromAdapter, fromDirect, "wrapping the adapter must not change what it does")
-        XCTAssertEqual(fromDirect.kind, .modal)
+        // The adapter still takes a `kind`; the direct build no longer does and is `.custom`.
+        var expectedFromAdapter = fromDirect
+        expectedFromAdapter.kind = .modal
+        XCTAssertEqual(fromAdapter, expectedFromAdapter, "wrapping the adapter must not change what it does")
+        XCTAssertEqual(fromDirect.kind, .custom)
         XCTAssertTrue(fromDirect.targetIsFrontmostScreen)
         XCTAssertFalse(fromDirect.isBuiltIn)
         XCTAssertTrue(fromDirect.isContextual)
@@ -257,8 +261,7 @@ final class UIKitPresentationAdapterTests: XCTestCase {
                 directSeen.parents.append(parent)
                 directSeen.screens.append(screen)
                 directSeen.contexts.append(self.describe(context))
-            },
-            kind: .modal
+            }
         )
 
         let adapterSeen = Seen()
@@ -275,8 +278,11 @@ final class UIKitPresentationAdapterTests: XCTestCase {
         let fromDirect = observe(direct, seen: directSeen)
         let fromAdapter = observe(adapter, seen: adapterSeen)
 
-        XCTAssertEqual(fromAdapter, fromDirect, "wrapping the adapter must not change what it does")
-        XCTAssertEqual(fromDirect.kind, .modal)
+        // The adapter still takes a `kind`; the direct build no longer does and is `.custom`.
+        var expectedFromAdapter = fromDirect
+        expectedFromAdapter.kind = .modal
+        XCTAssertEqual(fromAdapter, expectedFromAdapter, "wrapping the adapter must not change what it does")
+        XCTAssertEqual(fromDirect.kind, .custom)
         XCTAssertTrue(fromDirect.targetIsFrontmostScreen)
         XCTAssertFalse(fromDirect.isBuiltIn)
         XCTAssertTrue(fromDirect.isContextual)
