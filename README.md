@@ -265,8 +265,13 @@ final class AppTabCoordinator: TabCoordinatable {
     var todos = makeTodos
 }
 
-appTabCoordinator.viewController()   // a real UITabBarController
-appTabCoordinator.view()             // a SwiftUI TabView
+// a real UITabBarController
+let tabBarController = appTabCoordinator.viewController()
+window.rootViewController = tabBarController
+
+// or a SwiftUI TabView
+let rootView = appTabCoordinator.view()
+let hostingController = UIHostingController(rootView: rootView)
 ```
 
 That choice follows the runtime doing the presenting, not just the entry point. Routing to a
