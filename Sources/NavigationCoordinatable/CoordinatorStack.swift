@@ -39,6 +39,11 @@ public class CoordinatorStack<T: NavigationCoordinatable> {
 
     let initial: PartialKeyPath<T>
     let initialInput: Any?
+
+    /// The root route's output, read off the coordinator through the key path the
+    /// initialisers were given. Kept as a closure over the typed key path so that
+    /// `setupRoot()` never has to cast what `self[keyPath: initial]` returns.
+    let initialOutput: (T) -> NavigationRootOutputable
     var root: NavigationRoot!
 
     /// This coordinator's flow, in the order UIKit holds it: every screen it has opened, and a
@@ -51,9 +56,24 @@ public class CoordinatorStack<T: NavigationCoordinatable> {
     /// timing.
     var value: [RouteRecord] { host.records }
 
-    public init(initial: PartialKeyPath<T>, _ initialInput: Any? = nil) {
+    /// A coordinator that starts from a `@Root` route that takes no input.
+    ///
+    /// `initial` has to be a root route: a `@Route` key path, or a key path to anything
+    /// that is not a route, does not compile.
+    public init<Output: ViewPresentable>(initial: KeyPath<T, Transition<T, RootSwitch, Void, Output>>) {
         self.initial = initial
-        self.initialInput = initialInput
+        self.initialInput = nil
+        self.initialOutput = { $0[keyPath: initial] }
+        self.root = nil
+    }
+
+    /// A coordinator that starts from a `@Root` route that takes an input.
+    ///
+    /// `input` has to be the type the route declares.
+    public init<Input, Output: ViewPresentable>(initial: KeyPath<T, Transition<T, RootSwitch, Input, Output>>, _ input: Input) {
+        self.initial = initial
+        self.initialInput = input
+        self.initialOutput = { $0[keyPath: initial] }
         self.root = nil
     }
 }

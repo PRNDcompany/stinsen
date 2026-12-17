@@ -395,7 +395,7 @@ public extension NavigationCoordinatable {
     }
     
     internal func setupRoot() {
-        let initial = self[keyPath: self.stack.initial] as! NavigationOutputable
+        let initial = self.stack.initialOutput(self)
         let presentable = initial.using(coordinator: self, input: self.stack.initialInput as Any)
 
         let item = NavigationRootItem(
@@ -404,8 +404,7 @@ public extension NavigationCoordinatable {
             child: presentable
         )
         
-        let transition = (initial as? NavigationRootOutputable)?.routeTransition
-        self.stack.root = NavigationRoot(item: item, transition: transition ?? .identity)
+        self.stack.root = NavigationRoot(item: item, transition: initial.routeTransition)
     }
     
     /// Closes the topmost screen. `action` follows the completion contract on `dismissCoordinator(_:)`.
