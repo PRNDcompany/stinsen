@@ -960,9 +960,14 @@ final class Q4LeakCheckTests: XCTestCase {
         let parent = Q4Parent()
         guard let rig = makeRig(parent) else { return }
         let keptTab = Q4HeldChild()
-        openModalTabs(on: parent, keeping: keptTab)
-        guard let record = parent.host.records.last,
-              awaitArrival(of: record.id, on: parent.host, "the tab coordinator's modal is up", timeout: 3) else {
+        // Only the record's id is kept, not the record: a record holds its screen, and with it the tab coordinator.
+        var recordID: UUID?
+        autoreleasepool {
+            openModalTabs(on: parent, keeping: keptTab)
+            recordID = parent.host.records.last?.id
+        }
+        guard let recordID,
+              awaitArrival(of: recordID, on: parent.host, "the tab coordinator's modal is up", timeout: 3) else {
             XCTFail("[setup] the tab coordinator's modal is up")
             return
         }
@@ -991,17 +996,22 @@ final class Q4LeakCheckTests: XCTestCase {
     func testRootSwitch_checksEveryScreenOfTheOldRoot_andTheAlertsStack() {
         CoordinatorMemoryLeakDetector.showsAlert = true
         let shell = Q4ChainShell()
-        guard makeRig(shell) != nil, let flow = shell.flowChild else {
+        guard makeRig(shell) != nil, shell.flowChild != nil else {
             XCTFail("[setup] the shell is in a window and has built its root flow")
             return
         }
         let first = Q4HeldChild()
         let second = Q4HeldChild()
-        flow.route(.push, to: first, id: "first")
-        flow.route(.push, to: second, id: "second")
+        // The flow is the thing under test: no local may hold it, which would be to the end of the test.
+        var lastID: UUID?
+        autoreleasepool {
+            shell.flowChild?.route(.push, to: first, id: "first")
+            shell.flowChild?.route(.push, to: second, id: "second")
+            lastID = shell.flowChild?.host.records.last?.id
+        }
         // The second one's arrival is after the first one's: the host shows them in the order they were asked for.
-        guard let last = flow.host.records.last,
-              awaitArrival(of: last.id, on: flow.host, "both screens of the flow are up", timeout: 3) else {
+        guard let lastID, let flowHost = shell.flowChild?.host,
+              awaitArrival(of: lastID, on: flowHost, "both screens of the flow are up", timeout: 3) else {
             XCTFail("[setup] both screens of the flow are up")
             return
         }
@@ -1066,7 +1076,10 @@ final class Q4LeakCheckTests: XCTestCase {
         detector.checkDidFinish = { type, _ in
             if types.contains(type) { expectation.fulfill() }
         }
-        start()
+        // What UIKit hands back from the calls that close the screens (a popped view controller, the array of them) is
+        // autoreleased, and a test method drains its pool only when it returns, which is after the two seconds. An app
+        // drains one on every run loop turn. The close runs in a pool of its own so that the release is the app's.
+        autoreleasepool { start() }
         let result = XCTWaiter().wait(for: [expectation], timeout: 8)
         detector.checkDidFinish = nil
         if result != .completed {
@@ -1104,17 +1117,24 @@ final class Q4LeakCheckTests: XCTestCase {
         XCTAssertEqual(detector.reports.count, found.count, "nothing else is reported: \(detector.reports)", file: file, line: line)
     }
 
+    /// In a pool of its own, for the reason given in `awaitChecks`: what the setup autoreleases is let go before the check.
     private func makeRig<Root: NavigationCoordinatable>(_ coordinator: Root) -> Rig<Root>? {
-        let rig = Rig(coordinator)
-        closers.append { rig.close() }
-        guard awaitHostIdle(of: [coordinator.host], "the root screen is in the window",
-                            until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil }, timeout: 3) else { return nil }
-        return rig
+        autoreleasepool {
+            let rig = Rig(coordinator)
+            closers.append { rig.close() }
+            guard awaitHostIdle(of: [coordinator.host], "the root screen is in the window",
+                                until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil }, timeout: 3) else { return nil }
+            return rig
+        }
     }
 
     /// The parent in a window with the two children open, in `order`, the first one first. `.held` is the one the test
     /// keeps; `.freed` is the one nothing but Stinsen holds.
     private func makeScene(_ presentation: AnyPresentationType, order: [Child]) -> Q4Scene? {
+        autoreleasepool { makeSceneInPool(presentation, order: order) }
+    }
+
+    private func makeSceneInPool(_ presentation: AnyPresentationType, order: [Child]) -> Q4Scene? {
         let parent = Q4Parent()
         guard let rig = makeRig(parent) else { return nil }
         let scene = Q4Scene(parent: parent, rig: rig, held: Q4HeldChild())
