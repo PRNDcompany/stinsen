@@ -81,8 +81,9 @@ struct ClosurePresentation<ViewController: UIViewController>: ContextualPresenta
     private static func defaultDismiss(_ viewController: UIViewController, context: PresentationContext) {
         // `> 1`, not `> 2`: a root plus this one screen already means there is
         // something to go back to. With the old threshold the first pushed screen
-        // fell through to `dismiss(animated:)`, which does nothing at all to a
-        // *pushed* view controller — so "go back" silently did nothing at depth one.
+        // fell through to `dismiss(animated:)`: on the app's root navigation controller
+        // that does nothing, and on a navigation controller that is itself presented
+        // modally it closes the whole modal. Either way it did not go back one screen.
         if let navigationController = viewController.navigationController,
            navigationController.viewControllers.count > 1 {
             navigationController.popViewController(animated: context.animated)
