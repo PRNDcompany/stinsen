@@ -915,18 +915,23 @@ final class Q4LeakCheckTests: XCTestCase {
     func testRootSwitchInATab_isChecked() {
         let shell = Q4RootShell()
         let tabs = Q4Tabs()
-        tabs.addTab(shell, tabItem: { _ in Text("shell") }, tabBarItem: { UITabBarItem(title: "shell", image: nil, tag: 0) })
-        guard let bar = tabs.viewController() as? UITabBarController else {
-            XCTFail("[setup] the tab coordinator hosts a UITabBarController")
-            return
+        // In a pool of its own, as `makeRig` is: building the tab bar shows the first root, and what that
+        // autoreleases would otherwise hold it to the end of the test method.
+        let isUp: Bool = autoreleasepool {
+            tabs.addTab(shell, tabItem: { _ in Text("shell") }, tabBarItem: { UITabBarItem(title: "shell", image: nil, tag: 0) })
+            guard let bar = tabs.viewController() as? UITabBarController else {
+                XCTFail("[setup] the tab coordinator hosts a UITabBarController")
+                return false
+            }
+            let window = AppHostWindow.make()
+            window.rootViewController = bar
+            window.makeKeyAndVisible()
+            bar.loadViewIfNeeded()
+            window.layoutIfNeeded()
+            closers.append { window.isHidden = true; window.rootViewController = nil }
+            return awaitObserved("the tab bar controller is in the window", timeout: 3) { bar.viewIfLoaded?.window != nil }
         }
-        let window = AppHostWindow.make()
-        window.rootViewController = bar
-        window.makeKeyAndVisible()
-        bar.loadViewIfNeeded()
-        window.layoutIfNeeded()
-        closers.append { window.isHidden = true; window.rootViewController = nil }
-        awaitObserved("the tab bar controller is in the window", timeout: 3) { bar.viewIfLoaded?.window != nil }
+        guard isUp else { return }
 
         awaitChecks("the roots a tab's coordinator switched away from are checked", of: [held, freed], count: 2) {
             shell.root(\.held)
