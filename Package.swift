@@ -43,6 +43,12 @@ let package = Package(
             swiftSettings: [.swiftLanguageMode(.v5)]
         ),
         .testTarget(
+            name: "StinsenSwift6ConsumerTests",
+            dependencies: ["Stinsen"],
+            path: "Tests/StinsenSwift6ConsumerTests",
+            swiftSettings: [.swiftLanguageMode(.v6)]
+        ),
+        .testTarget(
             name: "StinsenRouteLineRuntimeTests",
             dependencies: ["Stinsen", "StinsenRouteLine"],
             path: "Tests/StinsenRouteLineRuntimeTests"
