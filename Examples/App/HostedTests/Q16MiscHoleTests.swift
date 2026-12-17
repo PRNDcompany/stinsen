@@ -7,11 +7,9 @@
 //  to match the code as it is. Whether it is red or green on the code as it is, is for the
 //  Q1.6b run to say.
 //
-//    1. A root that needs an input is chosen without one, `root(\.needsInput)`. It compiles
-//       (the `Input` overloads of `root(_:)` take no argument) and then traps on `() as! Input`
-//       (`NavigationCoordinatable._createRouteOutput`). Expected: it is reported as a misuse and
-//       ignored — the current root stays, the app keeps running. A trap cannot be caught, so the
-//       test is named `testCrash_...` and is run on its own.
+//    1. (Removed in Q3.) A root that needs an input chosen without one, `root(\.needsInput)`, used
+//       to compile and then trap. The overload that allowed it is gone, so the call no longer
+//       compiles and there is nothing left to test at run time.
 //    2. A tab chosen from code (`selectTab`, `focusFirst`) is announced to the tab's `onTapped` as
 //       a re-tap when it is the tab already showing. `onTapped(isRepeat: true)` is how an app
 //       pops a tab's flow back to its start when the user taps the tab they are on; code that
@@ -140,24 +138,6 @@ private final class ShellCoordinator: NavigationCoordinatable {
     init(_ name: String) { self.name = name }
 
     func makeMain() -> some View { Text(name) }
-}
-
-/// A coordinator with a root that needs no input and one that needs a `String`.
-@MainActor
-private final class InputRootShell: NavigationCoordinatable {
-    let stack = CoordinatorStack<InputRootShell>(initial: \.main)
-
-    @Root var main = makeMain
-    @Root var needsInput = makeNeedsInput
-
-    private(set) var needsInputBuilds: [String] = []
-
-    func makeMain() -> some View { Text("main") }
-
-    func makeNeedsInput(_ token: String) -> some View {
-        needsInputBuilds.append(token)
-        return Text("needs input: \(token)")
-    }
 }
 
 /// Two view tabs. Each reports a tap to `taps` as `<tab>/<repeat|switch>`, in order.
@@ -402,57 +382,6 @@ final class Q16MiscHoleTests: XCTestCase {
                 window.isHidden = true
             }
         }
-    }
-
-    // MARK: - 1. A root that needs an input is chosen without one
-
-    /// Run on its own: today this traps on `() as! Input`, which no assertion can survive, so a
-    /// run of the whole suite would end here. After the fix the call is reported and ignored.
-    func testCrash_rootWithoutItsRequiredInput_isReportedAndIgnored() {
-        let log = EventLog("1.rootWithoutRequiredInput")
-        defer { finish(log) }
-        let shell = InputRootShell()
-        let rig = makeRig(shell)
-        let navigation = rig.navigation
-        guard setup(shell.hasRoot(\.main), "`main` is the root before the switch") else { return }
-        let before = navigation.viewControllers.first
-        guard setup(before != nil, "the root is on screen before the switch") else { return }
-
-        // `needsInput` takes a String; this call gives it none. It compiles.
-        log.add("root.call")
-        awaitCallback("the call is reported as a misuse", timeout: 1) { fulfill in
-            PresentationMisuse.observer = { [unowned self] message in
-                self.misuse.append(message)
-                fulfill()
-            }
-            shell.root(\.needsInput)
-        }
-        PresentationMisuse.observer = { [unowned self] message in self.misuse.append(message) }
-        log.add("root.returned")
-        // A route sent now would put a screen on the stack that the contract below says stays one deep, so
-        // what is watched for is the root or the stack changing after the report, over a window.
-        awaitNothingMoreObserved("the root or the screen on display changed after the report", happened: {
-            !shell.hasRoot(\.main) || shell.hasRoot(\.needsInput) || !shell.needsInputBuilds.isEmpty
-                || navigation.viewControllers.first !== before || navigation.viewControllers.count != 1
-        })
-
-        contract(shell.hasRoot(\.main),
-                 "the call without the input leaves the current root in place")
-        contract(!shell.hasRoot(\.needsInput),
-                 "the root that needs an input is not chosen without one")
-        contract(shell.needsInputBuilds.isEmpty,
-                 "the root's builder was not run with an input nobody gave (ran with \(shell.needsInputBuilds))")
-        contract(navigation.viewControllers.first === before && navigation.viewControllers.count == 1,
-                 "what is on screen did not change (stack: \(titles(navigation)))")
-        contract(!misuse.isEmpty,
-                 "the call is reported as a misuse, not swallowed silently")
-
-        // The app is still usable: the same root, given its input, is chosen.
-        shell.root(\.needsInput, "token")
-        awaitObserved("the root is chosen with its input", timeout: 3) { shell.hasRoot(\.needsInput) }
-        log.add("root.withInput.returned")
-        contract(shell.hasRoot(\.needsInput) && shell.needsInputBuilds == ["token"],
-                 "after the ignored call, the root can still be chosen with its input (builds: \(shell.needsInputBuilds))")
     }
 
     // MARK: - 2. A tab chosen from code is not a re-tap

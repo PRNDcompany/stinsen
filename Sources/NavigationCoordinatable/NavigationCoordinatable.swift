@@ -243,14 +243,6 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     ) -> Self
     
     @discardableResult func root<Input, Output: Coordinatable>(
-        _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>
-    ) -> Output
-    
-    @discardableResult func root<Input, Output: View>(
-        _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>
-    ) -> Self
-    
-    @discardableResult func root<Input, Output: Coordinatable>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>,
         _ input: Input
     ) -> Output
@@ -889,13 +881,10 @@ public extension NavigationCoordinatable {
 
     @discardableResult private func _root<Output: Coordinatable, Input>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>,
-        input: Input? = nil,
+        input: Input,
         animation: Animation? = nil
     ) -> Output {
-        // Returns `Output`, so there is nothing to hand back when the input is missing.
-        guard let output: Output = _createRouteOutput(route, input: input) else {
-            fatalError("Stinsen: \(type(of: self)) cannot root a route that needs an input without one")
-        }
+        let output = self[keyPath: route].closure(self)(input)
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: output)
         let rootSwitch = self[keyPath: route].type
         switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
@@ -904,10 +893,10 @@ public extension NavigationCoordinatable {
 
     @discardableResult private func _root<Output: View, Input>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>,
-        input: Input? = nil,
+        input: Input,
         animation: Animation? = nil
     ) -> Self {
-        guard let output: Output = _createRouteOutput(route, input: input) else { return self }
+        let output = self[keyPath: route].closure(self)(input)
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: AnyView(output))
         let rootSwitch = self[keyPath: route].type
         switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
@@ -916,31 +905,14 @@ public extension NavigationCoordinatable {
 
     @discardableResult private func _root<Input>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Screen>>,
-        input: Input? = nil,
+        input: Input,
         animation: Animation? = nil
     ) -> Self {
-        guard let output: Screen = _createRouteOutput(route, input: input) else { return self }
+        let output = self[keyPath: route].closure(self)(input)
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: output)
         let rootSwitch = self[keyPath: route].type
         switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
         return self
-    }
-
-    /// Creates a route output by invoking the transition's closure with the given input.
-    ///
-    /// A route that needs an input, chosen without one, is a programmer error that compiles.
-    /// It is reported and nothing is built, rather than trapping on the cast.
-    private func _createRouteOutput<U: RouteType, Input, Output: ViewPresentable>(
-        _ route: KeyPath<Self, Transition<Self, U, Input, Output>>,
-        input: Input?
-    ) -> Output? {
-        if let input = input {
-            return self[keyPath: route].closure(self)(input)
-        } else if let none = () as? Input {
-            return self[keyPath: route].closure(self)(none)
-        }
-        PresentationMisuse.report("Stinsen: \(type(of: self)) was asked to root \(route), which needs an input, without one. Nothing was changed.")
-        return nil
     }
     
     /// Returns the active root's child if the given route is the one currently rooted.
@@ -974,25 +946,13 @@ public extension NavigationCoordinatable {
     @discardableResult func root<Output: Coordinatable>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Output>>
     ) -> Output {
-        self._root(route)
+        self._root(route, input: ())
     }
 
     @discardableResult func root<Output: View>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Output>>
     ) -> Self {
-        self._root(route)
-    }
-
-    @discardableResult func root<Input, Output: Coordinatable>(
-        _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>
-    ) -> Output {
-        self._root(route)
-    }
-
-    @discardableResult func root<Input, Output: View>(
-        _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>
-    ) -> Self {
-        self._root(route)
+        self._root(route, input: ())
     }
 
     @discardableResult func root<Input, Output: Coordinatable>(
@@ -1019,7 +979,7 @@ public extension NavigationCoordinatable {
     @discardableResult func root(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Screen>>
     ) -> Self {
-        self._root(route)
+        self._root(route, input: ())
     }
 
     @discardableResult func root<Input>(
@@ -1033,7 +993,7 @@ public extension NavigationCoordinatable {
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Screen>>,
         animation: Animation?
     ) -> Self {
-        self._root(route, animation: animation)
+        self._root(route, input: (), animation: animation)
     }
 
     @discardableResult func root<Input>(
@@ -1057,14 +1017,14 @@ public extension NavigationCoordinatable {
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Output>>,
         animation: Animation?
     ) -> Output {
-        self._root(route, animation: animation)
+        self._root(route, input: (), animation: animation)
     }
 
     @discardableResult func root<Output: View>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Output>>,
         animation: Animation?
     ) -> Self {
-        self._root(route, animation: animation)
+        self._root(route, input: (), animation: animation)
     }
 
     @discardableResult func root<Input, Output: Coordinatable>(
