@@ -518,7 +518,7 @@ tab's own type and, like the one on a `NavigationCoordinatable`, throws
             .unwrap(AuthenticatedCoordinator.self) else { return }
 
         if case .todo(let id) = try? DeepLink(url: url, todosStore: coordinator.todosStore) {
-            try? coordinator.focusFirst(\.todos).child.route(to: \.todo, id)
+            _ = try? coordinator.focusFirst(\.todos).child.route(to: \.todo, id)
         }
     }
 }
