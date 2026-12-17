@@ -365,7 +365,7 @@ coordinator.route(Self.overlay, to: ProductView(id: 42))
 
 The `PresentationContext` handed to `dismiss` lets the close match the coordinator's
 transition: replacing the root passes `context.animated == false`; a normal `popLast` passes
-`true`. A one-argument dismiss closure, `{ vc in ... }`, is accepted as well.
+`true`.
 
 A presentation that pushes says so with `push:` instead of `present:`. The closure is handed
 the navigation controller to push onto, so there is nothing to look up, and when there is
@@ -379,9 +379,9 @@ static let slide = AnyPresentationType(
 )
 ```
 
-`present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)`; `UIKitPresentation`'s initialisers are deprecated (see [Moving from 2.x](#moving-from-2x-)).
+`present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)`; `UIKitPresentation`'s initialisers are deprecated (see [Moving from 2.x](#moving-from-2x-)). Write `dismiss:` as `{ vc, context in ... }`, as the examples above do; the initialisers that take a one-argument `dismiss:` closure, or `present:` without `dismiss:`, are kept through 3.x only and removed in 4.0.
 
-When you omit `dismiss:` (`AnyPresentationType(make:present:)`), the default dismiss pops when the screen's navigation controller holds more than one view controller (`viewControllers.count > 1`, changed from `> 2` in 2.x), so a pushed screen one level deep closes with `popViewController`; otherwise it dismisses.
+When you omit `dismiss:` and give a `present:` closure that also takes the `PresentationContext` (`{ parent, vc, context in ... }`), the default dismiss pops when the screen's navigation controller holds more than one view controller (`viewControllers.count > 1`, changed from `> 2` in 2.x), so a pushed screen one level deep closes with `popViewController`; otherwise it dismisses.
 
 Teardown always goes through your `dismiss` closure, so a reverse animation or your own
 cleanup is never skipped — including when your presentation declares a `kind:` of `.push`
@@ -466,7 +466,8 @@ final class AppCoordinator: NavigationCoordinatable {
         }
     }
 
-    // makeUnauthenticated() and makeAuthenticated() as in "Defining a coordinator"
+    // makeUnauthenticated() and makeAuthenticated() build the two child coordinators,
+    // each defined like the coordinator in "Defining a coordinator"
 }
 ```
 
@@ -522,7 +523,8 @@ in `Examples/App/UITests` drive it.
 Run the suite against both entry points:
 
 ```bash
-# SwiftUI entry
+# SwiftUI entry. Put the name of a simulator you have (or `id=<udid>`) in -destination;
+# `xcrun simctl list devices available` lists them.
 xcodebuild test -project Examples/App/App.xcodeproj -scheme 'StinsenApp (iOS)' \
     -destination 'platform=iOS Simulator,name=iPhone 16'
 
@@ -551,6 +553,7 @@ an iOS Simulator `-destination`.
 
 # Moving from 2.x 🧳
 
+<!-- TabRouter: DRI 대기 -->
 **Router injection is gone.** Replace it with closures or constructor injection — give the
 view what it needs to ask, as in [Navigating](#navigating).
 
@@ -559,26 +562,30 @@ coordinator stores it as an `AnyCoordinator`, so `route(to:)`, `root(_:)`, `focu
 and `hasRoot(_:)` on a `NavigationCoordinatable` hand back an `AnyCoordinator`. Call
 `.unwrap(MyCoordinator.self)` to reach your coordinator's own API.
 
-**Replaced — deprecated in 3.x, removed in 4.0.** Three 2.x APIs were replaced by ones
-whose names say what they are, as the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/)
-ask. The old names stay through 3.x as deprecated declarations, so existing code still compiles,
+**Replaced — deprecated in 3.x, removed in 4.0.** Three 2.x APIs were renamed or replaced.
+`NavigationStack` and `currentRoute` got new names for the same thing (the
+[Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/)
+on naming say why a name should state its role); `UIKitPresentation` is replaced by a different
+type, `AnyPresentationType`. The old names stay through 3.x as deprecated declarations, so existing code still compiles,
 with a warning that names the replacement; they are removed in 4.0, the next major version,
 as the [SemVer FAQ on deprecating functionality](https://semver.org/#how-should-i-handle-deprecating-functionality)
 describes.
 
-| 2.x | 3.0 |
+| 2.x | 3.0 (renamed or replaced) |
 |---|---|
-| `NavigationStack` | `CoordinatorStack` — the deprecated `NavigationStack` typealias shares its name with SwiftUI's `NavigationStack` |
+| `NavigationStack` | `CoordinatorStack`; the deprecated `NavigationStack` typealias shares its name with SwiftUI's `NavigationStack` |
 | `stack.currentRoute` — an `Int` hash, `-1` when empty | `stack.currentRouteKey` — a `RouteKey?` |
-| `UIKitPresentation(make:present:…)` | `AnyPresentationType(make:present:dismiss:)`, or `AnyPresentationType(make:push:dismiss:)` for a presentation that pushes |
+| `UIKitPresentation(make:present:…)` | `AnyPresentationType(make:present:dismiss:)` with `dismiss:` written as `{ vc, context in ... }`, or `AnyPresentationType(make:push:dismiss:)` for a presentation that pushes |
 
 **Removed in 3.0, without a deprecation period.**
 
 | 2.x | 3.0 |
 |---|---|
-| `PresentationType.makePresented(...)` | No longer a requirement. A custom `PresentationType` implements `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)` — or build one with `AnyPresentationType(make:present:dismiss:)`. |
+| `PresentationType.makePresented(...)` | No longer a requirement. A custom `PresentationType` implements `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)` — or build one with `AnyPresentationType(make:present:dismiss:)` (`dismiss:` as `{ vc, context in ... }`). |
 | `ViewControllerPresented` | Gone with `makePresented`, whose result carried it. Nothing replaces it; a custom presentation is the `PresentationType` above. |
 | `stack.isInStack(_:)` taking a key path's hash (`Int`) | `stack.isInStack(\MyCoordinator.route)`, taking the key path itself. |
+| `UIKitPresentationType` (protocol) | Conform to `PresentationType` instead; it now requires the same three methods. |
+| `presented(parent:content:onAppeared:onDissmissed:)` | The label is `onDismissed:`. There is no shim for the old spelling, so a custom presentation that implements it must rename the label. |
 
 The two tables above are the ones most apps meet. The complete list follows, one line per symbol.
 
@@ -634,10 +641,10 @@ Taken from a comparison of the public symbols of 2.1.1 and 3.0: every symbol tha
 
 **Presentation**
 
-* `PresentationType.makePresented(presentable:nextId:coordinator:)`, same on `UIKitPresentation` and `AnyPresentationType` — removed. Implement `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)`, or build one with `AnyPresentationType(make:present:dismiss:)`.
+* `PresentationType.makePresented(presentable:nextId:coordinator:)`, same on `UIKitPresentation` and `AnyPresentationType` — removed. Implement `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)`, or build one with `AnyPresentationType(make:present:dismiss:)` (`dismiss:` as `{ vc, context in ... }`).
 * `Presented` (enum), `Presented.viewController(_:)`, `Presented.type`, `ViewControllerPresented` — removed. No replacement: they were the result of `makePresented`.
 * `UIKitPresentationType` (protocol) and its `makeViewController(content:)`, `dismissed(viewController:)`, `presented(parent:content:onAppeared:onDissmissed:)` — removed; its requirements moved up into `PresentationType`. Conform to `PresentationType`, which now requires those three methods itself. The label `onDissmissed:` became `onDismissed:`.
-* `UIKitPresentation.init(make:present:dismiss:)`, `init(make:present:)` — kept as deprecated (gained `kind:`, default `.custom`). Still compiles with a deprecation warning. Use `AnyPresentationType(make:present:dismiss:)`.
+* `UIKitPresentation.init(make:present:dismiss:)`, `init(make:present:)` — kept as deprecated (gained `kind:`, default `.custom`). Still compiles with a deprecation warning. Use `AnyPresentationType(make:present:dismiss:)` with `dismiss:` as `{ vc, context in ... }`.
 * `UIKitPresentation.presented(parent:content:onAppeared:onDissmissed:)` — renamed (argument label `onDissmissed:` → `onDismissed:`). The label is now `onDismissed:`; there is no shim for the old spelling.
 
 Also changed, and visible to your code:
@@ -683,6 +690,8 @@ Also changed, and visible to your code:
 ```swift
 .package(url: "https://github.com/PRNDcompany/stinsen.git", from: "3.0.0")
 ```
+
+`from: "3.0.0"` resolves once the `3.0.0` tag exists. Until then, pin a branch or a revision, for example `.package(url: "https://github.com/PRNDcompany/stinsen.git", branch: "master")` or `revision: "<commit sha>"`.
 
 The package depends on `swift-syntax` for the `StinsenRouteLine` macro product.
 
