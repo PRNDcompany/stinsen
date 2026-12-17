@@ -2,9 +2,9 @@
   <img src="./Images/wordmark.svg" alt="Stinsen">
 </p>
 
-[![Language](https://img.shields.io/static/v1.svg?label=language&message=Swift%205.9&color=FA7343&logo=swift&style=flat-square)](https://swift.org)
+[![Swift](https://img.shields.io/static/v1.svg?label=swift&message=6.1%2B%20(Swift%205%20mode)&color=FA7343&logo=swift&style=flat-square)](#requirements)
 [![Platform](https://img.shields.io/static/v1.svg?label=platform&message=iOS%2015%2B&logo=apple&style=flat-square)](https://apple.com)
-[![License](https://img.shields.io/cocoapods/l/Crossroad.svg?style=flat-square)](https://github.com/rundfunk47/stinsen/blob/main/LICENSE)
+[![License](https://img.shields.io/static/v1.svg?label=license&message=MIT&color=blue&style=flat-square)](./LICENSE)
 
 An implementation of the Coordinator pattern where **UIKit owns navigation and SwiftUI is
 a first-class citizen on top of it**. Screens can be `UIViewController`s or SwiftUI
@@ -12,8 +12,8 @@ views, in the same stack, and the app can be hosted from either runtime.
 
 > **This is a fork.** Upstream [rundfunk47/stinsen](https://github.com/rundfunk47/stinsen)
 > is 100% SwiftUI and cross-platform. This fork moved the transition engine to UIKit and
-> is iOS-only. See [Differences from upstream](#differences-from-upstream-) before
-> migrating.
+> is iOS-only. See [Differences from upstream](#differences-from-upstream-) and
+> [Moving from 2.x](#moving-from-2x-) before migrating.
 
 # Why? 🤔
 
@@ -66,7 +66,9 @@ final class UnauthenticatedCoordinator: NavigationCoordinatable {
 
 `@Route` declares a route and the transition it performs; the value on the right is the
 factory run when routing, returning either a view or another coordinator. `@Root` is a
-route with no transition — the coordinator's first screen.
+route that is neither pushed nor presented: it becomes the coordinator's root — the first
+screen, or the one `root(_:)` switches to. It can take an `AnyTransition` (and a `zOrder:`)
+for that switch.
 
 Two `Coordinatable` protocols cover the standard cases:
 
@@ -170,13 +172,24 @@ Operations on a `NavigationCoordinatable`:
 | `popLast()` | Close the top screen. Push or modal — the same call for both. |
 | `popToRoot()` | Close everything. Crosses presentation boundaries. |
 | `popTo(id:)` | Return to a screen opened with `route(_:to:id:)`. The **nearest** match. |
-| `focusFirst(_:)` | Find the **first** screen matching a declared route and close everything above it. |
+| `focusFirst(_:)` | Find the **first** screen matching a declared route and close everything above it. Throws `FocusError.routeNotFound` when no screen matches. |
 | `root(_:)` | Change the root. Closes the screens the outgoing root had open. |
-| `hasRoot(_:)` | The active root's child, if that route is the one rooted. |
+| `hasRoot(_:)` | For a coordinator root, that coordinator if its route is the one rooted, else `nil`. For a view or view-controller root, whether its route is the one rooted. |
 | `dismissCoordinator()` | Ask the parent to close this whole coordinator. |
 
-Because routes are key paths these are type-safe: if there is a route from _A_ to _B_ and
-from _B_ to _C_, a chain from _A_ straight to _C_ will not compile.
+Routes are key paths, so a coordinator can only be asked for the routes it declares. A
+declared route (`@Route` or `@Root`) whose factory returns a coordinator hands that
+coordinator back as an `AnyCoordinator` — from `route(to:)`, `root(_:)`, `focusFirst(_:)`
+and `hasRoot(_:)` alike — so call `unwrap(_:)` to get back to its own routes:
+
+```swift
+coordinator.route(to: \.checkout)               // an AnyCoordinator
+    .unwrap(CheckoutCoordinator.self)?          // CheckoutCoordinator?
+    .route(to: \.payment)
+```
+
+`route(_:to:)` with a coordinator instance returns that instance's own type, and so do the
+routes of a `TabCoordinatable`.
 
 # UIKit and SwiftUI 🧩
 
@@ -191,14 +204,18 @@ coordinator.popToRoot()                                       // closes both
 A view controller you supply is presented **as it is** — not wrapped, not subclassed, still
 the object you are holding a reference to — and gets the same lifecycle callbacks, the same
 place in `popLast()` / `popToRoot()` / `popTo(id:)`, and the same behaviour when something
-outside the coordinator closes it.
+outside the coordinator closes it. A navigation, tab, split or page view controller you
+built is the exception to the lifecycle callbacks (see [Limits](#limits)).
 
 One thing *is* added: an invisible child view controller, which is how appearance callbacks
 for a screen the library did not build are observed at all (UIKit forwards them to
 children). It has a zero-sized hidden view, takes no touches, and is the only alternative to
 swizzling your class. It shows up in `children`, so code that reassigns containment can
 remove it by accident — that is noticed and repaired, with a DEBUG log saying so. Navigation
-never depends on it; only lifecycle reporting does.
+never depends on it; only lifecycle reporting does. It is not added to a
+`UINavigationController`, `UITabBarController`, `UISplitViewController` or
+`UIPageViewController` you built, because those show their children as screens — which is
+why such a container gets no appearance callbacks.
 
 **One known consequence.** Adding it loads your view controller's view, which means
 `viewDidLoad` runs a step earlier than plain UIKit would run it — before the screen has been
@@ -287,12 +304,14 @@ covered and sends nothing more when it is finally removed.
 | | |
 |---|---|
 | `onDismiss` on `route(_:to:onDismiss:)` | **Exactly once**, whichever path closed the screen. The coordinator runs it when it drops the screen rather than waiting to be told. |
+| The completion of a close | The `action` passed to `popLast(_:)`, `popTo(id:_:)`, `popToRoot(_:)` or `dismissCoordinator(_:)` runs on the main actor, **at most once**, and always after the call has returned. A close that is accepted runs it **once, after the closing transition has ended** — even if that transition is cancelled, so it says the request is over, not that the screen is gone. The `onDismiss` of the screens that were closed runs before it. It does **not** run when `popTo(id:)` returns `false`, when a coordinator that is already closed or closing is asked to close again, or when `popLast` / `popToRoot` is called again while an earlier `popLast` / `popToRoot` is still under way and has already taken everything this call would close. `popLast` / `popToRoot` with nothing to close run it once, after returning. |
+| A new root closes the old root's screens | `root(_:)` closes every screen opened under the outgoing root — this coordinator's and its child coordinators', all the way down — without animating them. If any of those coordinators has a transition in flight, the call runs their `onDismiss` closures at once, and takes the screens down and puts the new root in when the transitions end. |
 | `CoordinatorLifecycleAware` | **Observations.** Reported when UIKit says so, and they inherit UIKit's silences. |
 | The stack matching what is on screen | Membership is derived from UIKit on every operation, so it is correct even after a close the coordinator did not initiate. |
-| One transition at a time | A route waits for the one before it to finish. The wait is bounded by **3 seconds** (`NavigationHost.transitionTimeout`): that long after the presentation is started, a route whose screen is still not on screen is declared failed. |
+| One transition at a time, per coordinator | Within one coordinator, a route waits for the one before it to finish. Separate coordinators keep separate queues, but a route also waits while the screen it would be shown from is still in a UIKit transition — whoever started it. The wait is bounded by **3 seconds** (`NavigationHost.transitionTimeout`): that long after the presentation is started, a route whose screen is still not on screen is declared failed. |
 | A waiting route arrives or visibly fails | A screen that never gets on screen is removed, its `onDismiss` runs once, `CoordinatorLifecycleAware.screenDidFailToAppear(_:reason:)` is called, and a fault is written to the log (`subsystem: Stinsen`, `category: presentation`) — in both release and DEBUG builds. DEBUG also asserts on structural failures (`.noNavigationContainer`, `.notOnScreenAfterPresent`); `.timedOut` logs without asserting. The queue then moves on. |
 | A push goes onto the navigation container the core chose | A push-shaped presentation (the built-in `.push`, or `AnyPresentationType(make:push:dismiss:)`) is handed the `UINavigationController` that the frontmost screen sits in or holds. If there is none — the frontmost screen is a modal that is not inside a navigation controller — its closure is **not called**, the failure is reported as above with the reason `.noNavigationContainer` (one run loop turn after the `route(...)` call returns), and `onDismiss` still runs **exactly once**. |
-| View controllers you pass in | **Left as you built them** is the rule: Stinsen does not wrap, subclass or attach anything to a view controller you route to. Today one exception remains — an invisible lifecycle child is attached, so `viewDidLoad` runs before the push. Removing it is planned for the next unit. |
+| View controllers you pass in | **Not wrapped or subclassed**: the object you routed to is the one on screen. One thing is attached — the invisible lifecycle child described under [UIKit and SwiftUI](#uikit-and-swiftui-) — so `viewDidLoad` runs before the push. A navigation, tab, split or page view controller you built gets nothing attached. |
 | Navigation outside the coordinator | **Tolerated.** `.sheet`, a `NavigationLink` without its own stack, `@Environment(\.dismiss)` and swipe-back all change UIKit, and Stinsen reads UIKit back. On a navigation controller Stinsen created, pushes and pops are picked up as they happen. On one your app or library created, they are picked up at the next coordinator operation or lifecycle signal. Stinsen knows such a screen is there and where it sits, but not which route it is, so it is not a target for `popTo`. |
 
 `onDismiss` says *the coordinator is no longer showing this screen*, which is not quite the
@@ -303,11 +322,28 @@ that was already hidden when something else removed it. It also runs for a scree
 recorded but never got as far as being presented, because that screen is equally not being
 shown. For "the transition is over", use the completion on `popLast(_:)` / `popToRoot(_:)`.
 
+When a close's transition "ended" is approximate on two paths, and may change: a close that
+goes through SwiftUI's dismiss runs `action` a run loop turn after the dismissal was asked
+for (and after any UIKit transition under the coordinator), and a transition that reports
+nothing is cut off after 3 seconds and `action` runs then. Not specified at all — do not
+rely on what `action` does: closing a coordinator that is not one of its parent's screens or
+that has neither a screen nor a parent, closing a child of a `TabCoordinatable`, and
+releasing the coordinator before the transition ends.
+
 Lifecycle is silent for a screen inside a container that does not forward appearance
 callbacks — which every UIKit container does, `UITabBarController` and
 `UINavigationController` included. A DEBUG log says so when it happens. Navigation is
 unaffected: liveness comes from UIKit, not from the lifecycle callbacks — a screen that
 went up without announcing itself is still recognised as being up, and still closes.
+
+## Limits
+
+| | |
+|---|---|
+| A container you built, routed to | A `UINavigationController`, `UITabBarController`, `UISplitViewController` or `UIPageViewController` your app built and passed to `route(_:to:)` gets **none** of the four will/did appearance callbacks for itself. Its `onDismiss` runs and `screenDidFailToAppear` is delivered as for any route. The screens inside it are yours to watch; to get callbacks for one, route to that screen instead. Containers the library builds (`navigationController()`, a tab coordinator's `viewController()`) report as usual. |
+| A root that needs an input, chosen without one | `root(\.route)` compiles for a route whose factory takes an input. If that route returns a coordinator, the call **traps** (`fatalError`), in every build. If it returns a view, the call is reported as a misuse — a fault in the log, and an assertion in DEBUG — and ignored: the current root stays. |
+| Selecting a tab that is not there | `selectTab(_:)` or setting `child.activeTab` to an index that names no tab, or before the tabs exist, is ignored: the selection stays where it was, and the misuse is logged (no DEBUG assertion). `focusFirst(_:)` on a `TabCoordinatable` with a route that is not one of its tabs **traps**. |
+| The DEBUG leak alert | In DEBUG builds, a coordinator that closed itself through `dismissCoordinator()` and is still in memory 2 seconds later raises a "Memory Leak Detected" alert. It is shown in a window of its own, above the app's windows and not key, so it is not part of the app's presentation chain and routes are not presented from it. Release builds have no alert. |
 
 # Advanced usage 👩🏾‍🔬
 
@@ -319,27 +355,17 @@ went up without announcing itself is still recognised as being up, and still clo
 static let overlay = AnyPresentationType(
     make: { content, dismiss in HeroViewController(rootView: content, onDismiss: dismiss) },
     present: { parent, vc in parent.addChild(vc); /* ... */ },
-    dismiss: { vc in /* reverse the hero animation, then remove */ }
+    dismiss: { vc, context in
+        // Reverse the hero animation with context.animated, then remove the view controller.
+    }
 )
 
 coordinator.route(Self.overlay, to: ProductView(id: 42))
 ```
 
-To match the coordinator's transition when a screen closes, accept
-`PresentationContext` in the dismiss closure:
-
-```swift
-static let overlay = AnyPresentationType(
-    make: { content, dismiss in HeroViewController(rootView: content, onDismiss: dismiss) },
-    present: { parent, vc in parent.addChild(vc); /* ... */ },
-    dismiss: { vc, context in
-        // Close with context.animated, then remove the view controller.
-    }
-)
-```
-
-For example, replacing the root passes `context.animated == false`; a normal
-`popLast` passes `true`. Existing one-argument dismiss closures continue to work.
+The `PresentationContext` handed to `dismiss` lets the close match the coordinator's
+transition: replacing the root passes `context.animated == false`; a normal `popLast` passes
+`true`. A one-argument dismiss closure, `{ vc in ... }`, is accepted as well.
 
 A presentation that pushes says so with `push:` instead of `present:`. The closure is handed
 the navigation controller to push onto, so there is nothing to look up, and when there is
@@ -353,9 +379,9 @@ static let slide = AnyPresentationType(
 )
 ```
 
-`present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)` rather than wrapping `UIKitPresentation(...)`.
+`present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)`; `UIKitPresentation`'s initialisers are deprecated (see [Moving from 2.x](#moving-from-2x-)).
 
-When you omit `dismiss:` on the two-argument `UIKitPresentation(make:present:)`, its default dismiss checks `viewControllers.count > 1` (changed from `> 2`), so a depth-1 pushed screen also closes via `popViewController`.
+When you omit `dismiss:` (`AnyPresentationType(make:present:)`), the default dismiss pops when the screen's navigation controller holds more than one view controller (`viewControllers.count > 1`, changed from `> 2` in 2.x), so a pushed screen one level deep closes with `popViewController`; otherwise it dismisses.
 
 Teardown always goes through your `dismiss` closure, so a reverse animation or your own
 cleanup is never skipped — including when your presentation declares a `kind:` of `.push`
@@ -386,12 +412,7 @@ the coordinator's root view:
 
 ```swift
 @ViewBuilder func customize(_ view: AnyView) -> some View {
-    view.onReceive(Services.shared.$authentication) { authentication in
-        switch authentication {
-        case .authenticated:   self.root(\.authenticated)
-        case .unauthenticated: self.root(\.unauthenticated)
-        }
-    }
+    view.tint(.orange)
 }
 ```
 
@@ -425,8 +446,32 @@ because each tab is hosted separately. Inject those in the tabs themselves.
 Keep navigation state subscriptions in the coordinator (or another model it owns), not in
 `customize`. A modifier such as `onReceive` exists only while that SwiftUI subtree is being
 rendered; a UIKit entry may be showing a native root or child coordinator with no parent
-SwiftUI subtree at all. Likewise, forward UIKit scene URLs to the coordinator from
-`scene(_:openURLContexts:)`; `onOpenURL` remains the SwiftUI entry hook.
+SwiftUI subtree at all:
+
+```swift
+final class AppCoordinator: NavigationCoordinatable {
+    let stack = CoordinatorStack(initial: \AppCoordinator.unauthenticated)
+
+    @Root var unauthenticated = makeUnauthenticated
+    @Root var authenticated = makeAuthenticated
+
+    private var authentication: AnyCancellable?
+
+    init() {
+        authentication = Services.shared.$authentication.sink { [weak self] state in
+            switch state {
+            case .authenticated:   self?.root(\.authenticated)
+            case .unauthenticated: self?.root(\.unauthenticated)
+            }
+        }
+    }
+
+    // makeUnauthenticated() and makeAuthenticated() as in "Defining a coordinator"
+}
+```
+
+Likewise, forward UIKit scene URLs to the coordinator from `scene(_:openURLContexts:)`;
+`onOpenURL` remains the SwiftUI entry hook.
 
 ## Chaining
 
@@ -439,6 +484,11 @@ authenticatedCoordinator
     .popToRoot()
     .route(to: \.todo, todo.id)
 ```
+
+Here `authenticatedCoordinator` is a `TabCoordinatable`: its `focusFirst(_:)` returns the
+tab's own type and does not throw. On a `NavigationCoordinatable`, `focusFirst(_:)` throws,
+and a route to a coordinator comes back as an `AnyCoordinator` to `unwrap(_:)` (see
+[Navigating](#navigating)).
 
 ## Deep linking
 
@@ -473,12 +523,19 @@ Run the suite against both entry points:
 
 ```bash
 # SwiftUI entry
-xcodebuild test -scheme 'StinsenApp (iOS)' -destination 'platform=iOS Simulator,name=iPhone 16'
+xcodebuild test -project Examples/App/App.xcodeproj -scheme 'StinsenApp (iOS)' \
+    -destination 'platform=iOS Simulator,name=iPhone 16'
 
 # UIKit entry — same tests, booted from a SceneDelegate
-xcodebuild test -scheme 'StinsenApp (iOS)' -destination 'platform=iOS Simulator,name=iPhone 16' \
-    TEST_RUNNER_STINSEN_UIKIT_ENTRY=1
+TEST_RUNNER_STINSEN_UIKIT_ENTRY=1 xcodebuild test -project Examples/App/App.xcodeproj \
+    -scheme 'StinsenApp (iOS)' -destination 'platform=iOS Simulator,name=iPhone 16'
 ```
+
+The library's own tests run with `xcodebuild test -scheme Stinsen-Package -skipMacroValidation`
+from the repository root (the package includes a macro target), and the tests hosted in the
+app with
+`xcodebuild test -project Examples/App/App.xcodeproj -scheme StinsenHostedTests`, each with
+an iOS Simulator `-destination`.
 
 # Differences from upstream 🔀
 
@@ -488,12 +545,40 @@ xcodebuild test -scheme 'StinsenApp (iOS)' -destination 'platform=iOS Simulator,
 | Platforms | iOS, tvOS, watchOS, macOS | iOS 15+ |
 | Screens | SwiftUI views | SwiftUI views **or** `UIViewController`s |
 | Entry | `view()` | `view()`, `viewController()`, `navigationController()` |
-| Routers | `@EnvironmentObject` router, `RouterStore`, `@RouterObject` | Removed — the environment does not cross a hosting controller boundary |
+| Routers | `@EnvironmentObject` router, `RouterStore`, `@RouterObject` | `NavigationRouter`, `RouterStore` and `@RouterObject` removed, and no router is put in the environment — it does not cross a hosting controller boundary |
 | Lifecycle | — | `CoordinatorLifecycleAware` with reasons |
 | Duplicate pushes | Same route twice in a row was dropped | Not deduplicated, as in UIKit — debouncing is the app's job |
 
-**Migrating:** replace router injection with closures or constructor injection, and
-`hasRoot(_:)` now returns `AnyCoordinator` — call `.unwrap(MyCoordinator.self)`.
+# Moving from 2.x 🧳
+
+**Router injection is gone.** Replace it with closures or constructor injection — give the
+view what it needs to ask, as in [Navigating](#navigating).
+
+**Routes to coordinators are erased.** A `@Route` or `@Root` whose factory returns a
+coordinator stores it as an `AnyCoordinator`, so `route(to:)`, `root(_:)`, `focusFirst(_:)`
+and `hasRoot(_:)` on a `NavigationCoordinatable` hand back an `AnyCoordinator`. Call
+`.unwrap(MyCoordinator.self)` to reach your coordinator's own API.
+
+**Replaced — deprecated in 3.x, removed in 4.0.** Three 2.x APIs were replaced by ones
+whose names say what they are, as the [Swift API Design Guidelines](https://www.swift.org/documentation/api-design-guidelines/)
+ask. The old names stay through 3.x as deprecated declarations, so existing code still compiles,
+with a warning that names the replacement; they are removed in 4.0, the next major version,
+as the [SemVer FAQ on deprecating functionality](https://semver.org/#how-should-i-handle-deprecating-functionality)
+describes.
+
+| 2.x | 3.0 |
+|---|---|
+| `NavigationStack` | `CoordinatorStack` — the deprecated `NavigationStack` typealias shares its name with SwiftUI's `NavigationStack` |
+| `stack.currentRoute` — an `Int` hash, `-1` when empty | `stack.currentRouteKey` — a `RouteKey?` |
+| `UIKitPresentation(make:present:…)` | `AnyPresentationType(make:present:dismiss:)`, or `AnyPresentationType(make:push:dismiss:)` for a presentation that pushes |
+
+**Removed in 3.0, without a deprecation period.**
+
+| 2.x | 3.0 |
+|---|---|
+| `PresentationType.makePresented(...)` | No longer a requirement. A custom `PresentationType` implements `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)` — or build one with `AnyPresentationType(make:present:dismiss:)`. |
+| `ViewControllerPresented` | Gone with `makePresented`, whose result carried it. Nothing replaces it; a custom presentation is the `PresentationType` above. |
+| `stack.isInStack(_:)` taking a key path's hash (`Int`) | `stack.isInStack(\MyCoordinator.route)`, taking the key path itself. |
 
 # Not supported 🚫
 
@@ -501,26 +586,42 @@ xcodebuild test -scheme 'StinsenApp (iOS)' -destination 'platform=iOS Simulator,
   the `UIHostingController` yourself and inject there, or pass values in.
 * **Sharing one `UINavigationController` between sibling coordinators.** Parent → child
   sharing is supported and intended; siblings are ambiguous about which stack a push means.
-* **State restoration across process death.** Deep links are replayed as routes instead.
-* **`NavigationStack(path:)` interop.** Do not mix.
+* **Built-in state restoration.** Nothing is saved or restored for you. Saving and replaying
+  a coordinator's line of screens is opt-in: conform to `RouteLineProviding`, then use
+  `captureRouteLineSnapshot()` and `restoreRouteLineSnapshot(from:)` (the `@RouteLineEntry`
+  macro is in the separate `StinsenRouteLine` product).
+* **SwiftUI's `NavigationStack(path:)` interop.** Do not mix.
 * **Non-iOS platforms.**
 
 # Installation 💾
 
+## Requirements
+
+* **Swift 6.1 or later** to compile (Xcode 16.3 or later): `Package.swift` declares
+  `swift-tools-version: 6.1`.
+* **iOS 15** or later.
+* The package builds in the **Swift 5 language mode** (`swiftLanguageModes: [.v5]`),
+  whatever mode your app uses. Apps in the Swift 6 language mode can use it too: most of
+  its main-actor protocols and types are `@preconcurrency @MainActor`, so calling them from
+  nonisolated code can be reported as a warning rather than an error.
+* The 6.1 minimum is set by the language features the sources use. It has not been
+  confirmed by building with a Swift 6.1 toolchain, and no CI checks it; the code was built
+  and tested with Swift 6.3.3.
+
 ## SPM
 
-`File / Add Package Dependencies…`, then this repository's URL.
+`File / Add Package Dependencies…`, then this repository's URL, or in `Package.swift`:
+
+```swift
+.package(url: "https://github.com/PRNDcompany/stinsen.git", from: "3.0.0")
+```
+
+The package depends on `swift-syntax` for the `StinsenRouteLine` macro product.
 
 ## CocoaPods
 
-```ruby
-# Podfile
-use_frameworks!
-
-target 'YOUR_TARGET_NAME' do
-    pod 'Stinsen'
-end
-```
+There is no podspec for 3.0 yet: `Stinsen.podspec` in this repository still describes
+version 2.0.11 from upstream's source. Use Swift Package Manager for 3.0.
 
 # Who are responsible? 🙋🏿‍♂️
 
@@ -536,4 +637,4 @@ near the train station in Linköping, Sweden.
 
 # License 📃
 
-_Stinsen_ is released under an MIT license. See LICENCE for more information.
+_Stinsen_ is released under an MIT license. See [LICENSE](./LICENSE) for more information.
