@@ -20,7 +20,7 @@ extension AuthenticatedCoordinator {
     }
 
     func makeHome() -> HomeCoordinator {
-        return HomeCoordinator(todosStore: todosStore)
+        return HomeCoordinator(todosStore: todosStore, authenticatedRouter: TabRouter(coordinator: self))
     }
     
     @ViewBuilder func makeHomeTab(isActive: Bool) -> some View {

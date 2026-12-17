@@ -6,6 +6,7 @@ import SwiftUI
 @MainActor
 public protocol TabCoordinatable: Coordinatable, ChildCoordinatorExposing {
     typealias Route = TabRoute
+    @available(*, deprecated, message: "3.0 does not inject routers into the environment; pass the coordinator (or TabRouter(coordinator:)) in")
     typealias Router = TabRouter<Self>
     var child: TabChild { get }
 

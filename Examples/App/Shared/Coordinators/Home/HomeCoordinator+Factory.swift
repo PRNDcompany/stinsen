@@ -4,6 +4,6 @@ import Stinsen
 
 extension HomeCoordinator {
     @ViewBuilder func makeStart() -> some View {
-        HomeScreen(todosStore: todosStore)
+        HomeScreen(todosStore: todosStore, authenticatedRouter: authenticatedRouter)
     }
 }

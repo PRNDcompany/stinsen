@@ -140,7 +140,6 @@ public struct AnyPresentationType: PresentationType {
 
 extension AnyPresentationType {
     /// Create an AnyPresentationType directly with closures.
-    // TODO(R62): 3.x 동안 남김, 4.0에서 제거.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
@@ -151,7 +150,6 @@ extension AnyPresentationType {
     }
 
     /// Create an AnyPresentationType with closures (default dismiss behavior).
-    // TODO(R62): 3.x 동안 남김, 4.0에서 제거.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,

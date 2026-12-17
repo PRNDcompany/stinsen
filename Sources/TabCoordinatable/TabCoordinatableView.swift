@@ -3,7 +3,6 @@ import SwiftUI
 
 struct TabCoordinatableView<T: TabCoordinatable, U: View>: View {
     private var coordinator: T
-    private let router: TabRouter<T>
     @ObservedObject var child: TabChild
     private var customize: (AnyView) -> U
     private var views: [AnyView]
@@ -28,7 +27,6 @@ struct TabCoordinatableView<T: TabCoordinatable, U: View>: View {
     init(paths: [AnyKeyPath], coordinator: T, customize: @escaping (AnyView) -> U) {
         self.coordinator = coordinator
         
-        self.router = TabRouter(coordinator: coordinator)
         self.customize = customize
         self.child = coordinator.child
         
