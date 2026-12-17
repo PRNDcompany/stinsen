@@ -308,7 +308,7 @@ covered and sends nothing more when it is finally removed.
 | A new root closes the old root's screens | `root(_:)` closes every screen opened under the outgoing root — this coordinator's and its child coordinators', all the way down — without animating them. If any of those coordinators has a transition in flight, the call runs their `onDismiss` closures at once, and takes the screens down and puts the new root in when the transitions end. |
 | `CoordinatorLifecycleAware` | **Observations.** Reported when UIKit says so, and they inherit UIKit's silences. |
 | The stack matching what is on screen | Membership is derived from UIKit on every operation, so it is correct even after a close the coordinator did not initiate. |
-| One transition at a time, per coordinator | Within one coordinator, a route waits for the one before it to finish. Separate coordinators keep separate queues, but a route also waits while the screen it would be shown from is still in a UIKit transition — whoever started it. The wait is bounded by **3 seconds**: if a transition never reports that it ended, the queue is released after 3 seconds and the next route goes on; and a route whose screen is still not on screen 3 seconds after its presentation is started is declared failed. |
+| One transition at a time, per coordinator | Within one coordinator, a route waits for the one before it to finish. Separate coordinators keep separate queues, but a route also waits while the screen it would be shown from is still in a UIKit transition — whoever started it. The wait is bounded by **3 seconds**: if a transition never reports that it ended, the queue is released after 3 seconds and the next route goes on; and a route whose screen is still not on screen 3 seconds after its presentation is started is declared failed. A route that is waiting because the screen it would be shown from is in a UIKit transition someone else started is not started at all if that transition has still not ended after 3 seconds: it fails with `.timedOut`, as below. |
 | A waiting route arrives or visibly fails | A screen that never gets on screen is removed, its `onDismiss` runs once, `CoordinatorLifecycleAware.screenDidFailToAppear(_:reason:)` is called, and a fault is written to the log (`subsystem: Stinsen`, `category: presentation`) — in both release and DEBUG builds. DEBUG also asserts on structural failures (`.noNavigationContainer`, `.notOnScreenAfterPresent`); `.timedOut` logs without asserting. The queue then moves on. |
 | A push goes onto the navigation container the core chose | A push-shaped presentation (the built-in `.push`, or `AnyPresentationType(make:push:dismiss:)`) is handed the `UINavigationController` that the frontmost screen sits in or holds. If there is none — the frontmost screen is a modal that is not inside a navigation controller — its closure is **not called**, the failure is reported as above with the reason `.noNavigationContainer` (one run loop turn after the `route(...)` call returns), and `onDismiss` still runs **exactly once**. |
 | View controllers you pass in | **Not wrapped or subclassed**: the object you routed to is the one on screen. One thing is attached — the invisible lifecycle child described under [UIKit and SwiftUI](#uikit-and-swiftui-) — so `viewDidLoad` runs before the push. A navigation, tab, split or page view controller you built gets nothing attached. |
@@ -379,7 +379,7 @@ static let slide = AnyPresentationType(
 )
 ```
 
-`present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)`; `UIKitPresentation`'s initialisers are deprecated (see [Moving from 2.x](#moving-from-2x-)). Write `dismiss:` as `{ vc, context in ... }`, as the examples above do; the initialisers that take a one-argument `dismiss:` closure, or `present:` without `dismiss:`, are kept through 3.x only and removed in 4.0.
+`present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)`; `UIKitPresentation`'s initialisers are deprecated (see [Moving from 2.x](#moving-from-2x-)).
 
 When you omit `dismiss:` and give a `present:` closure that also takes the `PresentationContext` (`{ parent, vc, context in ... }`), the default dismiss pops when the screen's navigation controller holds more than one view controller (`viewControllers.count > 1`, changed from `> 2` in 2.x), so a pushed screen one level deep closes with `popViewController`; otherwise it dismisses.
 
@@ -574,13 +574,13 @@ describes.
 |---|---|
 | `NavigationStack` | `CoordinatorStack`; the deprecated `NavigationStack` typealias shares its name with SwiftUI's `NavigationStack` |
 | `stack.currentRoute` — an `Int` hash, `-1` when empty | `stack.currentRouteKey` — a `RouteKey?` |
-| `UIKitPresentation(make:present:…)` | `AnyPresentationType(make:present:dismiss:)` with `dismiss:` written as `{ vc, context in ... }`, or `AnyPresentationType(make:push:dismiss:)` for a presentation that pushes |
+| `UIKitPresentation(make:present:…)` | `AnyPresentationType(make:present:dismiss:)`, or `AnyPresentationType(make:push:dismiss:)` for a presentation that pushes |
 
 **Removed in 3.0, without a deprecation period.**
 
 | 2.x | 3.0 |
 |---|---|
-| `PresentationType.makePresented(...)` | No longer a requirement. A custom `PresentationType` implements `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)` — or build one with `AnyPresentationType(make:present:dismiss:)` (`dismiss:` as `{ vc, context in ... }`). |
+| `PresentationType.makePresented(...)` | No longer a requirement. A custom `PresentationType` implements `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)` — or build one with `AnyPresentationType(make:present:dismiss:)`. |
 | `ViewControllerPresented` | Gone with `makePresented`, whose result carried it. Nothing replaces it; a custom presentation is the `PresentationType` above. |
 | `stack.isInStack(_:)` taking a key path's hash (`Int`) | `stack.isInStack(\MyCoordinator.route)`, taking the key path itself. |
 | `UIKitPresentationType` (protocol) | Conform to `PresentationType` instead; it now requires the same three methods. |
@@ -642,17 +642,17 @@ Taken from a comparison of the public symbols of 2.1.1 and 3.0: every symbol tha
 
 **Presentation**
 
-* `PresentationType.makePresented(presentable:nextId:coordinator:)`, same on `UIKitPresentation` and `AnyPresentationType` — removed. Implement `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)`, or build one with `AnyPresentationType(make:present:dismiss:)` (`dismiss:` as `{ vc, context in ... }`).
+* `PresentationType.makePresented(presentable:nextId:coordinator:)`, same on `UIKitPresentation` and `AnyPresentationType` — removed. Implement `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)`, or build one with `AnyPresentationType(make:present:dismiss:)`.
 * `Presented` (enum), `Presented.viewController(_:)`, `Presented.type`, `ViewControllerPresented` — removed. No replacement: they were the result of `makePresented`.
 * `UIKitPresentationType` (protocol) and its `makeViewController(content:)`, `dismissed(viewController:)`, `presented(parent:content:onAppeared:onDissmissed:)` — removed; its requirements moved up into `PresentationType`. Conform to `PresentationType`, which now requires those three methods itself. The label `onDissmissed:` became `onDismissed:`.
-* `UIKitPresentation.init(make:present:dismiss:)`, `init(make:present:)` — kept as deprecated (gained `kind:`, default `.custom`). Still compiles with a deprecation warning. Use `AnyPresentationType(make:present:dismiss:)` with `dismiss:` as `{ vc, context in ... }`.
+* `UIKitPresentation.init(make:present:dismiss:)`, `init(make:present:)` — kept as deprecated (gained `kind:`, default `.custom`). Still compiles with a deprecation warning. Use `AnyPresentationType(make:present:dismiss:)`.
 * `UIKitPresentation.presented(parent:content:onAppeared:onDissmissed:)` — renamed (argument label `onDissmissed:` → `onDismissed:`). The label is now `onDismissed:`; there is no shim for the old spelling.
 
 Also changed, and visible to your code:
 
-* `root(_:)` and `root(_:_:)` always build the new root now. In 2.1.1 a call for the route that was already the root (with an equal input, if it took one) returned the current root and changed nothing. Check with `hasRoot(_:)` first if your code relies on that.
+* `root(_:)` and `root(_:_:)` always build the new root now. In 2.1.1 a call for the route that was already the root (with an equal input, if it took one) returned the current root and changed nothing. Check with `hasRoot(_:)` first if your code relies on that; it compares only the route, not the input, so if the input matters, compare it in your app.
 * `hasRoot(_:)` on a coordinator route is no longer `@discardableResult`: an unused result is a warning.
-* Public declarations are `@MainActor` (or `nonisolated`, for `AnyCoordinator`, `Coordinatable.id` and a few like them). Most are `@preconcurrency`, so calling from nonisolated code in the Swift 6 language mode is a warning, not an error.
+* Public declarations are `@MainActor` (or `nonisolated`, for `AnyCoordinator`, `Coordinatable.id` and a few like them). Calling `route(to:_:)` and `popLast()` on a `NavigationCoordinatable` from a synchronous nonisolated function was reported as a warning, not an error, in the Swift 6 language mode; other declarations have not been checked.
 
 </details>
 
@@ -677,9 +677,10 @@ Also changed, and visible to your code:
   `swift-tools-version: 6.1`.
 * **iOS 15** or later.
 * The package builds in the **Swift 5 language mode** (`swiftLanguageModes: [.v5]`),
-  whatever mode your app uses. Apps in the Swift 6 language mode can use it too: most of
-  its main-actor protocols and types are `@preconcurrency @MainActor`, so calling them from
-  nonisolated code can be reported as a warning rather than an error.
+  whatever mode your app uses. Apps in the Swift 6 language mode can use it too: calling
+  `route(to:_:)` and `popLast()` on a `NavigationCoordinatable` from a synchronous
+  nonisolated function was reported as a warning, not an error. Other calls have not been
+  checked.
 * The 6.1 minimum is set by the language features the sources use. It has not been
   confirmed by building with a Swift 6.1 toolchain, and no CI checks it; the code was built
   and tested with Swift 6.3.3.
@@ -692,7 +693,7 @@ Also changed, and visible to your code:
 .package(url: "https://github.com/PRNDcompany/stinsen.git", from: "3.0.0")
 ```
 
-`from: "3.0.0"` resolves once the `3.0.0` tag exists. Until then, pin a branch or a revision, for example `.package(url: "https://github.com/PRNDcompany/stinsen.git", branch: "master")` or `revision: "<commit sha>"`.
+`from: "3.0.0"` resolves once the `3.0.0` tag exists. Until then, pin the commit that has the 3.0 sources: `.package(url: "https://github.com/PRNDcompany/stinsen.git", revision: "<commit sha>")`.
 
 The package depends on `swift-syntax` for the `StinsenRouteLine` macro product.
 
