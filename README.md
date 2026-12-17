@@ -329,7 +329,7 @@ shown. For "the transition is over", use the completion on `popLast(_:)` / `popT
 When a close's transition "ended" is approximate on two paths, and may change: a close that
 goes through SwiftUI's dismiss runs `action` a run loop turn after the dismissal was asked
 for (and after any UIKit transition under the coordinator), and a transition that reports
-nothing is cut off after 3 seconds and `action` runs then. Not specified at all — do not
+nothing is cut off after 3 seconds ([current value, may change](#current-behaviour-may-change)) and `action` runs then. Not specified at all — do not
 rely on what `action` does: closing a coordinator that is not one of its parent's screens or
 that has neither a screen nor a parent, closing a child of a `TabCoordinatable`, and
 releasing the coordinator before the transition ends.
@@ -410,11 +410,11 @@ actually is, so a presentation that attaches from a completion handler, after a 
 or into containment of its own is not mistaken for one that failed — and once it is up it is
 tracked like any other screen, whether or not anything announced its arrival.
 
-"May take its time" has an end: **3 seconds** after the presentation is started (the clock
+"May take its time" has an end: **3 seconds** ([current value, may change](#current-behaviour-may-change)) after the presentation is started (the clock
 starts before your closure is called, so a closure that itself takes long uses that time
 up), a screen that is still not on screen is reported as failed (see *What is guaranteed*). Two things are
 decided sooner. The library's own `.push`, `.modal` and `.fullScreen` are on screen when
-they return or they never will be, so they fail without waiting for the 3 seconds: one run
+they return or they never will be, so they fail without waiting for the 3 seconds ([current value, may change](#current-behaviour-may-change)): one run
 loop turn after the `route(...)` call returns, so that whatever the caller chained onto it is
 taken back with it. And a closure that returns without anything holding the view controller
 it was handed (the SwiftUI screen the library built) cannot show it later, so that fails on
