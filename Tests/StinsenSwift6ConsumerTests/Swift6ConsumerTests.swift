@@ -33,6 +33,20 @@ private final class ConsumerNavigationNoMainActor: NavigationCoordinatable {
     func makeMain() -> some View { EmptyView() }
 }
 
+// Conformance declared in an extension. The class must be @MainActor itself: an extension
+// conformance does not make the class main-actor isolated, and without it the `stack` default
+// value is "main actor-isolated default value in a nonisolated context" (Xcode 26.6). Stored
+// properties stay in the class body; extensions cannot hold them.
+@MainActor
+private final class ConsumerNavigationByExtension {
+    let stack = CoordinatorStack<ConsumerNavigationByExtension>(initial: \.main)
+    @Root var main = makeMain
+}
+
+extension ConsumerNavigationByExtension: NavigationCoordinatable {
+    func makeMain() -> some View { EmptyView() }
+}
+
 @MainActor
 private final class ConsumerTabs: TabCoordinatable {
     let child = TabChild(startingItems: [\ConsumerTabs.first])
