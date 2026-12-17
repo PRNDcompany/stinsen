@@ -5,22 +5,19 @@ import Stinsen
 
 // Swift 6 language mode twin of StinsenSwift5ConsumerTests: the same declarations and the same
 // `_compileOnly_` calls, built with `.swiftLanguageMode(.v6)` (see Package.swift). It exists to
-// check README's claim that an app in the Swift 6 language mode can call Stinsen's public API
-// from a synchronous nonisolated function and gets a *warning*, not an error.
+// check what README says about an app in the Swift 6 language mode: coordinators declared as
+// the README shows compile, and calls made from the main actor compile.
 //
 // Expected result of building this target:
-//   * it BUILDS (an error here breaks the whole SPM run, so only calls that are expected to
-//     compile live in this file; the calls that are likely to be errors are in
-//     .local/q3/swift6-probe, one target each);
-//   * every `_compileOnly_` function below that calls a Stinsen member produces a WARNING
-//     "call to main actor-isolated ... in a synchronous nonisolated context" (or the
-//     equivalent for a property read), never an error. Stinsen's public protocols and classes
-//     are `@preconcurrency @MainActor`, and that is what turns the isolation errors into
-//     warnings in the Swift 6 mode.
-//   * Route key paths (`\.other`, `\.first`) cannot be formed in a nonisolated function in the
-//     Swift 6 mode (error "cannot form key path to main actor-isolated property"), so the
-//     functions that form them are @MainActor, as an app's would be. The nonisolated form is
-//     checked as a compile error in .local/q3/misuse (S6KeyPathNonisolated).
+//   * it BUILDS (an error here breaks the whole SPM run, so only calls expected to compile are
+//     here);
+//   * the plain `_compileOnly_` functions are nonisolated and give WARNINGS ("call to main
+//     actor-isolated ... in a synchronous nonisolated context");
+//   * functions that form route key paths, or pass non-Sendable values across the main actor
+//     (route(to:_:)/popLast() on a generic coordinator, captureTabbedRouteLineSnapshot()), are
+//     @MainActor, as an app's would be: in a nonisolated function those are ERRORS in the Swift 6
+//     mode, checked as compile errors in .local/q3/misuse (S6KeyPathNonisolated,
+//     S6RouteAndPopLastNonisolated, S6CaptureSnapshotNonisolated).
 // Nothing here runs. Only the public API is used (no `@testable`).
 
 @MainActor
@@ -85,7 +82,7 @@ private func _compileOnly_tabCoordinatableExtension(_ tabs: ConsumerTabs) {
 }
 
 // RouteLineRestoration: the extension of TabCoordinatable (a synchronous capture, not the async restore)
-private func _compileOnly_routeLineRestoration(_ tabs: ConsumerTabs) {
+@MainActor private func _compileOnly_routeLineRestoration(_ tabs: ConsumerTabs) {
     _ = tabs.captureTabbedRouteLineSnapshot()
 }
 
@@ -112,7 +109,7 @@ private func _compileOnly_routeLineEntry() {
 
 // The two calls README names, in the generic shape that .local/p9c/swift6-isolation/Caller.swift
 // type-checked in the Swift 6 mode (two warnings: route(to:_:) and popLast()).
-private func _compileOnly_routeAndPopLast<C: NavigationCoordinatable, Output: View>(
+@MainActor private func _compileOnly_routeAndPopLast<C: NavigationCoordinatable, Output: View>(
     _ coordinator: C,
     route: KeyPath<C, Stinsen.Transition<C, Presentation, Void, Output>>
 ) {
