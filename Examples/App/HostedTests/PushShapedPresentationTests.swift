@@ -639,6 +639,135 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertTrue(observed[0].contains("no presenting view controller"))
     }
 
+    // MARK: - The default dismiss of a 2.x `UIKitPresentation(make:present:)`
+
+    // `UIKitPresentation(make:present:)` with no `dismiss:` takes the library's default dismiss.
+    // 2.1.1 (`Sources/PresentationType/UIKitPresentation.swift:33-48`) popped only when the
+    // navigation controller held MORE THAN TWO screens (`count > 2`); 3.0
+    // (`ClosurePresentation.defaultDismiss`) pops when it holds more than one (`count > 1`).
+    // `count` is read while the screen being closed is still in `viewControllers`, in both.
+    //
+    // So with the navigation controller holding [root, this screen] (depth 1) the two differ,
+    // and only there. 2.1.1 fell through to `viewController.dismiss(animated:)`, which UIKit hands
+    // up to whatever presented the navigation controller:
+    //   - navigation controller is the app's root, nothing presented it: nothing happened;
+    //   - navigation controller is itself a modal: the WHOLE modal closed.
+    // 3.0 pops the screen in both. Depth 2 and deeper pop in both versions.
+    //
+    // The tests pin 3.0. Where 2.1.1 differs the name says so. `popLast` is the close path: it
+    // reaches the closure through the host's teardown, which is where a non-built-in presentation's
+    // `dismiss` is called.
+
+    /// A 2.x-shaped presentation: `make` and `present` only. It pushes onto `navigation`, so where
+    /// the push lands is not what these tests ask. No `dismiss:`, which is the point.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    private func legacyPush(onto navigation: UINavigationController) -> AnyPresentationType {
+        AnyPresentationType(UIKitPresentation(
+            make: { content, _ in UIHostingController(rootView: content) },
+            present: { _, viewController in
+                navigation.pushViewController(viewController, animated: false)
+            }
+        ))
+    }
+
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    private func pushLegacyScreens(
+        _ count: Int,
+        onto navigation: UINavigationController,
+        by coordinator: PushCoordinator,
+        _ fixture: HostFixture
+    ) {
+        let first = navigation.viewControllers.count
+        for index in 0..<count {
+            coordinator.route(legacyPush(onto: navigation), to: Text("legacy \(index + 1)"))
+            fixture.awaitHostIdle(of: [coordinator.host], "legacy screen \(index + 1) is pushed", until: {
+                navigation.viewControllers.count == first + index + 1
+            }, timeout: 3)
+        }
+        XCTAssertEqual(navigation.viewControllers.count, first + count, "precondition: the screens are pushed")
+    }
+
+    /// Depth 1 on the app's own navigation controller. 2.1.1: `count == 2`, not `> 2`, so it fell
+    /// to `dismiss(animated:)` on a pushed screen nothing presented, which does nothing: the
+    /// screen stayed. 3.0 pops it.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testLegacyPresentWithoutDismiss_depthOne_onTheRootNavigation_Differs21_popsTheScreen() {
+        let coordinator = tracked(PushCoordinator())
+        let fixture = HostFixture(coordinator: coordinator)
+        pushLegacyScreens(1, onto: fixture.navigation, by: coordinator, fixture)
+        let root = fixture.navigation.viewControllers[0]
+
+        coordinator.popLast()
+        fixture.awaitHostIdle(of: [coordinator.host], "the screen is popped", until: {
+            fixture.navigation.viewControllers.count == 1 && fixture.navigation.transitionCoordinator == nil
+        }, timeout: 3)
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1, "2.1.1 left it there")
+        XCTAssertTrue(fixture.navigation.viewControllers.first === root)
+        XCTAssertNil(fixture.base.presentedViewController)
+    }
+
+    /// Depth 2 on the app's own navigation controller. `count == 3`: both versions pop one screen.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testLegacyPresentWithoutDismiss_depthTwo_onTheRootNavigation_Same21_popsOneScreen() {
+        let coordinator = tracked(PushCoordinator())
+        let fixture = HostFixture(coordinator: coordinator)
+        pushLegacyScreens(2, onto: fixture.navigation, by: coordinator, fixture)
+        let firstScreen = fixture.navigation.viewControllers[1]
+
+        coordinator.popLast()
+        fixture.awaitHostIdle(of: [coordinator.host], "the top screen is popped", until: {
+            fixture.navigation.viewControllers.count == 2 && fixture.navigation.transitionCoordinator == nil
+        }, timeout: 3)
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
+        XCTAssertTrue(fixture.navigation.viewControllers.last === firstScreen)
+    }
+
+    /// Depth 1 on a navigation controller that is itself a modal. 2.1.1: `dismiss(animated:)` on
+    /// the pushed screen reached the presenting side and closed the whole modal, root and all.
+    /// 3.0 pops the screen and leaves the modal up on its root.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testLegacyPresentWithoutDismiss_depthOne_onAModalNavigation_Differs21_popsAndKeepsTheModal() {
+        let coordinator = tracked(PushCoordinator())
+        let fixture = HostFixture(coordinator: coordinator)
+        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
+        let modal = fixture.base.presentedViewController
+        let modalRoot = modalNavigation.viewControllers[0]
+        pushLegacyScreens(1, onto: modalNavigation, by: coordinator, fixture)
+
+        coordinator.popLast()
+        fixture.awaitHostIdle(of: [coordinator.host], "the screen is popped", until: {
+            modalNavigation.viewControllers.count == 1 && modalNavigation.transitionCoordinator == nil
+        }, timeout: 3)
+
+        XCTAssertEqual(modalNavigation.viewControllers.count, 1)
+        XCTAssertTrue(modalNavigation.viewControllers.first === modalRoot)
+        XCTAssertTrue(fixture.base.presentedViewController === modal, "2.1.1 closed the whole modal here")
+        XCTAssertFalse(modal?.isBeingDismissed ?? true, "and it is not on its way out either")
+    }
+
+    /// Depth 2 on a modal navigation controller: both versions pop one screen and keep the modal.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testLegacyPresentWithoutDismiss_depthTwo_onAModalNavigation_Same21_popsOneScreenAndKeepsTheModal() {
+        let coordinator = tracked(PushCoordinator())
+        let fixture = HostFixture(coordinator: coordinator)
+        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
+        let modal = fixture.base.presentedViewController
+        pushLegacyScreens(2, onto: modalNavigation, by: coordinator, fixture)
+        let firstScreen = modalNavigation.viewControllers[1]
+
+        coordinator.popLast()
+        fixture.awaitHostIdle(of: [coordinator.host], "the top screen is popped", until: {
+            modalNavigation.viewControllers.count == 2 && modalNavigation.transitionCoordinator == nil
+        }, timeout: 3)
+
+        XCTAssertEqual(modalNavigation.viewControllers.count, 2)
+        XCTAssertTrue(modalNavigation.viewControllers.last === firstScreen)
+        XCTAssertTrue(fixture.base.presentedViewController === modal)
+        XCTAssertFalse(modal?.isBeingDismissed ?? true)
+    }
+
 }
 
 // MARK: - Test Helpers
