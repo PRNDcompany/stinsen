@@ -15,7 +15,7 @@ struct HomeScreen: View {
                 VStack {
                     ForEach(todosStore.favorites) { todo in
                         Button(todo.name) {
-                            authenticatedRouter
+                            _ = try? authenticatedRouter
                                 .focusFirst(\.todos)
                                 .child
                                 .popToRoot()

@@ -119,6 +119,22 @@ final class TabCoordinatableTests: XCTestCase {
         XCTAssertEqual(tappedCount, 1)
     }
 
+    func testTabFocusFirst_tabNotInItems_throwsRouteNotFound() {
+        let coordinator = FocusTabsCoordinator()
+        coordinator.setupAllTabs()
+        XCTAssertEqual(coordinator.child.allItems.count, 2)
+        coordinator.selectTab(1)
+
+        // `third` is declared on the coordinator but is not one of its `startingItems`.
+        XCTAssertThrowsError(try coordinator.focusFirst(\.third)) { error in
+            XCTAssertEqual(error as? FocusError, .routeNotFound)
+        }
+        XCTAssertEqual(coordinator.child.activeTab, 1, "a route that is not a tab leaves the selection where it was")
+
+        XCTAssertNoThrow(try coordinator.focusFirst(\.first))
+        XCTAssertEqual(coordinator.child.activeTab, 0)
+    }
+
     func testTabChildAllItemViewsReturnsNilWhenNoItems() {
         let child = TabChild(startingItems: [], activeTab: 0)
         XCTAssertNil(child.allItemViews)
@@ -291,6 +307,20 @@ final class TabCoordinatableTests: XCTestCase {
 @MainActor
 final class ImperativeTabCoordinator: TabCoordinatable {
     let child = TabChild(activeTab: 0)
+}
+
+/// Three tabs declared, two of them in `startingItems`.
+@MainActor
+private final class FocusTabsCoordinator: TabCoordinatable {
+    var child = TabChild(startingItems: [\FocusTabsCoordinator.first, \FocusTabsCoordinator.second])
+
+    @Route(tabItem: makeTabItem) var first = makeView
+    @Route(tabItem: makeTabItem) var second = makeView
+    @Route(tabItem: makeTabItem) var third = makeView
+
+    func makeView() -> some View { EmptyView() }
+
+    @ViewBuilder func makeTabItem(isActive: Bool) -> some View { EmptyView() }
 }
 
 @MainActor

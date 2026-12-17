@@ -424,7 +424,7 @@ final class Q16MiscHoleTests: XCTestCase {
         else { return }
 
         log.add("focusFirst(first).call")
-        tabs.focusFirst(\.first)
+        XCTAssertNoThrow(try tabs.focusFirst(\.first))
         log.add("focusFirst(first).returned")
         // A tab coordinator takes no route to send as a sentinel, so the repeat tap is watched for over a window.
         awaitNothingMoreObserved("onTapped announces a repeat tap", happened: { !tabs.repeatTaps.isEmpty })
@@ -452,7 +452,7 @@ final class Q16MiscHoleTests: XCTestCase {
         log.add("selectTab(1).returned selected=\(rig.tabBarController.selectedIndex)")
         tabs.selectTab(1)
         log.add("selectTab(1).again.returned")
-        tabs.focusFirst(\.second)
+        XCTAssertNoThrow(try tabs.focusFirst(\.second))
         log.add("focusFirst(second).returned")
         // A tab coordinator takes no route to send as a sentinel, so the repeat tap is watched for over a window.
         awaitNothingMoreObserved("onTapped announces a repeat tap", happened: { !tabs.repeatTaps.isEmpty })

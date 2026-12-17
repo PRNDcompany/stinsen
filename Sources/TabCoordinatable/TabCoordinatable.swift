@@ -23,19 +23,25 @@ public protocol TabCoordinatable: Coordinatable, ChildCoordinatorExposing {
      Searches the tabbar for the first route that matches the route and makes it the active tab.
 
      - Parameter route: The route that will be focused.
+
+     - Throws: `FocusError.routeNotFound`
+               if the route is not one of this coordinator's tabs.
      */
     @discardableResult func focusFirst<Output: Coordinatable>(
         _ route: KeyPath<Self, Content<Self, Output>>
-    ) -> Output
+    ) throws -> Output
 
     /**
      Searches the tabbar for the first route that matches the route and makes it the active tab.
 
      - Parameter route: The route that will be focused.
+
+     - Throws: `FocusError.routeNotFound`
+               if the route is not one of this coordinator's tabs.
      */
     @discardableResult func focusFirst<Output: View>(
         _ route: KeyPath<Self, Content<Self, Output>>
-    ) -> Self
+    ) throws -> Self
 }
 
 extension TabCoordinatable {
@@ -160,46 +166,42 @@ public extension TabCoordinatable {
         return tabBarController
     }
 
-    @discardableResult func focusFirst<Output: Coordinatable>(
-        _ route: KeyPath<Self, Content<Self, Output>>
-    ) -> Output {
+    /// The index of the first tab declared with `route`.
+    ///
+    /// Only the tabs this coordinator has — `child.allItems` — are searched, so a route that
+    /// is declared on the coordinator but was left out of `startingItems` is not found.
+    private func indexOfTab(_ route: AnyKeyPath) throws -> Int {
         if child.allItems == nil {
             setupAllTabs()
         }
 
-        guard let value = child.allItems.enumerated().first(where: { item in
-            guard item.element.keyPathIsEqual(route) else {
-                return false
-            }
+        guard let index = child.allItems.firstIndex(where: { $0.keyPathIsEqual(route) }) else {
+            throw FocusError.routeNotFound
+        }
+        return index
+    }
 
-            return true
-        }) else {
-            fatalError()
+    @discardableResult func focusFirst<Output: Coordinatable>(
+        _ route: KeyPath<Self, Content<Self, Output>>
+    ) throws -> Output {
+        let index = try indexOfTab(route)
+
+        // The tab for `route` was built from the closure `Content<Self, Output>` holds, so this
+        // cannot fail; it throws rather than trapping if that is ever not so, and before the
+        // selection moves.
+        guard let output = child.allItems[index].presentable as? Output else {
+            throw FocusError.routeNotFound
         }
 
-        self.child.activeTab = value.offset
+        self.child.activeTab = index
 
-        return value.element.presentable as! Output
+        return output
     }
 
     @discardableResult func focusFirst<Output: View>(
         _ route: KeyPath<Self, Content<Self, Output>>
-    ) -> Self {
-        if child.allItems == nil {
-            setupAllTabs()
-        }
-
-        guard let value = child.allItems.enumerated().first(where: { item in
-            guard item.element.keyPathIsEqual(route) else {
-                return false
-            }
-
-            return true
-        }) else {
-            fatalError()
-        }
-
-        self.child.activeTab = value.offset
+    ) throws -> Self {
+        self.child.activeTab = try indexOfTab(route)
 
         return self
     }
