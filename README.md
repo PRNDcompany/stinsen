@@ -395,7 +395,7 @@ static let slide = AnyPresentationType(
 
 `present:` keeps its meaning: it is handed the frontmost screen, whatever that is. Construct push-shaped presentations directly with `AnyPresentationType(make:push:dismiss:)`; `UIKitPresentation`'s initialisers are deprecated (see [Moving from 2.x](#moving-from-2x-)).
 
-When you omit `dismiss:` and give a `present:` closure that also takes the `PresentationContext` (`{ parent, vc, context in ... }`), the default dismiss pops when the screen's navigation controller holds more than one view controller (`viewControllers.count > 1`, changed from `> 2` in 2.x), so a pushed screen one level deep closes with `popViewController`; otherwise it dismisses.
+When you omit `dismiss:` with any `present:` form (with or without the `PresentationContext`), the default dismiss pops when the screen's navigation controller holds more than one view controller (`viewControllers.count > 1`, changed from `> 2` in 2.x), so a pushed screen one level deep closes with `popViewController`; otherwise it dismisses.
 
 Teardown always goes through your `dismiss` closure, so a reverse animation or your own
 cleanup is never skipped — including when a `PresentationType` you wrote returns a `kind` of
@@ -671,6 +671,7 @@ Taken from a comparison of the public symbols of 2.1.1 and 3.0: every symbol tha
 
 Also changed, and visible to your code:
 
+* A `present:` presentation without `dismiss:`, closed one screen deep (its navigation controller holds the root and this screen), now pops that screen. In 2.x it did nothing when the navigation controller was the app's root, and closed the whole modal when the navigation controller was itself presented modally. If you need the 2.x behaviour, pass `dismiss:`.
 * `root(_:)` and `root(_:_:)` always build the new root now. In 2.1.1 a call for the route that was already the root (with an equal input, if it took one) returned the current root and changed nothing. Check with `hasRoot(_:)` first if your code relies on that; it compares only the route, not the input, so if the input matters, compare it in your app.
 * `focusFirst(_:)` on a `TabCoordinatable` ×2 and on a `TabRouter` ×2 now `throws` `FocusError.routeNotFound` when the route is not one of the tabs, where 2.1.1 stopped with a bare `fatalError()`. Add `try`. `FocusError.errorDescription` is a `String?` now, so `localizedDescription` says "Route not found".
 * `hasRoot(_:)` on a coordinator route is no longer `@discardableResult`: an unused result is a warning.
