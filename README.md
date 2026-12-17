@@ -695,6 +695,10 @@ Also changed, and visible to your code:
   `captureRouteLineSnapshot()` and `restoreRouteLineSnapshot(from:)` (the `@RouteLineEntry`
   macro is in the separate `StinsenRouteLine` product).
 * **SwiftUI's `NavigationStack(path:)` interop.** Do not mix.
+* **New enum cases.** Public enums such as `PresentationKind`, `ScreenDisappearReason`,
+  `ScreenPresentationFailure` and `FocusError` may gain cases in a minor version. Give a
+  `switch` over them a plain `default:` case. `@unknown default` is meant for enums of binary frameworks built
+  for library evolution, and Stinsen is a source package.
 * **Non-iOS platforms.** `Package.swift` also declares macOS, only so the route-line macro's
   tests can build on the build machine; the library is for iOS only.
 
@@ -708,7 +712,10 @@ Also changed, and visible to your code:
 * The package builds in the **Swift 5 language mode** (`swiftLanguageModes: [.v5]`),
   whatever mode your app uses. Apps in the Swift 6 language mode can use it too:
   coordinators declared as in this README compile, with or without `@MainActor` on the
-  class. Call Stinsen from the main actor: from a synchronous nonisolated function a call
+  class. If the class declares its conformance in an extension
+  (`extension X: NavigationCoordinatable`), mark the class itself `@MainActor`: without it the
+  compiler (Xcode 26.6) rejects `let stack = CoordinatorStack(...)` as a main actor-isolated
+  default value in a nonisolated context. Call Stinsen from the main actor: from a synchronous nonisolated function a call
   can be an error, and a route key path (`\.someRoute`) formed there always is.
   The consumer target `Tests/StinsenSwift6ConsumerTests` (Swift 6 language mode) compiles,
   with Swift 6.3.3, coordinators with and without `@MainActor` and calls made from the main
