@@ -165,6 +165,12 @@ final class NavigationCoordinatableTests: XCTestCase {
         }
     }
 
+    func testFocusErrorRouteNotFound_localizedDescriptionNamesTheRoute() {
+        // `LocalizedError.errorDescription` is `String?`; a `String` there does not satisfy the
+        // requirement, and `localizedDescription` falls back to a generic "error 0" text.
+        XCTAssertTrue((FocusError.routeNotFound as Error).localizedDescription.contains("Route not found"))
+    }
+
     // MARK: - Root Management Tests
 
     func testRootSwitchesRootView() {
