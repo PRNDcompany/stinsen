@@ -553,7 +553,6 @@ an iOS Simulator `-destination`.
 
 # Moving from 2.x 🧳
 
-<!-- TabRouter: DRI 대기 -->
 **Router injection is gone.** Replace it with closures or constructor injection — give the
 view what it needs to ask, as in [Navigating](#navigating).
 
@@ -586,6 +585,7 @@ describes.
 | `stack.isInStack(_:)` taking a key path's hash (`Int`) | `stack.isInStack(\MyCoordinator.route)`, taking the key path itself. |
 | `UIKitPresentationType` (protocol) | Conform to `PresentationType` instead; it now requires the same three methods. |
 | `presented(parent:content:onAppeared:onDissmissed:)` | The label is `onDismissed:`. There is no shim for the old spelling, so a custom presentation that implements it must rename the label. |
+| `TabCoordinatable.Router` (`@EnvironmentObject var router: MyTabCoordinator.Router`) | Removed: 3.0 puts no router in the environment. Pass the coordinator, or `TabRouter(coordinator:)`, into the view's initialiser. |
 
 The two tables above are the ones most apps meet. The complete list follows, one line per symbol.
 
@@ -628,7 +628,8 @@ Taken from a comparison of the public symbols of 2.1.1 and 3.0: every symbol tha
 * `NavigationStack.currentRoute` (`Int`) — kept, deprecated (renamed). Use `currentRouteKey`; `currentRoute` stays as deprecated.
 * `NavigationStack.init(initial:_:)` — renamed with the type. Same initialiser on `CoordinatorStack`.
 * `NavigationCoordinatable.stack` (typed `NavigationStack<Self>`) — type changed; source-compatible. `stack` is now a `CoordinatorStack<Self>`.
-* `NavigationCoordinatable.Router` (typealias of `NavigationRouter<Self>`) — removed. No replacement: it went with `NavigationRouter`. `TabCoordinatable.Router` remains.
+* `NavigationCoordinatable.Router` (typealias of `NavigationRouter<Self>`) — removed. No replacement: it went with `NavigationRouter`.
+* `TabCoordinatable.Router` (typealias of `TabRouter<Self>`) — removed. 3.0 does not inject it into the environment; pass the coordinator, or `TabRouter(coordinator:)`, in. `TabRouter` stays.
 
 **Root queries on the coordinator**
 
