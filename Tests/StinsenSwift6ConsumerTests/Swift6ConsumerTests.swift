@@ -16,13 +16,19 @@ import Stinsen
 //   * functions that form route key paths, or pass non-Sendable values across the main actor
 //     (route(to:_:)/popLast() on a generic coordinator, captureTabbedRouteLineSnapshot()), are
 //     @MainActor, as an app's would be: in a nonisolated function those are ERRORS in the Swift 6
-//     mode, checked as compile errors in .local/q3/misuse (S6KeyPathNonisolated,
-//     S6RouteAndPopLastNonisolated, S6CaptureSnapshotNonisolated).
+//     mode, as the compiler reported in Xcode 26.6. Those error cases are not compiled here.
 // Nothing here runs. Only the public API is used (no `@testable`).
 
 @MainActor
 private final class ConsumerNavigation: NavigationCoordinatable {
     let stack = CoordinatorStack<ConsumerNavigation>(initial: \.main)
+    @Root var main = makeMain
+    func makeMain() -> some View { EmptyView() }
+}
+
+// The same declaration without @MainActor (the 2.x shape) must also compile in the Swift 6 mode.
+private final class ConsumerNavigationNoMainActor: NavigationCoordinatable {
+    let stack = CoordinatorStack<ConsumerNavigationNoMainActor>(initial: \.main)
     @Root var main = makeMain
     func makeMain() -> some View { EmptyView() }
 }
