@@ -672,7 +672,7 @@ Also changed, and visible to your code:
 * `root(_:)` and `root(_:_:)` always build the new root now. In 2.1.1 a call for the route that was already the root (with an equal input, if it took one) returned the current root and changed nothing. Check with `hasRoot(_:)` first if your code relies on that; it compares only the route, not the input, so if the input matters, compare it in your app.
 * `focusFirst(_:)` on a `TabCoordinatable` ×2 and on a `TabRouter` ×2 now `throws` `FocusError.routeNotFound` when the route is not one of the tabs, where 2.1.1 stopped with a bare `fatalError()`. Add `try`. `FocusError.errorDescription` is a `String?` now, so `localizedDescription` says "Route not found".
 * `hasRoot(_:)` on a coordinator route is no longer `@discardableResult`: an unused result is a warning.
-* Public declarations are `@MainActor` (or `nonisolated`, for `AnyCoordinator`, `Coordinatable.id` and a few like them). Calling `route(to:_:)` and `popLast()` on a `NavigationCoordinatable` from a synchronous nonisolated function was reported as a warning, not an error, in the Swift 6 language mode; other declarations have not been checked.
+* Public declarations are `@MainActor` (or `nonisolated`, for `AnyCoordinator`, `Coordinatable.id` and a few like them). `Coordinatable` and its refinements are `@preconcurrency @MainActor`. In the Swift 6 language mode, calling Stinsen's methods or reading its properties from a synchronous nonisolated function is a warning, but forming a route key path there (`\.someRoute`) is an error: build routes on the main actor.
 
 </details>
 
@@ -697,10 +697,11 @@ Also changed, and visible to your code:
   `swift-tools-version: 6.1`.
 * **iOS 15** or later.
 * The package builds in the **Swift 5 language mode** (`swiftLanguageModes: [.v5]`),
-  whatever mode your app uses. Apps in the Swift 6 language mode can use it too: calling
-  `route(to:_:)` and `popLast()` on a `NavigationCoordinatable` from a synchronous
-  nonisolated function was reported as a warning, not an error. Other calls have not been
-  checked.
+  whatever mode your app uses. Apps in the Swift 6 language mode can use it too:
+  coordinators declared as in this README compile, with or without `@MainActor` on the
+  class, and calls from a synchronous nonisolated function are warnings. The exception is a
+  route key path (`\.someRoute`) formed outside the main actor, which is an error in Swift 6.
+  Checked with Swift 6.3.3 by a Swift 6 language-mode consumer target in `Tests/`.
 * The 6.1 minimum is set by the language features the sources use. It has not been
   confirmed by building with a Swift 6.1 toolchain, and no CI checks it; the code was built
   and tested with Swift 6.3.3.

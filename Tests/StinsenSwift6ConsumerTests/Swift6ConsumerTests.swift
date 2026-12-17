@@ -17,6 +17,10 @@ import Stinsen
 //     equivalent for a property read), never an error. Stinsen's public protocols and classes
 //     are `@preconcurrency @MainActor`, and that is what turns the isolation errors into
 //     warnings in the Swift 6 mode.
+//   * Route key paths (`\.other`, `\.first`) cannot be formed in a nonisolated function in the
+//     Swift 6 mode (error "cannot form key path to main actor-isolated property"), so the
+//     functions that form them are @MainActor, as an app's would be. The nonisolated form is
+//     checked as a compile error in .local/q3/misuse (S6KeyPathNonisolated).
 // Nothing here runs. Only the public API is used (no `@testable`).
 
 @MainActor
@@ -46,11 +50,11 @@ private final class ConsumerRevoltRoot: NavigationCoordinatable {
     func makeOther() -> some View { EmptyView() }
 }
 
-private func _compileOnly_revoltRootAnimation(_ coordinator: ConsumerRevoltRoot) {
+@MainActor private func _compileOnly_revoltRootAnimation(_ coordinator: ConsumerRevoltRoot) {
     coordinator.root(\.other, animation: .easeInOut)
 }
 
-private func _compileOnly_revoltTabFocusFirst(_ tabs: ConsumerTabs) {
+@MainActor private func _compileOnly_revoltTabFocusFirst(_ tabs: ConsumerTabs) {
     _ = try? tabs.focusFirst(\.first)
 }
 
