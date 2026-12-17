@@ -326,12 +326,8 @@ public extension NavigationCoordinatable {
     }
 
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)? = nil) {
-
-        // Track for memory leak in debug mode
-        #if DEBUG
-        coordinator.trackForMemoryLeak()
-        #endif
-
+        // The DEBUG leak check is not made here: the screens this closes go through
+        // `NavigationHost.release(_:)`, which checks every coordinator it lets go of.
         host.reconcile()
 
         guard !stack.value.isEmpty else {
@@ -848,11 +844,15 @@ public extension NavigationCoordinatable {
         for host in hosts.reversed() { host.reconcile() }
 
         let closeAndReplace = { [self] in
-            // Deepest first: a coordinator's screens are above the screen that opened it.
+            // Deepest first: a coordinator's screens are above the screen that opened it. Each
+            // coordinator among them is checked by `NavigationHost.release(_:)` as it goes.
             for host in hosts.reversed() {
                 host.unwind(keepingFirst: 0, animated: false)
             }
             ensureRoot()
+            #if DEBUG
+            trackReplacedRoot(by: newItem)
+            #endif
             stack.root.updateItem(newItem, animation: animation, transition: transition, zOrder: zOrder)
         }
 
@@ -863,6 +863,29 @@ public extension NavigationCoordinatable {
         teardownHost()
         NavigationHost.afterTransitions(of: hosts, then: closeAndReplace)
     }
+
+    #if DEBUG
+    /// Hands the outgoing root coordinator to the DEBUG leak check, read before its slot is written over.
+    /// Nothing is checked when the root was a view, or when the switch puts the same coordinator back.
+    private func trackReplacedRoot(by newItem: NavigationRootItem) {
+        guard let outgoing = stack.root?.activeSlot?.item,
+              let object = Self.rootCoordinatorObject(of: outgoing.child),
+              object !== Self.rootCoordinatorObject(of: newItem.child) else { return }
+        CoordinatorMemoryLeakDetector.shared.trackClosed(
+            object, reason: "replaced", parent: self, route: outgoing.route.description
+        )
+    }
+
+    private static func rootCoordinatorObject(of child: ViewPresentable) -> AnyObject? {
+        if let screen = child as? Screen {
+            return screen.coordinatorValue.map { coordinatorInstance($0) }
+        }
+        if let coordinator = child as? any Coordinatable {
+            return coordinatorInstance(coordinator)
+        }
+        return nil
+    }
+    #endif
 
     /// Builds the root storage if no render has done it yet.
     ///

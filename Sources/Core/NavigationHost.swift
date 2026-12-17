@@ -378,7 +378,7 @@ final class NavigationHost {
         guard !routeRecords.isEmpty else { return }
         let removed = routeRecords
         routeRecords = []
-        release(removed)
+        release(removed, tornDown: true)
     }
 
     /// Reports and clears removed records, deepest first.
@@ -404,13 +404,25 @@ final class NavigationHost {
     ///
     /// `onDismiss` is unconditional and synchronous either way — it says a screen was
     /// removed, which we already know.
-    private func release(_ removed: [RouteRecord]) {
+    ///
+    /// Each record's coordinator is handed to the DEBUG leak check (`trackClosed`), here and nowhere
+    /// else on this path, so every way a screen's coordinator can leave goes through the one place:
+    /// `popLast`, `popToRoot`, `popTo`, `dismissCoordinator` and a root switch arrive by `unwind`;
+    /// the back button, the back swipe and a dragged-down modal arrive by `reconcile`; a parent's
+    /// close arrives by `teardown`, which is `tornDown`.
+    private func release(_ removed: [RouteRecord], tornDown: Bool = false) {
         for record in removed.reversed() {
             cascadeTeardown(record)
+            #if DEBUG
+            var leakCheckReason = tornDown ? ScreenDisappearReason.detached : Self.closeReason(of: record)
+            #endif
             if let viewController = record.viewController,
                let observation = ScreenLifecycleAttachment.attached(to: viewController, receiver: self),
                !observation.isHostVisible,
                observation.claimDisappearanceReport() {
+                #if DEBUG
+                leakCheckReason = .detached
+                #endif
                 lifecycleAware?.screenDidDisappear(record.route, viewController: viewController, reason: .detached)
                 // A screen that was already off-screen gets no `viewDidDisappear` when it
                 // is finally removed, so the queue would otherwise sit here until the
@@ -425,8 +437,29 @@ final class NavigationHost {
             }
             record.onDismiss?()
             record.child?.parent = nil
+            #if DEBUG
+            trackClosed(record, reason: String(describing: leakCheckReason))
+            #endif
         }
     }
+
+    #if DEBUG
+    /// The reason a record that was removed without UIKit having said why is reported under: the one
+    /// its kind of presentation closes with. A screen that was already covered is `.detached`, decided
+    /// where `release` reports it.
+    private static func closeReason(of record: RouteRecord) -> ScreenDisappearReason {
+        record.kind == .push ? .popped : .dismissed
+    }
+
+    /// Hands the coordinator a closed record held to the DEBUG leak check, under the parent and the
+    /// route it was opened as. A record that held a view or a view controller has nothing to check.
+    private func trackClosed(_ record: RouteRecord, reason: String) {
+        guard let child = record.childObject else { return }
+        CoordinatorMemoryLeakDetector.shared.trackClosed(
+            child, reason: reason, parent: owner, route: record.route.description
+        )
+    }
+    #endif
 
     private func cascadeTeardown(_ record: RouteRecord) {
         guard let child = record.childObject else { return }
@@ -1107,6 +1140,9 @@ final class NavigationHost {
         cascadeTeardown(record)
         record.onDismiss?()
         record.child?.parent = nil
+        #if DEBUG
+        trackClosed(record, reason: String(describing: reason))
+        #endif
 
         if let token { endTransition(token) }
     }

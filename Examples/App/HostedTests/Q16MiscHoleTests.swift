@@ -605,3 +605,580 @@ final class Q16MiscHoleTests: XCTestCase {
                  "nothing was reported as a misuse: \(misuse.map { $0.replacingOccurrences(of: "\n", with: " ") })")
     }
 }
+
+// MARK: - Q4. The DEBUG leak check on every way a coordinator is closed
+//
+//  Whichever way a coordinator leaves Stinsen's hands — `dismissCoordinator`, `popLast`, `popToRoot`, the
+//  back button, the back swipe, a modal taken down from UIKit, a root switch, a root switched inside a tab —
+//  one that is still in memory two seconds later is reported once, and one that is gone is not.
+//
+//  Every test closes two coordinators by the same path: `Q4HeldChild`, which the test keeps a strong
+//  reference to (or, for a root, the coordinator that owns it does), and `Q4FreedChild`, which nothing but
+//  Stinsen holds. The detector's own record of what it found (`reports`) is what is read: one report for the
+//  held one, with the reason, the parent and the route as the console line says them, and none for the
+//  freed one. The wait is the detector's own signal that a check has run to its end (`checkDidFinish`), not
+//  a time: the two seconds are the detector's, and a test that closes two coordinators pays them once.
+//
+//  What cannot be done from a test, and what is done instead
+//  - The back swipe is a touch on the screen edge, and a sheet is dragged down by one. Neither can be made
+//    from code. The swipe is an interactive pop made with UIKit's own machinery (`UIPercentDrivenInteractiveTransition`
+//    handed back by the navigation delegate, as `R1InteractiveTransitionTests` does), which gives UIKit the same
+//    interactive `transitionCoordinator` the gesture would. The sheet is taken down from UIKit's side through the
+//    screen's `presentationController`, not through anything Stinsen offers; what Stinsen hears of it is the
+//    screen's disappearance, as it would of a drag.
+//  - A tab coordinator has no call that replaces the coordinator a tab shows (tabs are only ever added), so the
+//    "tab" test is the one replacement that exists in a tab: the tab's own coordinator switches its root.
+
+#if DEBUG
+
+/// A coordinator the tests keep alive after it was closed.
+@MainActor
+private final class Q4HeldChild: NavigationCoordinatable {
+    let stack = CoordinatorStack<Q4HeldChild>(initial: \.main)
+
+    @Root var main = makeMain
+
+    func makeMain() -> some View { Text("held") }
+}
+
+/// A coordinator nothing keeps: it is gone once it is closed.
+@MainActor
+private final class Q4FreedChild: NavigationCoordinatable {
+    let stack = CoordinatorStack<Q4FreedChild>(initial: \.main)
+
+    @Root var main = makeMain
+
+    func makeMain() -> some View { Text("freed") }
+}
+
+/// The coordinator that opens the two children.
+@MainActor
+private final class Q4Parent: NavigationCoordinatable {
+    let stack = CoordinatorStack<Q4Parent>(initial: \.main)
+
+    @Root var main = makeMain
+
+    func makeMain() -> some View { Text("parent") }
+}
+
+/// A coordinator whose root is switched: from a coordinator nothing keeps, to one it keeps itself (as an app does
+/// that stores its flows in properties), to a view.
+@MainActor
+private final class Q4RootShell: NavigationCoordinatable {
+    let stack = CoordinatorStack<Q4RootShell>(initial: \.freed)
+
+    @Root var freed = makeFreed
+    @Root var held = makeHeld
+    @Root var incoming = makeIncoming
+
+    private(set) var keptRoot: Q4HeldChild?
+
+    func makeFreed() -> Q4FreedChild { Q4FreedChild() }
+
+    func makeHeld() -> Q4HeldChild {
+        let child = Q4HeldChild()
+        keptRoot = child
+        return child
+    }
+
+    func makeIncoming() -> some View { Text("incoming") }
+}
+
+/// A flow that has screens of its own open when its root is switched away.
+@MainActor
+private final class Q4Flow: NavigationCoordinatable {
+    let stack = CoordinatorStack<Q4Flow>(initial: \.main)
+
+    @Root var main = makeMain
+
+    func makeMain() -> some View { Text("flow") }
+}
+
+/// Its root is a `Q4Flow`, held weakly so that the shell does not keep it alive.
+@MainActor
+private final class Q4ChainShell: NavigationCoordinatable {
+    let stack = CoordinatorStack<Q4ChainShell>(initial: \.flow)
+
+    @Root var flow = makeFlow
+    @Root var incoming = makeIncoming
+
+    private(set) weak var flowChild: Q4Flow?
+
+    func makeFlow() -> Q4Flow {
+        let child = Q4Flow()
+        flowChild = child
+        return child
+    }
+
+    func makeIncoming() -> some View { Text("incoming") }
+}
+
+/// A tab coordinator with nothing declared: its tabs are added.
+@MainActor
+private final class Q4Tabs: TabCoordinatable {
+    let child = TabChild(activeTab: 0)
+}
+
+/// A coordinator whose root is a tab coordinator with two coordinator tabs: one the shell keeps, one nothing keeps.
+@MainActor
+private final class Q4TabbedShell: NavigationCoordinatable {
+    let stack = CoordinatorStack<Q4TabbedShell>(initial: \.tabs)
+
+    @Root var tabs = makeTabs
+    @Root var incoming = makeIncoming
+
+    private(set) var keptTab: Q4HeldChild?
+
+    func makeTabs() -> Q4Tabs {
+        let tabs = Q4Tabs()
+        let kept = Q4HeldChild()
+        keptTab = kept
+        tabs.addTab(kept, tabItem: { _ in Text("held") }, tabBarItem: { UITabBarItem(title: "held", image: nil, tag: 0) })
+        tabs.addTab(Q4FreedChild(), tabItem: { _ in Text("freed") }, tabBarItem: { UITabBarItem(title: "freed", image: nil, tag: 1) })
+        return tabs
+    }
+
+    func makeIncoming() -> some View { Text("incoming") }
+}
+
+/// What a back swipe asks of UIKit: an interactive pop that the test drives to its end.
+@MainActor
+private final class Q4InteractivePop: NSObject, UINavigationControllerDelegate, UIViewControllerAnimatedTransitioning {
+    let interaction = UIPercentDrivenInteractiveTransition()
+
+    func transitionDuration(using transitionContext: (any UIViewControllerContextTransitioning)?) -> TimeInterval { 0.3 }
+
+    func animateTransition(using transitionContext: any UIViewControllerContextTransitioning) {
+        let container = transitionContext.containerView
+        guard let from = transitionContext.view(forKey: .from) else {
+            transitionContext.completeTransition(false)
+            return
+        }
+        if let to = transitionContext.view(forKey: .to), to.superview !== container {
+            container.insertSubview(to, belowSubview: from)
+        }
+        let start = from.frame
+        UIView.animate(withDuration: transitionDuration(using: transitionContext), animations: {
+            from.frame.origin.x = start.width
+        }, completion: { _ in
+            let cancelled = transitionContext.transitionWasCancelled
+            if cancelled { from.frame = start }
+            transitionContext.completeTransition(!cancelled)
+        })
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        animationControllerFor operation: UINavigationController.Operation,
+        from fromVC: UIViewController,
+        to toVC: UIViewController
+    ) -> (any UIViewControllerAnimatedTransitioning)? {
+        operation == .pop ? self : nil
+    }
+
+    func navigationController(
+        _ navigationController: UINavigationController,
+        interactionControllerFor animationController: any UIViewControllerAnimatedTransitioning
+    ) -> (any UIViewControllerInteractiveTransitioning)? {
+        animationController === self ? interaction : nil
+    }
+}
+
+/// The parent in a window, with the two children open under it. `freed` is the one nothing keeps.
+@MainActor
+private final class Q4Scene {
+    let parent: Q4Parent
+    let rig: Rig<Q4Parent>
+    let held: Q4HeldChild
+    weak var freed: Q4FreedChild?
+
+    init(parent: Q4Parent, rig: Rig<Q4Parent>, held: Q4HeldChild) {
+        self.parent = parent
+        self.rig = rig
+        self.held = held
+    }
+
+    var navigation: UINavigationController { rig.navigation }
+
+    /// The screen the parent's record for `child` put on screen.
+    func screen(of child: AnyObject) -> UIViewController? {
+        parent.host.records.last { $0.childObject === child }?.viewController
+    }
+}
+
+@MainActor
+final class Q4LeakCheckTests: XCTestCase {
+
+    private let detector = CoordinatorMemoryLeakDetector.shared
+    private var closers: [() -> Void] = []
+    private var originalHandler: ((String) -> Void)!
+    private var originalObserver: ((String) -> Void)?
+
+    private let held = "Q4HeldChild"
+    private let freed = "Q4FreedChild"
+
+    override func setUp() {
+        super.setUp()
+        // Other tests' coordinators do not count here, and no alert comes up unless the test asks for it.
+        detector.resetForTesting()
+        CoordinatorMemoryLeakDetector.showsAlert = false
+        originalHandler = PresentationMisuse.assertHandler
+        originalObserver = PresentationMisuse.observer
+        PresentationMisuse.assertHandler = { _ in }
+        PresentationMisuse.observer = { _ in }
+    }
+
+    override func tearDown() {
+        closers.reversed().forEach { $0() }
+        closers = []
+        // Takes the alert window with it, so no alert is left over for the next test.
+        detector.resetForTesting()
+        PresentationMisuse.assertHandler = originalHandler
+        PresentationMisuse.observer = originalObserver
+        originalHandler = nil
+        originalObserver = nil
+        super.tearDown()
+    }
+
+    // MARK: - The eight ways to close
+
+    func testDismissCoordinator_isChecked() {
+        guard let scene = makeScene(.push, order: [.freed, .held]) else { return }
+        awaitChecks("both coordinators closed by dismissCoordinator are checked", of: [held, freed], count: 2) {
+            scene.held.dismissCoordinator()
+            awaitAtRest(scene, depth: 1, "the held coordinator's screen is gone")
+            scene.freed?.dismissCoordinator()
+        }
+        assertOnlyHeldReported(reason: "popped", route: "named(held)")
+    }
+
+    func testPopLast_isChecked() {
+        guard let scene = makeScene(.push, order: [.freed, .held]) else { return }
+        awaitChecks("both coordinators closed by popLast are checked", of: [held, freed], count: 2) {
+            scene.parent.popLast()
+            awaitAtRest(scene, depth: 1, "the held coordinator's screen is gone")
+            scene.parent.popLast()
+        }
+        assertOnlyHeldReported(reason: "popped", route: "named(held)")
+    }
+
+    /// The held one is under the freed one, so it was already covered when it was closed: UIKit has nothing more to
+    /// say of it, which is `.detached` everywhere else in Stinsen too.
+    func testPopToRoot_isChecked() {
+        guard let scene = makeScene(.push, order: [.held, .freed]) else { return }
+        awaitChecks("both coordinators closed by popToRoot are checked", of: [held, freed], count: 2) {
+            scene.parent.popToRoot()
+        }
+        assertOnlyHeldReported(reason: "detached", route: "named(held)")
+    }
+
+    func testBackButton_isChecked() {
+        guard let scene = makeScene(.push, order: [.freed, .held]) else { return }
+        // The back button is `popViewController` called by UIKit, with nothing of Stinsen's in the call.
+        awaitChecks("both coordinators closed by the back button are checked", of: [held, freed], count: 2) {
+            scene.navigation.popViewController(animated: true)
+            awaitAtRest(scene, depth: 1, "the held coordinator's screen is gone")
+            scene.navigation.popViewController(animated: true)
+        }
+        assertOnlyHeldReported(reason: "popped", route: "named(held)")
+    }
+
+    func testBackSwipe_isChecked() {
+        guard let scene = makeScene(.push, order: [.freed, .held]) else { return }
+        awaitChecks("both coordinators closed by a back swipe are checked", of: [held, freed], count: 2) {
+            swipeBack(scene, toDepth: 1)
+            swipeBack(scene, toDepth: 0)
+        }
+        assertOnlyHeldReported(reason: "popped", route: "named(held)")
+    }
+
+    func testModalDismissedFromUIKit_isChecked() {
+        guard let scene = makeScene(.modal, order: [.freed, .held]) else { return }
+        awaitChecks("both coordinators whose modals UIKit took down are checked", of: [held, freed], count: 2) {
+            dismissFromUIKit(scene.screen(of: scene.held))
+            awaitAtRest(scene, depth: 1, "the held coordinator's modal is gone")
+            dismissFromUIKit(scene.freed.flatMap { scene.screen(of: $0) })
+        }
+        assertOnlyHeldReported(reason: "dismissed", route: "named(held)")
+    }
+
+    func testRootSwitch_isChecked() {
+        let shell = Q4RootShell()
+        guard makeRig(shell) != nil else { return }
+        awaitChecks("the roots that were switched away from are checked", of: [held, freed], count: 2) {
+            shell.root(\.held)
+            shell.root(\.incoming)
+        }
+        assertOnlyHeldReported(reason: "replaced", parent: "Q4RootShell", route: "held")
+    }
+
+    func testRootSwitchInATab_isChecked() {
+        let shell = Q4RootShell()
+        let tabs = Q4Tabs()
+        tabs.addTab(shell, tabItem: { _ in Text("shell") }, tabBarItem: { UITabBarItem(title: "shell", image: nil, tag: 0) })
+        guard let bar = tabs.viewController() as? UITabBarController else {
+            XCTFail("[setup] the tab coordinator hosts a UITabBarController")
+            return
+        }
+        let window = AppHostWindow.make()
+        window.rootViewController = bar
+        window.makeKeyAndVisible()
+        bar.loadViewIfNeeded()
+        window.layoutIfNeeded()
+        closers.append { window.isHidden = true; window.rootViewController = nil }
+        awaitObserved("the tab bar controller is in the window", timeout: 3) { bar.viewIfLoaded?.window != nil }
+
+        awaitChecks("the roots a tab's coordinator switched away from are checked", of: [held, freed], count: 2) {
+            shell.root(\.held)
+            shell.root(\.incoming)
+        }
+        assertOnlyHeldReported(reason: "replaced", parent: "Q4RootShell", route: "held")
+        XCTAssertNotNil(shell.keptRoot, "[setup] the shell kept the root the test expected to be reported")
+    }
+
+    /// The root being switched away from is a tab coordinator. Its tabs have no screen record to be reached from, so
+    /// they are checked as the root goes: each tab coordinator on its own, for the reason the root was closed (`replaced`),
+    /// with the tab coordinator as its parent and the tab's place as its route. The tab coordinator itself is checked too.
+    func testRootSwitchAwayFromTabs_checksEveryTab() {
+        let shell = Q4TabbedShell()
+        guard makeRig(shell) != nil else { return }
+        awaitChecks("the tab coordinator and both of its tabs are checked", of: [held, freed, "Q4Tabs"], count: 3) {
+            shell.root(\.incoming)
+        }
+        XCTAssertNotNil(shell.keptTab, "[setup] the shell built the tabs")
+        assertOnlyHeldReported(reason: "replaced", parent: "Q4Tabs", route: "tab 0")
+        withExtendedLifetime(shell) {}
+    }
+
+    /// A tab coordinator shown as a modal, closed by its parent. A tab coordinator has no `dismissCoordinator()` of its
+    /// own (only a navigation coordinator does, and a tab's inner coordinator asking its tab coordinator to close it is
+    /// reported as misuse and closes nothing), so the close is the call `dismissCoordinator()` makes on a navigation
+    /// coordinator: the parent's `dismissChild(coordinator:)`. The tab coordinator is the record's child, so it is
+    /// checked by `release`, and its tabs, which have no record, by the rule for what hangs beneath it: the reason
+    /// is the modal's (`dismissed`), the parent is the tab coordinator, the route is the tab's place.
+    func testModalTabsDismissed_checksEveryTab() {
+        let parent = Q4Parent()
+        guard let rig = makeRig(parent) else { return }
+        let keptTab = Q4HeldChild()
+        openModalTabs(on: parent, keeping: keptTab)
+        guard let record = parent.host.records.last,
+              awaitArrival(of: record.id, on: parent.host, "the tab coordinator's modal is up", timeout: 3) else {
+            XCTFail("[setup] the tab coordinator's modal is up")
+            return
+        }
+        awaitHostIdle(of: [parent.host], "the modal is at rest", until: {
+            var top: UIViewController = rig.navigation
+            while let presented = top.presentedViewController { top = presented }
+            return top.transitionCoordinator == nil
+        }, timeout: 3)
+
+        awaitChecks("the tab coordinator and both of its tabs are checked", of: [held, freed, "Q4Tabs"], count: 3) {
+            if let tabs = parent.host.records.last?.childObject as? Q4Tabs {
+                tabs.parent?.dismissChild(coordinator: tabs, action: nil)
+            } else {
+                XCTFail("[setup] the parent's last screen is the tab coordinator")
+            }
+        }
+        assertOnlyHeldReported(reason: "dismissed", parent: "Q4Tabs", route: "tab 0")
+        withExtendedLifetime(keptTab) {}
+    }
+
+    // MARK: - A root switch checks the whole flow that was open under the old root
+
+    /// The old root has two screens of its own open, each a coordinator the test keeps. Each is checked on its own, by
+    /// the unwind that closes them, and each reports the flow that opened it. The old root itself is gone, so it is
+    /// checked and not reported. Alerts are on, so the two are two alerts: one window, two alerts in its presented chain.
+    func testRootSwitch_checksEveryScreenOfTheOldRoot_andTheAlertsStack() {
+        CoordinatorMemoryLeakDetector.showsAlert = true
+        let shell = Q4ChainShell()
+        guard makeRig(shell) != nil, let flow = shell.flowChild else {
+            XCTFail("[setup] the shell is in a window and has built its root flow")
+            return
+        }
+        let first = Q4HeldChild()
+        let second = Q4HeldChild()
+        flow.route(.push, to: first, id: "first")
+        flow.route(.push, to: second, id: "second")
+        // The second one's arrival is after the first one's: the host shows them in the order they were asked for.
+        guard let last = flow.host.records.last,
+              awaitArrival(of: last.id, on: flow.host, "both screens of the flow are up", timeout: 3) else {
+            XCTFail("[setup] both screens of the flow are up")
+            return
+        }
+
+        let settled = XCTestExpectation(description: "both alerts are presented")
+        detector.alertsDidSettle = { settled.fulfill() }
+        awaitChecks("the two screens and the flow itself are checked", of: [held, "Q4Flow"], count: 3) {
+            shell.root(\.incoming)
+        }
+        XCTAssertEqual(XCTWaiter().wait(for: [settled], timeout: 5), .completed, "gave up waiting for the alerts to be presented")
+
+        XCTAssertEqual(detector.reports.map(\.coordinatorType), [held, held], "each screen is reported once, and the flow is not")
+        XCTAssertEqual(Set(detector.reports.map(\.route)), ["named(first)", "named(second)"])
+        XCTAssertEqual(Set(detector.reports.map(\.parentType)), ["Q4Flow"])
+        // The one on top is `popped`; the one under it was already covered when the flow was emptied, which is `detached`.
+        XCTAssertTrue(Set(detector.reports.map(\.reason)).isSubset(of: ["popped", "detached"]), "\(detector.reports)")
+        XCTAssertEqual(detector.alertsOnScreen.count, 2, "one alert for each coordinator still in memory, stacked")
+        XCTAssertTrue(detector.alertsOnScreen.allSatisfy { $0.message?.contains(held) == true })
+
+        // The alerts are taken down before the next test.
+        detector.resetForTesting()
+        XCTAssertTrue(detector.alertsOnScreen.isEmpty, "the alert window is closed")
+        withExtendedLifetime((first, second)) {}
+    }
+
+    // MARK: - The setting, the line
+
+    func testTheAlertIsOnByDefault() {
+        detector.resetForTesting()
+        XCTAssertTrue(CoordinatorMemoryLeakDetector.showsAlert)
+    }
+
+    /// Off: no alert at all, and the report (what the console line is made of) is the same.
+    func testTurningTheAlertOff_leavesTheReportAndRaisesNoAlert() {
+        CoordinatorMemoryLeakDetector.showsAlert = false
+        XCTAssertFalse(CoordinatorMemoryLeakDetector.showsAlert)
+        guard let scene = makeScene(.push, order: [.held]) else { return }
+        awaitChecks("the held coordinator is checked", of: [held], count: 1) {
+            scene.parent.popLast()
+        }
+        XCTAssertEqual(detector.reports.count, 1)
+        XCTAssertEqual(
+            detector.reports.first?.line,
+            "Stinsen: Q4HeldChild is still in memory 2s after it was closed (popped), opened by Q4Parent as named(held)"
+        )
+        XCTAssertTrue(detector.alertsOnScreen.isEmpty, "no alert is raised when the setting is off")
+    }
+
+    // MARK: - Helpers
+
+    private enum Child { case held, freed }
+
+    /// Waits for the checks of `count` closed coordinators of `types` to run to their end. `start` closes them.
+    private func awaitChecks(
+        _ what: String, of types: [String], count: Int,
+        file: StaticString = #filePath, line: UInt = #line,
+        start: () -> Void
+    ) {
+        let expectation = XCTestExpectation(description: what)
+        expectation.expectedFulfillmentCount = count
+        expectation.assertForOverFulfill = false
+        detector.checkDidFinish = { type, _ in
+            if types.contains(type) { expectation.fulfill() }
+        }
+        start()
+        let result = XCTWaiter().wait(for: [expectation], timeout: 8)
+        detector.checkDidFinish = nil
+        if result != .completed {
+            XCTFail("gave up after the 8 s ceiling waiting for: \(what)", file: file, line: line)
+        }
+    }
+
+    private func reports(of type: String) -> [CoordinatorMemoryLeakDetector.Report] {
+        detector.reports.filter { $0.coordinatorType == type }
+    }
+
+    /// The held coordinator is reported once, in the words of the console line; the one that was freed is not.
+    private func assertOnlyHeldReported(
+        reason: String, parent: String = "Q4Parent", route: String,
+        file: StaticString = #filePath, line: UInt = #line
+    ) {
+        let found = reports(of: held)
+        XCTAssertEqual(found.count, 1, "the coordinator that stayed in memory is reported once: \(detector.reports)", file: file, line: line)
+        if let report = found.first {
+            XCTAssertEqual(report.reason, reason, file: file, line: line)
+            XCTAssertEqual(report.parentType, parent, file: file, line: line)
+            if route.hasPrefix("named(") || route.hasPrefix("tab ") || route == "root" {
+                XCTAssertEqual(report.route, route, file: file, line: line)
+            } else {
+                // A declared route is printed as its key path.
+                XCTAssertTrue(report.route.hasPrefix("declared(") && report.route.contains(route), "route: \(report.route)", file: file, line: line)
+            }
+            XCTAssertEqual(
+                report.line,
+                "Stinsen: \(held) is still in memory 2s after it was closed (\(reason)), opened by \(parent) as \(report.route)",
+                file: file, line: line
+            )
+        }
+        XCTAssertEqual(reports(of: freed).count, 0, "a coordinator that was released is not reported: \(detector.reports)", file: file, line: line)
+        XCTAssertEqual(detector.reports.count, found.count, "nothing else is reported: \(detector.reports)", file: file, line: line)
+    }
+
+    private func makeRig<Root: NavigationCoordinatable>(_ coordinator: Root) -> Rig<Root>? {
+        let rig = Rig(coordinator)
+        closers.append { rig.close() }
+        guard awaitHostIdle(of: [coordinator.host], "the root screen is in the window",
+                            until: { rig.navigation.viewControllers.first?.viewIfLoaded?.window != nil }, timeout: 3) else { return nil }
+        return rig
+    }
+
+    /// The parent in a window with the two children open, in `order`, the first one first. `.held` is the one the test
+    /// keeps; `.freed` is the one nothing but Stinsen holds.
+    private func makeScene(_ presentation: AnyPresentationType, order: [Child]) -> Q4Scene? {
+        let parent = Q4Parent()
+        guard let rig = makeRig(parent) else { return nil }
+        let scene = Q4Scene(parent: parent, rig: rig, held: Q4HeldChild())
+        for (index, child) in order.enumerated() {
+            switch child {
+            case .held:
+                parent.route(presentation, to: scene.held, id: "held")
+            case .freed:
+                let freed = Q4FreedChild()
+                scene.freed = freed
+                parent.route(presentation, to: freed, id: "freed")
+            }
+            guard let record = parent.host.records.last else {
+                XCTFail("[setup] the route is on the host's books")
+                return nil
+            }
+            guard awaitArrival(of: record.id, on: parent.host, "the \(child) coordinator's screen is up", timeout: 3) else { return nil }
+            awaitAtRest(scene, depth: index + 1, "the \(child) coordinator's screen is at rest")
+        }
+        return scene
+    }
+
+    /// Opens a tab coordinator over `parent`'s screen as a modal. Nothing here keeps it: it is held by its record only.
+    private func openModalTabs(on parent: Q4Parent, keeping kept: Q4HeldChild) {
+        let tabs = Q4Tabs()
+        tabs.addTab(kept, tabItem: { _ in Text("held") }, tabBarItem: { UITabBarItem(title: "held", image: nil, tag: 0) })
+        tabs.addTab(Q4FreedChild(), tabItem: { _ in Text("freed") }, tabBarItem: { UITabBarItem(title: "freed", image: nil, tag: 1) })
+        parent.route(.modal, to: tabs, id: "tabs")
+    }
+
+    /// `depth` screens are open under the parent and UIKit is not in the middle of showing or removing one.
+    @discardableResult
+    private func awaitAtRest(_ scene: Q4Scene, depth: Int, _ what: String) -> Bool {
+        awaitHostIdle(of: [scene.parent.host], what, until: {
+            var top: UIViewController = scene.navigation
+            while let presented = top.presentedViewController { top = presented }
+            return scene.parent.host.records.count == depth
+                && scene.navigation.transitionCoordinator == nil
+                && top.transitionCoordinator == nil
+        }, timeout: 3)
+    }
+
+    /// A pop UIKit makes interactively, as a swipe from the screen edge does, driven by the test to its end.
+    private func swipeBack(_ scene: Q4Scene, toDepth depth: Int) {
+        let navigation = scene.navigation
+        let saved = navigation.delegate
+        let swipe = Q4InteractivePop()
+        navigation.delegate = swipe
+        defer { navigation.delegate = saved }
+        navigation.popViewController(animated: true)
+        awaitObserved("the pop's interactive transition has begun", timeout: 3) { navigation.transitionCoordinator?.isInteractive == true }
+        swipe.interaction.update(0.3)
+        swipe.interaction.finish()
+        awaitAtRest(scene, depth: depth, "the swipe has popped the screen")
+    }
+
+    /// The sheet taken down by UIKit, from the screen's own `presentationController`.
+    private func dismissFromUIKit(_ screen: UIViewController?) {
+        guard let screen else {
+            XCTFail("[setup] the coordinator has a screen to take down")
+            return
+        }
+        screen.presentationController?.presentingViewController.dismiss(animated: true)
+    }
+}
+
+#endif
