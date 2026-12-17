@@ -401,8 +401,8 @@ Teardown always goes through your `dismiss` closure, so a reverse animation or y
 cleanup is never skipped — including when a `PresentationType` you wrote returns a `kind` of
 `.push` or `.modal`. That declaration is read for diagnostics only; whether a screen can be
 taken down through UIKit directly is decided by who built the presentation, not by what it
-calls itself. (`AnyPresentationType`'s closure initialisers take no `kind`: what they build
-is `.custom`.) A custom presentation is typed to whatever `make` returns and can only present that
+calls itself. (`AnyPresentationType`'s closure initialisers take no `kind`: the `present:` forms build
+`.custom`, and `make:push:dismiss:` builds `.push`.) A custom presentation is typed to whatever `make` returns and can only present that
 type — routing another kind of view controller through it trips an assertion saying so.
 
 Your `present` closure may take its time. A screen is not assumed to be on screen until it
@@ -569,6 +569,8 @@ an iOS Simulator `-destination`.
 
 # Moving from 2.x 🧳
 
+**Minimums go up.** iOS 14 → 15, and Swift tools 5.7 → 6.1 (Xcode 16.3 or later). See [Requirements](#requirements).
+
 **Router injection is gone.** Replace it with closures or constructor injection — give the
 view what it needs to ask, as in [Navigating](#navigating).
 
@@ -672,7 +674,7 @@ Also changed, and visible to your code:
 * `root(_:)` and `root(_:_:)` always build the new root now. In 2.1.1 a call for the route that was already the root (with an equal input, if it took one) returned the current root and changed nothing. Check with `hasRoot(_:)` first if your code relies on that; it compares only the route, not the input, so if the input matters, compare it in your app.
 * `focusFirst(_:)` on a `TabCoordinatable` ×2 and on a `TabRouter` ×2 now `throws` `FocusError.routeNotFound` when the route is not one of the tabs, where 2.1.1 stopped with a bare `fatalError()`. Add `try`. `FocusError.errorDescription` is a `String?` now, so `localizedDescription` says "Route not found".
 * `hasRoot(_:)` on a coordinator route is no longer `@discardableResult`: an unused result is a warning.
-* Public declarations are `@MainActor` (or `nonisolated`, for `AnyCoordinator`, `Coordinatable.id` and a few like them). `Coordinatable` and its refinements are `@preconcurrency @MainActor`. In the Swift 6 language mode, call Stinsen from the main actor: from a synchronous nonisolated function a call can be an error (for example `route(to:_:)` and `popLast()` on a generic coordinator, whose values cannot cross to the main actor), and forming a route key path there (`\.someRoute`) is always an error. Some other calls there are reported only as warnings.
+* Public declarations are `@MainActor` (or `nonisolated`, for `AnyCoordinator`, `Coordinatable.id` and a few like them). `Coordinatable` and its refinements are `@preconcurrency @MainActor`. In the Swift 6 language mode, call Stinsen from the main actor: from a synchronous nonisolated function a call can be an error (for example `route(to:_:)` and `popLast()` on a generic coordinator, whose values cannot cross to the main actor), and forming a route key path there (`\.someRoute`) is always an error, as the compiler reported in Xcode 26.6 (not checked by a test in this repository). Some other calls there are reported only as warnings.
 
 </details>
 
@@ -687,7 +689,8 @@ Also changed, and visible to your code:
   `captureRouteLineSnapshot()` and `restoreRouteLineSnapshot(from:)` (the `@RouteLineEntry`
   macro is in the separate `StinsenRouteLine` product).
 * **SwiftUI's `NavigationStack(path:)` interop.** Do not mix.
-* **Non-iOS platforms.**
+* **Non-iOS platforms.** `Package.swift` also declares macOS, only so the route-line macro's
+  tests can build on the build machine; the library is for iOS only.
 
 # Installation 💾
 
@@ -701,7 +704,10 @@ Also changed, and visible to your code:
   coordinators declared as in this README compile, with or without `@MainActor` on the
   class. Call Stinsen from the main actor: from a synchronous nonisolated function a call
   can be an error, and a route key path (`\.someRoute`) formed there always is.
-  Checked with Swift 6.3.3 by a Swift 6 language-mode consumer target in `Tests/`.
+  The consumer target `Tests/StinsenSwift6ConsumerTests` (Swift 6 language mode) compiles,
+  with Swift 6.3.3, coordinators with and without `@MainActor` and calls made from the main
+  actor. That calls from a nonisolated function can be errors is what the compiler reported
+  in Xcode 26.6; no test in this repository checks it.
 * The 6.1 minimum is set by the language features the sources use. It has not been
   confirmed by building with a Swift 6.1 toolchain, and no CI checks it; the code was built
   and tested with Swift 6.3.3.
