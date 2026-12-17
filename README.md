@@ -308,7 +308,7 @@ covered and sends nothing more when it is finally removed.
 | A new root closes the old root's screens | `root(_:)` closes every screen opened under the outgoing root — this coordinator's and its child coordinators', all the way down — without animating them. If any of those coordinators has a transition in flight, the call runs their `onDismiss` closures at once, and takes the screens down and puts the new root in when the transitions end. |
 | `CoordinatorLifecycleAware` | **Observations.** Reported when UIKit says so, and they inherit UIKit's silences. |
 | The stack matching what is on screen | Membership is derived from UIKit on every operation, so it is correct even after a close the coordinator did not initiate. |
-| One transition at a time, per coordinator | Within one coordinator, a route waits for the one before it to finish. Separate coordinators keep separate queues, but a route also waits while the screen it would be shown from is still in a UIKit transition — whoever started it. The wait is bounded by **3 seconds** (`NavigationHost.transitionTimeout`): that long after the presentation is started, a route whose screen is still not on screen is declared failed. |
+| One transition at a time, per coordinator | Within one coordinator, a route waits for the one before it to finish. Separate coordinators keep separate queues, but a route also waits while the screen it would be shown from is still in a UIKit transition — whoever started it. The wait is bounded by **3 seconds**: if a transition never reports that it ended, the queue is released after 3 seconds and the next route goes on; and a route whose screen is still not on screen 3 seconds after its presentation is started is declared failed. |
 | A waiting route arrives or visibly fails | A screen that never gets on screen is removed, its `onDismiss` runs once, `CoordinatorLifecycleAware.screenDidFailToAppear(_:reason:)` is called, and a fault is written to the log (`subsystem: Stinsen`, `category: presentation`) — in both release and DEBUG builds. DEBUG also asserts on structural failures (`.noNavigationContainer`, `.notOnScreenAfterPresent`); `.timedOut` logs without asserting. The queue then moves on. |
 | A push goes onto the navigation container the core chose | A push-shaped presentation (the built-in `.push`, or `AnyPresentationType(make:push:dismiss:)`) is handed the `UINavigationController` that the frontmost screen sits in or holds. If there is none — the frontmost screen is a modal that is not inside a navigation controller — its closure is **not called**, the failure is reported as above with the reason `.noNavigationContainer` (one run loop turn after the `route(...)` call returns), and `onDismiss` still runs **exactly once**. |
 | View controllers you pass in | **Not wrapped or subclassed**: the object you routed to is the one on screen. One thing is attached — the invisible lifecycle child described under [UIKit and SwiftUI](#uikit-and-swiftui-) — so `viewDidLoad` runs before the push. A navigation, tab, split or page view controller you built gets nothing attached. |
@@ -579,6 +579,74 @@ describes.
 | `PresentationType.makePresented(...)` | No longer a requirement. A custom `PresentationType` implements `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)` — or build one with `AnyPresentationType(make:present:dismiss:)`. |
 | `ViewControllerPresented` | Gone with `makePresented`, whose result carried it. Nothing replaces it; a custom presentation is the `PresentationType` above. |
 | `stack.isInStack(_:)` taking a key path's hash (`Int`) | `stack.isInStack(\MyCoordinator.route)`, taking the key path itself. |
+
+The two tables above are the ones most apps meet. The complete list follows, one line per symbol.
+
+<details>
+<summary>Every public symbol removed since 2.1.1</summary>
+
+Taken from a comparison of the public symbols of 2.1.1 and 3.0: every symbol that is no longer declared as it was. Where the old name is still there as a deprecated declaration, it says so. Counts are overloads.
+
+
+**Router injection: `NavigationRouter`**
+
+* `NavigationRouter<T>` (the class), `init(id:coordinator:)`, `.id`, `.coordinator`, `.objectWillChange` — removed. No replacement: no router is put in the environment. Give the view closures or constructor-injected values.
+* `NavigationRouter.route(to:)` ×2, `route(to:_:)` ×2 — removed from the router; same call on the coordinator. Call `route(to:)` / `route(to:_:)` on the coordinator itself.
+* `NavigationRouter.root(_:)` ×4, `root(_:_:)` ×2 — removed from the router; same call on the coordinator. Call `root(_:)` / `root(_:_:)` on the coordinator itself.
+* `NavigationRouter.root(_:_:comparator:)` ×2 — removed. No replacement: `root` takes no `comparator:` any more.
+* `NavigationRouter.focusFirst(_:)` ×4, `focusFirst(_:_:)` ×2, `focusFirst(_:_:comparator:)` ×2 — removed from the router; same call on the coordinator. Call `focusFirst(...)` on the coordinator itself, `comparator:` forms included.
+* `NavigationRouter.isRoot(_:)` ×3, `isRootk(_:)` ×1 (a typo in 2.1.1) — removed; the coordinator no longer has `isRoot` either. Use `hasRoot(_:)` on the coordinator: `!= nil` for a coordinator route, a `Bool` for a view or view-controller route.
+* `NavigationRouter.isRoot(_:_:)` ×2, `isRoot(_:_:comparator:)` ×2 — removed. No replacement: the root's input is no longer compared. Compare it in the app.
+* `NavigationRouter.hasRoot(_:)` ×2 — removed from the router; same call on the coordinator. Call `hasRoot(_:)` on the coordinator.
+* `NavigationRouter.hasRoot(_:_:)` ×1, `hasRoot(_:_:comparator:)` ×1 — removed. No replacement: the input is no longer compared.
+* `NavigationRouter.dismissCoordinator(_:)`, `popLast(_:)`, `popToRoot(_:)` — removed from the router; same call on the coordinator. Call them on the coordinator itself.
+* `NavigationRouter.pop(_:)` — removed. No direct replacement. `popLast(_:)` closes the top screen; `popTo(id:_:)` closes down to a named one.
+
+**Router lookup: `RouterStore`, `@RouterObject`**
+
+* `RouterStore` (class), `store(router:)`, `shared`, `retrieve()` — removed. No replacement: the router is gone, and so is its registry.
+* `@RouterObject` (property wrapper), `wrappedValue`, `init()` — removed. No replacement: it read the router out of `RouterStore`.
+* `routerStorable` ×2 and `RouterStoreType` on `NavigationCoordinatable`; same ×3 on `TabCoordinatable` — removed. No replacement: they served `RouterStore`, and the core never calls them. An implementation you wrote is just an unused property now.
+
+**Helpers**
+
+* `WeakMapTable.value(forKey:default:)`, `forceCastedValue(forKey:default:)` — removed. No replacement: helpers only `RouterStore` used. `WeakMapTable` itself, `value(forKey:)` and `setValue(_:forKey:)` remain.
+* `StringIdentifiable` (protocol), `StringIdentifiable.id` — removed. Use `Identifiable`; `Coordinatable` already refines it and `id: String` is unchanged.
+
+**Route declarations and the stack**
+
+* `NavigationRoute.init(wrappedValue:_:)` with an `AnyPresentationType` or `any PresentationType`, ×4 — signature replaced; call sites unchanged. Same call, now generic over `ViewOutput` / `CoordOutput`. `@Route(.push) var x = makeX` is unchanged.
+* `NavigationStack<T>` (class) — renamed → `CoordinatorStack`; the old name stays as a deprecated typealias through 3.x. Use `CoordinatorStack`; `NavigationStack` stays as a deprecated typealias.
+* `NavigationStack.isInStack(_ keyPathHash: Int)` — removed (the `Int` form). Use `stack.isInStack(\MyCoordinator.route)`.
+* `NavigationStack.currentRoute` (`Int`) — kept, deprecated (renamed). Use `currentRouteKey`; `currentRoute` stays as deprecated.
+* `NavigationStack.init(initial:_:)` — renamed with the type. Same initialiser on `CoordinatorStack`.
+* `NavigationCoordinatable.stack` (typed `NavigationStack<Self>`) — type changed; source-compatible. `stack` is now a `CoordinatorStack<Self>`.
+* `NavigationCoordinatable.Router` (typealias of `NavigationRouter<Self>`) — removed. No replacement: it went with `NavigationRouter`. `TabCoordinatable.Router` remains.
+
+**Root queries on the coordinator**
+
+* `NavigationCoordinatable.root(_:_:comparator:)` ×4 (protocol requirement + extension, Coordinatable and View outputs) — removed. No replacement: `root` takes no `comparator:`, and always builds the new root.
+* `NavigationCoordinatable.root(_:_:)` with `Input: Equatable` ×4 — signature replaced; call sites unchanged. Same call; the `Equatable` constraint is gone, and so is skipping an equal input.
+* `NavigationCoordinatable.isRoot(_:)` ×8 (no input; requirement + extension, Coordinatable/View, `Void` and generic forms) — removed. Use `hasRoot(_:)`: `!= nil` for a coordinator route, a `Bool` otherwise.
+* `NavigationCoordinatable.isRoot(_:_:)` ×4, `isRoot(_:_:comparator:)` ×4 — removed. No replacement: the input is no longer compared.
+* `NavigationCoordinatable.hasRoot(_:_:)` ×2, `hasRoot(_:_:comparator:)` ×2 — removed. No replacement: the input is no longer compared.
+* `NavigationCoordinatable.hasRoot(_:)` ×3 (the protocol requirement, and the `Void` forms) — moved to the extension; `Void` forms folded into the generic one. Same call. `@discardableResult` is gone.
+
+**Presentation**
+
+* `PresentationType.makePresented(presentable:nextId:coordinator:)`, same on `UIKitPresentation` and `AnyPresentationType` — removed. Implement `makeViewController(content:)`, `presented(parent:content:onAppeared:onDismissed:)` and `dismissed(viewController:)`, or build one with `AnyPresentationType(make:present:dismiss:)`.
+* `Presented` (enum), `Presented.viewController(_:)`, `Presented.type`, `ViewControllerPresented` — removed. No replacement: they were the result of `makePresented`.
+* `UIKitPresentationType` (protocol) and its `makeViewController(content:)`, `dismissed(viewController:)`, `presented(parent:content:onAppeared:onDissmissed:)` — removed; its requirements moved up into `PresentationType`. Conform to `PresentationType`, which now requires those three methods itself. The label `onDissmissed:` became `onDismissed:`.
+* `UIKitPresentation.init(make:present:dismiss:)`, `init(make:present:)` — kept as deprecated (gained `kind:`, default `.custom`). Still compiles with a deprecation warning. Use `AnyPresentationType(make:present:dismiss:)`.
+* `UIKitPresentation.presented(parent:content:onAppeared:onDissmissed:)` — renamed (argument label `onDissmissed:` → `onDismissed:`). The label is now `onDismissed:`; there is no shim for the old spelling.
+
+Also changed, and visible to your code:
+
+* `root(_:)` and `root(_:_:)` always build the new root now. In 2.1.1 a call for the route that was already the root (with an equal input, if it took one) returned the current root and changed nothing. Check with `hasRoot(_:)` first if your code relies on that.
+* `hasRoot(_:)` on a coordinator route is no longer `@discardableResult`: an unused result is a warning.
+* Public declarations are `@MainActor` (or `nonisolated`, for `AnyCoordinator`, `Coordinatable.id` and a few like them). Most are `@preconcurrency`, so calling from nonisolated code in the Swift 6 language mode is a warning, not an error.
+
+</details>
 
 # Not supported 🚫
 
