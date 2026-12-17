@@ -25,6 +25,25 @@ private final class ConsumerTabs: TabCoordinatable {
     func makeTabBarItem() -> UITabBarItem { UITabBarItem(title: "tab", image: nil, tag: 0) }
 }
 
+// The shape Revolt uses: a coordinator whose stack names its `@Root` without spelling the type
+// parameter, a root switch with an animation, and a tab focused with `try?`.
+@MainActor
+private final class ConsumerRevoltRoot: NavigationCoordinatable {
+    let stack = CoordinatorStack(initial: \ConsumerRevoltRoot.root)
+    @Root var root = makeRoot
+    @Root var other = makeOther
+    func makeRoot() -> some View { EmptyView() }
+    func makeOther() -> some View { EmptyView() }
+}
+
+private func _compileOnly_revoltRootAnimation(_ coordinator: ConsumerRevoltRoot) {
+    coordinator.root(\.other, animation: .easeInOut)
+}
+
+private func _compileOnly_revoltTabFocusFirst(_ tabs: ConsumerTabs) {
+    _ = try? tabs.focusFirst(\.first)
+}
+
 // ViewWrapperCoordinator (class)
 private func _compileOnly_viewWrapper(_ navigation: ConsumerNavigation) {
     _ = ViewWrapperCoordinator<ConsumerNavigation, AnyView>(navigation, { $0 })
