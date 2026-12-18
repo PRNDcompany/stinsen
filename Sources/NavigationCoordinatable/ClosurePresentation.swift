@@ -12,12 +12,13 @@ struct ClosurePresentation<ViewController: UIViewController>: ContextualPresenta
 
     typealias MakeUIViewControllerHandler = (_ content: AnyView, _ dismissHandler: @escaping () -> Void) -> ViewController
     typealias DismissHandler = (_ viewController: UIViewController) -> Void
+    typealias ContextualDismissHandler = (_ viewController: UIViewController, _ context: PresentationContext) -> Void
     typealias PresentHandler = (_ parent: UIViewController, _ viewController: ViewController) -> Void
     typealias ContextualPresentHandler = (_ parent: UIViewController, _ viewController: ViewController, _ context: PresentationContext) -> Void
 
     var makeUIViewController: MakeUIViewControllerHandler
     var presentHandler: ContextualPresentHandler
-    var dismissHandler: DismissHandler
+    var dismissHandler: ContextualDismissHandler
 
     let kind: PresentationKind
 
@@ -27,7 +28,7 @@ struct ClosurePresentation<ViewController: UIViewController>: ContextualPresenta
          kind: PresentationKind) {
         self.makeUIViewController = makeUIViewController
         self.presentHandler = { parent, content, _ in presentHandler(parent, content) }
-        self.dismissHandler = dismissHandler
+        self.dismissHandler = { viewController, _ in dismissHandler(viewController) }
         self.kind = kind
     }
 
@@ -37,23 +38,7 @@ struct ClosurePresentation<ViewController: UIViewController>: ContextualPresenta
         self.makeUIViewController = makeUIViewController
         self.presentHandler = { parent, content, _ in presentHandler(parent, content) }
         self.kind = kind
-        self.dismissHandler = { viewController in
-            // `> 1`, not `> 2`: a root plus this one screen already means there is
-            // something to go back to. With the old threshold the first pushed screen
-            // fell through to `dismiss(animated:)`, which does nothing at all to a
-            // *pushed* view controller — so "go back" silently did nothing at depth one.
-            if let navigationController = viewController.navigationController,
-               navigationController.viewControllers.count > 1 {
-                viewController.navigationController?.popViewController(animated: true)
-            } else {
-                // NOTE: Dismiss from presenting VC to close any presented VCs at once
-                if viewController.presentedViewController != nil {
-                    viewController.presentingViewController?.dismiss(animated: true)
-                } else {
-                    viewController.dismiss(animated: true)
-                }
-            }
-        }
+        self.dismissHandler = Self.defaultDismiss
     }
 
     init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
@@ -62,7 +47,7 @@ struct ClosurePresentation<ViewController: UIViewController>: ContextualPresenta
          kind: PresentationKind) {
         self.makeUIViewController = makeUIViewController
         self.presentHandler = presentHandler
-        self.dismissHandler = dismissHandler
+        self.dismissHandler = { viewController, _ in dismissHandler(viewController) }
         self.kind = kind
     }
 
@@ -73,27 +58,43 @@ struct ClosurePresentation<ViewController: UIViewController>: ContextualPresenta
                   dismiss: Self.defaultDismiss, kind: kind)
     }
 
-    private static func defaultDismiss(_ viewController: UIViewController) {
-        if let navigationController = viewController.navigationController,
-           navigationController.viewControllers.count > 1 {
-            navigationController.popViewController(animated: true)
-        } else if viewController.presentedViewController != nil {
-            viewController.presentingViewController?.dismiss(animated: true)
-        } else {
-            viewController.dismiss(animated: true)
-        }
+    init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+         present presentHandler: @escaping PresentHandler,
+         dismiss dismissHandler: @escaping ContextualDismissHandler,
+         kind: PresentationKind) {
+        self.makeUIViewController = makeUIViewController
+        self.presentHandler = { parent, content, _ in presentHandler(parent, content) }
+        self.dismissHandler = dismissHandler
+        self.kind = kind
     }
 
-    func makePresented<T: NavigationCoordinatable>(content: StackItemContent, nextId: Int, coordinator: T) -> ViewControllerPresented? {
-        // The content is turned into a view controller as it is. It used to be wrapped in
-        // another `NavigationCoordinatableView` carrying `nextId`, whose only job was to
-        // introspect its way to a view controller so *the next* level could be presented
-        // from it. `NavigationHost` owns every level now, so there is nothing left for
-        // the wrapper to do — and `nextId` names a position that no longer exists.
-        ViewControllerPresented(
-            viewController: content.makeViewController(using: AnyPresentationType(self)),
-            presentationType: self
-        )
+    init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+         present presentHandler: @escaping ContextualPresentHandler,
+         dismiss dismissHandler: @escaping ContextualDismissHandler,
+         kind: PresentationKind) {
+        self.makeUIViewController = makeUIViewController
+        self.presentHandler = presentHandler
+        self.dismissHandler = dismissHandler
+        self.kind = kind
+    }
+
+    private static func defaultDismiss(_ viewController: UIViewController, context: PresentationContext) {
+        // `> 1`, not `> 2`: a root plus this one screen already means there is
+        // something to go back to. With the old threshold the first pushed screen
+        // fell through to `dismiss(animated:)`: on the app's root navigation controller
+        // that does nothing, and on a navigation controller that is itself presented
+        // modally it closes the whole modal. Either way it did not go back one screen.
+        if let navigationController = viewController.navigationController,
+           navigationController.viewControllers.count > 1 {
+            navigationController.popViewController(animated: context.animated)
+        } else {
+            // NOTE: Dismiss from presenting VC to close any presented VCs at once
+            if viewController.presentedViewController != nil {
+                viewController.presentingViewController?.dismiss(animated: context.animated)
+            } else {
+                viewController.dismiss(animated: context.animated)
+            }
+        }
     }
 
     func makeViewController<Content>(content: Content) -> UIViewController where Content : View {
@@ -150,7 +151,11 @@ struct ClosurePresentation<ViewController: UIViewController>: ContextualPresenta
     }
 
     func dismissed(viewController: UIViewController) {
-        dismissHandler(viewController)
+        dismissed(viewController: viewController, context: PresentationContext())
+    }
+
+    func dismissed(viewController: UIViewController, context: PresentationContext) {
+        dismissHandler(viewController, context)
     }
 
 }

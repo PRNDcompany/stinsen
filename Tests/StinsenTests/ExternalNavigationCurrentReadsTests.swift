@@ -9,7 +9,7 @@
 //
 //  `ExternalNavigationOrderTests` is the same rule for the calls that close screens.
 //
-//  Waits are conditions (`settle(until:)`), never durations.
+//  Waits end on their event (`awaitHostIdle`), never on a duration.
 //
 
 import XCTest
@@ -41,12 +41,12 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
 
     /// Waits until the navigation controller holds `depth` screens and nothing is moving.
     @discardableResult
-    private func settle(depth: Int) -> UIViewController? {
-        fixture.settle(until: {
+    private func awaitDepth(_ depth: Int) -> UIViewController? {
+        fixture.awaitHostIdle(of: [coordinator.host], "the navigation controller holds \(depth) screens and UIKit has finished moving", until: {
             self.navigation.viewControllers.count == depth
                 && self.navigation.transitionCoordinator == nil
                 && self.navigation.topViewController?.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         XCTAssertEqual(navigation.viewControllers.count, depth, "the stack never reached \(depth) screens")
         return navigation.topViewController
     }
@@ -56,7 +56,7 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
         stranger.title = "stranger"
         navigation.pushViewController(stranger, animated: false)
         fixture.window.layoutIfNeeded()
-        settle(depth: navigation.viewControllers.count)
+        awaitDepth(navigation.viewControllers.count)
     }
 
     private let detail = RouteKey.declared(\TestNavigationCoordinator.detailView)
@@ -66,7 +66,7 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
 
     func testStrangerOnTop_currentRouteKeyIsUnknown() {
         coordinator.route(to: \.detailView)
-        settle(depth: 2)
+        awaitDepth(2)
         XCTAssertEqual(coordinator.stack.currentRouteKey, detail, "before the stranger arrives")
 
         pushStranger()
@@ -77,7 +77,7 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
 
     func testStrangerOnTop_deprecatedCurrentRouteIsUnknownToo() {
         coordinator.route(to: \.detailView)
-        settle(depth: 2)
+        awaitDepth(2)
 
         pushStranger()
 
@@ -86,19 +86,18 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
 
     func testStrangerOnTop_aRouteBeneathItIsStillInTheStack() {
         coordinator.route(to: \.detailView)
-        settle(depth: 2)
+        awaitDepth(2)
 
         pushStranger()
 
         XCTAssertTrue(coordinator.stack.isInStack(\TestNavigationCoordinator.detailView))
-        XCTAssertTrue(coordinator.stack.isInStack((\TestNavigationCoordinator.detailView).hashValue))
         XCTAssertFalse(coordinator.stack.isInStack(\TestNavigationCoordinator.secondDetailView))
     }
 
     func testStrangerBeneathARoute_currentRouteKeyIsTheRoute() {
         pushStranger()
         coordinator.route(to: \.secondDetailView)
-        settle(depth: 3)
+        awaitDepth(3)
 
         XCTAssertEqual(coordinator.stack.currentRouteKey, second)
     }
@@ -109,9 +108,9 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
     /// on top is what UIKit says, not what was asked for last.
     func testExternalReorder_currentRouteKeyFollowsUIKit() throws {
         coordinator.route(to: \.detailView)
-        settle(depth: 2)
+        awaitDepth(2)
         coordinator.route(to: \.secondDetailView)
-        settle(depth: 3)
+        awaitDepth(3)
         XCTAssertEqual(coordinator.stack.currentRouteKey, second)
 
         let base = navigation.viewControllers[0]
@@ -119,7 +118,7 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
         let secondScreen = navigation.viewControllers[2]
         navigation.setViewControllers([base, secondScreen, detailScreen], animated: false)
         fixture.window.layoutIfNeeded()
-        settle(depth: 3)
+        awaitDepth(3)
 
         XCTAssertEqual(coordinator.stack.currentRouteKey, detail,
             "detail is on top now, although second was the last one routed to")
@@ -129,13 +128,13 @@ final class ExternalNavigationCurrentReadsTests: XCTestCase {
 
     func testExternalPop_currentRouteKeyIsTheScreenBeneath() {
         coordinator.route(to: \.detailView)
-        settle(depth: 2)
+        awaitDepth(2)
         coordinator.route(to: \.secondDetailView)
-        settle(depth: 3)
+        awaitDepth(3)
 
         navigation.popViewController(animated: false)
         fixture.window.layoutIfNeeded()
-        settle(depth: 2)
+        awaitDepth(2)
 
         XCTAssertEqual(coordinator.stack.currentRouteKey, detail)
         XCTAssertFalse(coordinator.stack.isInStack(\TestNavigationCoordinator.secondDetailView))

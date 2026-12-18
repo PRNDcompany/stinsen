@@ -51,15 +51,26 @@ final class ScenarioHarnessPilotTests: XCTestCase {
         var screens = [screenNames(in: navigation)]
         var onDismiss = 0
         var completion = 0
-        coordinator.route(to: \.detail, onDismiss: { onDismiss += 1 })
-        settle(until: { navigation.viewControllers.count == 2 })
+        let completionRan = expectation(description: "popLast's completion ran")
+        let dismissRan = expectation(description: "the route's onDismiss ran")
+        coordinator.route(to: \.detail, onDismiss: {
+            onDismiss += 1
+            if onDismiss == 1 { dismissRan.fulfill() }
+        })
+        awaitHostIdle(of: [coordinator.host], "the custom push put the detail screen on the navigation controller",
+                      until: { navigation.viewControllers.count == 2 }, timeout: 3)
         screens.append(screenNames(in: navigation))
 
-        coordinator.popLast { completion += 1 }
-        settle(until: { navigation.viewControllers.count == 1 && completion > 0 })
+        coordinator.popLast {
+            completion += 1
+            if completion == 1 { completionRan.fulfill() }
+        }
+        wait(for: [completionRan], timeout: 3)
+        awaitHostIdle(of: [coordinator.host], "the navigation controller is back to the root",
+                      until: { navigation.viewControllers.count == 1 }, timeout: 3)
         // The old core ties dismissal notification to the screen's release, which may
         // follow the UIKit completion. Compare after that callback has had a chance to run.
-        settle(until: { onDismiss > 0 })
+        wait(for: [dismissRan], timeout: 3)
         screens.append(screenNames(in: navigation))
 
         let failures = navigation.viewControllers.count == 1 && screens.contains("root>detail")
@@ -80,13 +91,5 @@ final class ScenarioHarnessPilotTests: XCTestCase {
     @MainActor
     private func screenNames(in navigation: UINavigationController) -> String {
         navigation.viewControllers.map { $0.title ?? "untitled" }.joined(separator: ">")
-    }
-
-    @MainActor
-    private func settle(until condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(3)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
     }
 }

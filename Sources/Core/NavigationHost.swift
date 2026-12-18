@@ -25,7 +25,7 @@ final class NavigationHost {
     /// Weak: UIKit owns it, and the host is owned by the coordinator. Not cached beyond
     /// this — `navigationController`, the presentation context and the screen chain are
     /// all re-read from it, because each of them can change without anyone telling us.
-    private(set) weak var base: UIViewController?
+    private(set) weak var base: UIViewController? { didSet { resolveWaitersSoon() } }
 
     /// The coordinator these screens belong to. Used for lifecycle reporting only.
     weak var owner: AnyObject?
@@ -40,10 +40,31 @@ final class NavigationHost {
     /// (`presentPendingRecords`) and no more than that: UIKit decides what order the screens
     /// are in, and anything outside this coordinator can change it. Every question about
     /// order goes through `records`.
-    private var routeRecords: [RouteRecord] = []
+    private var routeRecords: [RouteRecord] = [] { didSet { resolveWaitersSoon() } }
 
     /// Set only while a saved route's factory runs. The record keeps the resulting context.
     var restorationContext: PresentationContext?
+
+    /// A line holds its turn across arrival waits, so another line on this host cannot
+    /// insert screens between its steps.
+    private(set) var routeLineOpenInProgress = false
+    private var routeLineOpenWaiters: [CheckedContinuation<Void, Never>] = []
+
+    func beginRouteLineOpen() async {
+        if !routeLineOpenInProgress {
+            routeLineOpenInProgress = true
+            return
+        }
+        await withCheckedContinuation { routeLineOpenWaiters.append($0) }
+    }
+
+    func endRouteLineOpen() {
+        if routeLineOpenWaiters.isEmpty {
+            routeLineOpenInProgress = false
+        } else {
+            routeLineOpenWaiters.removeFirst().resume()
+        }
+    }
 
     /// This coordinator's screens in the order UIKit holds them, back-most first.
     ///
@@ -140,6 +161,13 @@ final class NavigationHost {
 
     var hasActiveTransition: Bool { transitionToken != nil }
 
+    /// The screens a `popLast` / `popToRoot` asked UIKit to close and whose close is not over,
+    /// weakly (UIKit still lists them until it is done). Only those two record here: a close that
+    /// `dismissCoordinator`, `popTo(id:)` or a child's dismissal began is not a repeated tap, so it
+    /// is not what `closeIsAlreadyUnderWay` looks for. Taken out just before the close's
+    /// completion runs.
+    private let closingScreens = NSHashTable<UIViewController>.weakObjects()
+
     /// The screen whose arrival ends the current transition.
     private weak var transitionScreen: UIViewController?
 
@@ -147,13 +175,16 @@ final class NavigationHost {
     /// one. By identity rather than through `transitionScreen`, because the screen is the
     /// one thing that may no longer exist: a presentation that dropped it leaves a record
     /// behind and nothing to find it by.
-    private var transitionRecordID: UUID?
+    private var transitionRecordID: UUID? { didSet { resolveWaitersSoon() } }
 
     /// What to run when the current transition finishes.
     ///
     /// Held here rather than threaded through the teardown because the teardown is not
     /// what knows when it is over — the screen going away is.
     private var transitionCompletion: (() -> Void)?
+
+    /// Work that asked to run once this host has no transition in flight. See `whenIdle`.
+    private var idleWaiters: [() -> Void] = []
 
     /// How long to wait for a transition to report completion before assuming it never
     /// will. A jammed queue is worse than a rough transition: nothing would ever be
@@ -168,11 +199,26 @@ final class NavigationHost {
     /// writes it.
     var transitionTimeoutForTesting: TimeInterval = NavigationHost.transitionTimeout
 
-    /// How long to wait before re-checking a context that was busy.
-    private static let retryInterval: TimeInterval = 0.05
-
-    private var retryScheduled = false
+    /// When a route held up by a busy context is given up on. Set by `armBusyDeadline()`, cleared
+    /// by anything that progresses the queue.
     private var retryDeadline: Date?
+
+    #if DEBUG
+    /// How many records `present(at:)` has handed to a presentation, ever. A wake progressed
+    /// when this moved across its pending pass.
+    private var presentedRecordCount = 0
+
+    /// What `resolveContext()` says now, as a word a test can read.
+    var debugContextState: String {
+        switch resolveContext() {
+        case .ready: return "ready"
+        case .busy: return "busy"
+        case .unavailable: return "unavailable"
+        }
+    }
+
+    var debugPendingRecordCount: Int { routeRecords.filter { $0.state == .pending }.count }
+    #endif
 
     init() {}
 
@@ -186,7 +232,7 @@ final class NavigationHost {
     /// normal thing to do and discarding it would break exactly that case.
     func bind(base newBase: UIViewController) {
         guard base !== newBase else {
-            presentPendingRecords()
+            wake(.rebound)
             return
         }
         base = newBase
@@ -195,7 +241,7 @@ final class NavigationHost {
         // whose appearance tells a host with nowhere to present that it now has
         // somewhere.
         ScreenLifecycleAttachment.attach(to: newBase, route: rootRoute, receiver: self)
-        presentPendingRecords()
+        wake(.bound)
     }
 
     // MARK: - Reading
@@ -254,7 +300,7 @@ final class NavigationHost {
         let survivorIDs = Set(survivors.map(\.id))
         let removed = routeRecords.filter { !survivorIDs.contains($0.id) }
         guard !removed.isEmpty else {
-            presentPendingRecords()
+            wake(.reconciledNothingRemoved)
             return
         }
 
@@ -264,7 +310,7 @@ final class NavigationHost {
         release(removed)
         // Something going away frees the context, so this is also a wake-up: a screen
         // recorded while a transition was in flight gets its turn here.
-        presentPendingRecords()
+        wake(.reconciledRemoved)
     }
 
     /// Hands a custom presentation over to UIKit's authority once it has actually attached.
@@ -306,6 +352,7 @@ final class NavigationHost {
             guard let viewController = record.viewController,
                   viewController.isAttachedToHierarchy,
                   !viewController.isBeingDismissed,
+                  !ScreenLifecycleAttachment.isAppContainer(viewController),
                   ScreenLifecycleAttachment.attached(to: viewController, receiver: self) == nil else { continue }
 
             #if DEBUG
@@ -331,7 +378,7 @@ final class NavigationHost {
         guard !routeRecords.isEmpty else { return }
         let removed = routeRecords
         routeRecords = []
-        release(removed)
+        release(removed, tornDown: true)
     }
 
     /// Reports and clears removed records, deepest first.
@@ -357,23 +404,62 @@ final class NavigationHost {
     ///
     /// `onDismiss` is unconditional and synchronous either way — it says a screen was
     /// removed, which we already know.
-    private func release(_ removed: [RouteRecord]) {
+    ///
+    /// Each record's coordinator is handed to the DEBUG leak check (`trackClosed`), here and nowhere
+    /// else on this path, so every way a screen's coordinator can leave goes through the one place:
+    /// `popLast`, `popToRoot`, `popTo`, `dismissCoordinator` and a root switch arrive by `unwind`;
+    /// the back button, the back swipe and a dragged-down modal arrive by `reconcile`; a parent's
+    /// close arrives by `teardown`, which is `tornDown`.
+    private func release(_ removed: [RouteRecord], tornDown: Bool = false) {
         for record in removed.reversed() {
             cascadeTeardown(record)
+            #if DEBUG
+            var leakCheckReason = tornDown ? ScreenDisappearReason.detached : Self.closeReason(of: record)
+            #endif
             if let viewController = record.viewController,
                let observation = ScreenLifecycleAttachment.attached(to: viewController, receiver: self),
                !observation.isHostVisible,
                observation.claimDisappearanceReport() {
+                #if DEBUG
+                leakCheckReason = .detached
+                #endif
                 lifecycleAware?.screenDidDisappear(record.route, viewController: viewController, reason: .detached)
                 // A screen that was already off-screen gets no `viewDidDisappear` when it
                 // is finally removed, so the queue would otherwise sit here until the
                 // watchdog. Nothing animated, so the transition is over.
-                endTransitionOnDeparture(of: viewController)
+                //
+                // Unless the transition is this screen's own arrival: a screen that is not
+                // visible *yet* is on its way in, and taking its record off the books does
+                // not stop UIKit animating it. Its arrival ends the transition.
+                if transitionRecordID != record.id {
+                    endTransitionOnDeparture(of: viewController)
+                }
             }
             record.onDismiss?()
             record.child?.parent = nil
+            #if DEBUG
+            trackClosed(record, reason: String(describing: leakCheckReason))
+            #endif
         }
     }
+
+    #if DEBUG
+    /// The reason a record that was removed without UIKit having said why is reported under: the one
+    /// its kind of presentation closes with. A screen that was already covered is `.detached`, decided
+    /// where `release` reports it.
+    private static func closeReason(of record: RouteRecord) -> ScreenDisappearReason {
+        record.kind == .push ? .popped : .dismissed
+    }
+
+    /// Hands the coordinator a closed record held to the DEBUG leak check, under the parent and the
+    /// route it was opened as. A record that held a view or a view controller has nothing to check.
+    private func trackClosed(_ record: RouteRecord, reason: String) {
+        guard let child = record.childObject else { return }
+        CoordinatorMemoryLeakDetector.shared.trackClosed(
+            child, reason: reason, parent: owner, route: record.route.description
+        )
+    }
+    #endif
 
     private func cascadeTeardown(_ record: RouteRecord) {
         guard let child = record.childObject else { return }
@@ -394,7 +480,8 @@ final class NavigationHost {
     /// A navigation coordinator comes first and is not asked for its children. It is also
     /// a `ChildCoordinatorExposing`, but answering it that way would skip emptying its own
     /// host and running its screens' `onDismiss`; `teardownHost()` does that and walks its
-    /// records' children itself.
+    /// `ownedChildren` itself: the coordinators its screens hold and the ones it shows as
+    /// its root.
     static func teardownHost(of object: AnyObject) {
         let instance = coordinatorInstance(object: object)
         if let navigation = instance as? any NavigationCoordinatable {
@@ -413,6 +500,20 @@ final class NavigationHost {
         return navigation.rootCoordinators.flatMap { Self.hosts(under: $0) }
     }
 
+    /// Whether `screen` is one this host put up: its base, or a screen its records name, or a
+    /// screen holding one of those (a wrapper carries the screen inside it).
+    ///
+    /// Answered from the books alone, never from whether a lifecycle probe is attached, so a
+    /// screen whose probe an app removed still has an owner. Both references are weak, and
+    /// `teardown()` and the reconcile that drops a record clear the entry.
+    func shows(_ screen: UIViewController) -> Bool {
+        let kept: [UIViewController?] = [base] + routeRecords.map(\.viewController)
+        return kept.contains { candidate in
+            guard let candidate else { return false }
+            return candidate === screen || candidate.isContained(in: screen)
+        }
+    }
+
     /// The coordinators this host's routes hold, as objects. Read without side effects.
     var childObjects: [AnyObject] {
         routeRecords.compactMap(\.childObject)
@@ -423,14 +524,12 @@ final class NavigationHost {
     /// anything.
     ///
     /// Follows the same two branches as `teardownHost(of:)` and for the same reason: a
-    /// navigation coordinator has a host and says who it holds through that host's records,
+    /// navigation coordinator has a host and says who it holds through its `ownedChildren`,
     /// anything else that holds coordinators says so through `ChildCoordinatorExposing`.
     static func hosts(under object: AnyObject) -> [NavigationHost] {
         let instance = coordinatorInstance(object: object)
         if let navigation = instance as? any NavigationCoordinatable {
-            let host = navigation.unboundHost
-            let held = host.childObjects + navigation.rootCoordinators
-            return [host] + held.flatMap { hosts(under: $0) }
+            return [navigation.unboundHost] + navigation.ownedChildren.flatMap { hosts(under: $0) }
         }
         if let exposing = instance as? ChildCoordinatorExposing {
             return exposing.childCoordinators.flatMap { hosts(under: $0) }
@@ -447,7 +546,7 @@ final class NavigationHost {
     /// the very next line sees the screen that was just asked for.
     func append(_ record: RouteRecord) {
         routeRecords.append(record)
-        presentPendingRecords()
+        wake(.recordAdded)
     }
 
     /// Ids of the records this host stores, in no order. Unlike `records` this never
@@ -458,9 +557,9 @@ final class NavigationHost {
 
     /// Notes which function call opened a stored record. `records` hands out copies, so the
     /// mark has to be written here.
-    func markCall(_ call: RecordedCall, onRecordWith id: UUID) {
+    func markRouteLineCall(_ call: RouteLineCall, onRecordWith id: UUID) {
         guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
-        routeRecords[index].recordedCall = call
+        routeRecords[index].routeLineCall = call
     }
 
     func record(with id: UUID) -> RouteRecord? {
@@ -474,27 +573,161 @@ final class NavigationHost {
     }
 
     func waitForBase() async -> Bool {
-        let deadline = Date().addingTimeInterval(transitionTimeoutForTesting * 2)
-        while !Task.isCancelled && Date() < deadline {
-            // A push removes the covered root's view from the window while its
-            // navigation container remains visible and can present the next route.
-            if base?.viewIfLoaded?.window != nil ||
-                base?.navigationController?.viewIfLoaded?.window != nil ||
-                base?.parent?.viewIfLoaded?.window != nil { return true }
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        return false
+        // A push removes the covered root's view from the window while its
+        // navigation container remains visible and can present the next route.
+        await wait(path: "base", until: { [weak self] in
+            guard let base = self?.base else { return nil }
+            return base.viewIfLoaded?.window != nil ||
+                base.navigationController?.viewIfLoaded?.window != nil ||
+                base.parent?.viewIfLoaded?.window != nil ? true : nil
+        })
     }
 
     func waitForArrival(of id: UUID) async -> Bool {
-        let deadline = Date().addingTimeInterval(transitionTimeoutForTesting * 2)
-        while !Task.isCancelled && Date() < deadline {
-            guard let record = record(with: id) else { return false }
-            if record.state == .live, record.viewController?.isAttachedToHierarchy == true,
-               transitionRecordID != id { return true }
-            try? await Task.sleep(nanoseconds: 20_000_000)
+        await wait(path: "arrival \(record(with: id).map { "\($0.route)" } ?? "?")", until: { [weak self] in
+            guard let record = self?.record(with: id) else { return false }
+            return record.state == .live && record.viewController?.isAttachedToHierarchy == true &&
+                self?.transitionRecordID != id ? true : nil
+        })
+    }
+
+    private var waiters: [UUID: (check: () -> Bool?, k: CheckedContinuation<Bool, Never>)] = [:]
+
+    /// Suspends until `check` answers (nil: not yet). It is asked once up front, again at the end of
+    /// every `wake`, again after the records, the base or the transition's record change (what the
+    /// conditions read, so no write of theirs can go unseen), and once more when the wait has lasted
+    /// twice the transition timeout, where a condition that has come true without a signal still
+    /// counts as success.
+    private func wait(path: String, until check: @escaping () -> Bool?) async -> Bool {
+        if let answer = check() { return ended("immediate", answer) }
+        let id = UUID()
+        return await withTaskCancellationHandler {
+            await withCheckedContinuation { k in
+                guard !Task.isCancelled else { return k.resume(returning: ended("cancelled", false)) }
+                waiters[id] = (check, k)
+                DispatchQueue.main.asyncAfter(deadline: .now() + transitionTimeoutForTesting * 2) { [weak self] in
+                    guard let waiter = self?.waiters.removeValue(forKey: id) else { return }
+                    let answer = waiter.check() ?? false
+                    waiter.k.resume(returning: self?.ended(answer ? "deadlineSucceeded.\(path)" : "deadline", answer) ?? answer)
+                }
+            }
+        } onCancel: {
+            DispatchQueue.main.async { [weak self] in
+                self?.waiters.removeValue(forKey: id)?.k.resume(returning: self?.ended("cancelled", false) ?? false)
+            }
         }
-        return false
+    }
+
+    private var resolveScheduled = false
+
+    /// What the waits read has changed. Looked at once the call that changed it is over, not in the
+    /// middle of it, where a record can be live a line before its transition is recorded.
+    private func resolveWaitersSoon() {
+        guard !waiters.isEmpty, !resolveScheduled else { return }
+        resolveScheduled = true
+        DispatchQueue.main.async { [weak self] in
+            self?.resolveScheduled = false
+            self?.resolveWaiters("state")
+        }
+    }
+
+    private func resolveWaiters(_ cause: String) {
+        for (id, waiter) in waiters {
+            if let answer = waiter.check(), waiters.removeValue(forKey: id) != nil {
+                waiter.k.resume(returning: ended(cause, answer))
+            }
+        }
+    }
+
+    /// Counts how a wait ended, in DEBUG; passes the answer through.
+    private func ended(_ how: String, _ answer: Bool) -> Bool {
+        #if DEBUG
+        Self.waitStats[how, default: 0] += 1
+        #endif
+        return answer
+    }
+
+    /// What asked the queue to be looked at again. Every caller that used to run the pending
+    /// pass directly says why through `wake(_:)`.
+    enum WakeReason: String, CaseIterable {
+        /// `bind(base:)` with the anchor it already has.
+        case rebound
+        /// `bind(base:)` with a new anchor.
+        case bound
+        /// `reconcile()` found nothing to remove.
+        case reconciledNothingRemoved
+        /// `reconcile()` removed records, which frees the context.
+        case reconciledRemoved
+        /// `append(_:)` recorded a screen.
+        case recordAdded
+        /// The UIKit transition a close of screens this host does not observe started has ended.
+        case closeSettled
+        /// `endTransition(_:)` closed the transition in flight.
+        case transitionEnded
+        /// `unwind` finished tearing down screens this host does not observe.
+        case unwindFinished
+        /// A screen of this host (the anchor included) finished appearing.
+        case screenAppeared
+        /// The UIKit transition `present(at:)` found busy reported its end.
+        case transitionCoordinatorEnded
+        /// A turn after `present(at:)` found the context busy with no transition coordinator to ride.
+        case busyContextRechecked
+    }
+
+    #if DEBUG
+    /// Per reason: how many times `wake` ran, and how many of those brought at least one record
+    /// up (`progressed`). Counted and read only; nothing in the host looks at it.
+    static var wakeStats: [WakeReason: (wakes: Int, progressed: Int)] = [:]
+
+    static func resetWakeStats() { wakeStats = [:] }
+
+    /// How a `wait(until:)` ended, by count: `immediate`, `wake.<reason>`, `state` (the records, the base
+    /// or the transition's record changed), `cancelled`, `deadline` (false), and
+    /// `deadlineSucceeded.<base | arrival <route>>` (true with no signal). Counted and read only.
+    static var waitStats: [String: Int] = [:]
+
+    static func resetWaitStats() { waitStats = [:] }
+
+    /// Times the transition watchdog fired on a live token: `failedAbsent` (the screen never arrived) or
+    /// `released` (the queue was freed by time, not by a signal). Counted and read only.
+    static var watchdogStats: [String: Int] = [:]
+
+    static func resetWatchdogStats() { watchdogStats = [:] }
+
+    /// What `present(at:)` did about a busy context, by outcome. Counted and read only.
+    enum BusySignal: String, CaseIterable {
+        /// A completion was put on the coordinator that made the context busy.
+        case hooked
+        /// The context was busy under a coordinator that already carries one.
+        case alreadyHooked
+        /// Busy, but no `transitionCoordinator` to ride (`isBeingPresented`, `isBeingDismissed`, ...):
+        /// one look a turn later and the give-up check are all that wait.
+        case noCoordinator
+        /// The coordinator would not take a completion; the give-up check is the only thing waiting.
+        case animateRefused
+        /// A hooked completion ran and woke the queue.
+        case fired
+    }
+
+    static var busySignalStats: [BusySignal: Int] = [:]
+
+    static func resetBusySignalStats() { busySignalStats = [:] }
+    #endif
+
+    /// The one place the pending pass is asked to run again. Runs it right away, in the
+    /// caller's turn, exactly as the direct calls did.
+    private func wake(_ reason: WakeReason) {
+        #if DEBUG
+        let presentedBefore = presentedRecordCount
+        defer {
+            var entry = Self.wakeStats[reason, default: (wakes: 0, progressed: 0)]
+            entry.wakes += 1
+            if presentedRecordCount > presentedBefore { entry.progressed += 1 }
+            Self.wakeStats[reason] = entry
+        }
+        #endif
+        defer { resolveWaiters("wake.\(reason.rawValue)") }
+        presentPendingRecords()
     }
 
     private func presentPendingRecords() {
@@ -531,46 +764,108 @@ final class NavigationHost {
         }
     }
 
-    /// Tries again shortly, for as long as the only obstacle is a transition in flight.
-    ///
-    /// Not a substitute for the wake-up signals — it exists because those cannot cover
-    /// everything. A transition nobody told us about (a back swipe, a sheet being
-    /// dragged, the tail of a presentation UIKit still reports as in-flight after the
-    /// screen has appeared) has no completion for us to ride. Retrying is bounded by
-    /// `transitionTimeoutForTesting` and only reschedules while the context exists and is
-    /// busy, so an off-screen coordinator does not spin.
-    ///
-    /// When that deadline runs out, polling stops and any still-pending records are failed
-    /// with `.timedOut` — removing them, reporting the failure, and running their
-    /// `onDismiss` once rather than leaving them stranded in `.pending`.
-    private func scheduleRetry() {
-        let now = Date()
-        let deadline = retryDeadline ?? now.addingTimeInterval(transitionTimeoutForTesting)
+    /// A transition that has not finished in this long is not going to. Fails the pending
+    /// records as `.timedOut` — removing them, reporting the failure, and running their
+    /// `onDismiss` once — rather than leaving them stranded in `.pending`.
+    private func failPendingAsTimedOut() {
+        retryDeadline = nil
+        let pendingIDs = routeRecords.filter { $0.state == .pending }.map(\.id)
+        for id in pendingIDs {
+            // An earlier `fail`'s `onDismiss` can re-enter `presentPendingRecords()` and
+            // promote or remove later records before the loop reaches them.
+            guard routeRecords.first(where: { $0.id == id })?.state == .pending else { continue }
+            fail(
+                id,
+                reason: .timedOut,
+                cause: "the previous transition did not finish within \(transitionTimeoutForTesting)s"
+            )
+        }
+    }
+
+    /// Puts the give-up time on the clock once, when a route is first held up by a busy
+    /// context (`retryDeadline` is nil). Not repeated: when it comes and the same deadline is
+    /// still standing, the records still pending are failed with `.timedOut`. Anything that
+    /// progresses the queue clears `retryDeadline`, which turns this into a no-op.
+    private func armBusyDeadline() {
+        let deadline = retryDeadline ?? Date().addingTimeInterval(transitionTimeoutForTesting)
         retryDeadline = deadline
-        guard now < deadline else {
-            // A transition that has not finished in this long is not going to. Stop
-            // polling and fail the pending records as `.timedOut` rather than spinning a
-            // permanent 20Hz timer or leaving routes stranded in `.pending`.
-            retryDeadline = nil
-            let pendingIDs = routeRecords.filter { $0.state == .pending }.map(\.id)
-            for id in pendingIDs {
-                // An earlier `fail`'s `onDismiss` can re-enter `presentPendingRecords()` and
-                // promote or remove later records before the loop reaches them.
-                guard routeRecords.first(where: { $0.id == id })?.state == .pending else { continue }
-                fail(
-                    id,
-                    reason: .timedOut,
-                    cause: "the previous transition did not finish within \(transitionTimeoutForTesting)s"
-                )
-            }
+        guard busyDeadlineArmed != deadline else { return }
+        busyDeadlineArmed = deadline
+        DispatchQueue.main.asyncAfter(deadline: .now() + max(0, deadline.timeIntervalSinceNow)) { [weak self] in
+            guard let self, self.retryDeadline == deadline else { return }
+            self.failPendingAsTimedOut()
+        }
+    }
+
+    /// The deadline `armBusyDeadline()` has a check on, so each deadline gets one check.
+    private var busyDeadlineArmed: Date?
+
+    /// The deadline a no-coordinator busy has already been given its one wake for.
+    private var noCoordinatorWakeEpisode: Date?
+
+    /// The coordinator the busy context was found busy under, already carrying our completion.
+    /// Weak and by identity: a new transition has a new coordinator and gets its own hook.
+    private weak var hookedCoordinator: AnyObject?
+
+    /// Asks the transition that made the context busy to wake the queue when it ends, so the
+    /// route goes up at that moment. There is no retry clock behind it: a busy with no
+    /// coordinator to ride gets one look a turn later, and a coordinator that refuses is left to
+    /// `armBusyDeadline()`.
+    private func wakeWhenBusyContextSettles() {
+        guard let base else { return }
+        // The same context `resolveContext()` judged busy, read the same way `isTransitioning`
+        // reads it: through `transitionCoordinator`, which reaches up to the ancestor running it.
+        let context = ScreenChain.walk(from: base).last ?? base
+        guard let coordinator = context.transitionCoordinator else {
+            // Busy with no coordinator: a screen mid presentation or dismissal that UIKit gave no
+            // coordinator for. When it ends UIKit sends that screen its appearance callbacks, and
+            // for a screen this host observes (its base, its own records) the host hears them and
+            // wakes the queue (`screenLifecycleDidObserve(.didAppear)` -> `wake(.screenAppeared)`).
+            // A screen the host does not observe (one the app pushed itself into a navigation
+            // controller this host does not own) has no such wake. For that one, the queue is looked
+            // at once, a turn later, and the give-up check in `armBusyDeadline()` covers the rest.
+            // Approximation: one look a turn later catches a busy that is over by then; one that lasts
+            // longer (a real presentation's `isBeingPresented` was measured at ~0.2s) is left to the
+            // give-up check. Not seen in measurement (busySignalStats[.noCoordinator] = 0 across the
+            // hosted suites, R1.3). Remove when the appearance of such a screen can be heard directly.
+            // Once per busy episode, not per turn (the episode is the standing deadline), so this is
+            // no poll: the wake that finds the context still busy comes back here and stops.
+            #if DEBUG
+            Self.busySignalStats[.noCoordinator, default: 0] += 1
+            #endif
+            guard noCoordinatorWakeEpisode != retryDeadline else { return }
+            noCoordinatorWakeEpisode = retryDeadline
+            DispatchQueue.main.async { [weak self] in self?.wake(.busyContextRechecked) }
             return
         }
-        guard !retryScheduled else { return }
-        retryScheduled = true
-        DispatchQueue.main.asyncAfter(deadline: .now() + Self.retryInterval) { [weak self] in
-            guard let self else { return }
-            self.retryScheduled = false
-            self.presentPendingRecords()
+        if let hooked = hookedCoordinator, hooked === coordinator {
+            #if DEBUG
+            Self.busySignalStats[.alreadyHooked, default: 0] += 1
+            #endif
+            return
+        }
+        let queued = coordinator.animate(alongsideTransition: nil) { [weak self] _ in
+            // A turn later, for the reason `afterUIKitSettles` gives: the completion runs inside
+            // UIKit's own callback, where the coordinator still reads as running and a screen
+            // must not be put up. By the next turn `resolveContext()` sees the settled state.
+            DispatchQueue.main.async {
+                guard let self else { return }
+                #if DEBUG
+                Self.busySignalStats[.fired, default: 0] += 1
+                #endif
+                self.wake(.transitionCoordinatorEnded)
+            }
+        }
+        if queued {
+            hookedCoordinator = coordinator
+            #if DEBUG
+            Self.busySignalStats[.hooked, default: 0] += 1
+            #endif
+        } else {
+            // Same as `.noCoordinator` above: left to `armBusyDeadline()`, no polling.
+            #if DEBUG
+            Self.busySignalStats[.animateRefused, default: 0] += 1
+            #endif
         }
     }
 
@@ -582,7 +877,9 @@ final class NavigationHost {
             retryDeadline = nil
             context = resolved
         case .busy:
-            scheduleRetry()
+            // The deadline first: `wakeWhenBusyContextSettles()` reads it to tell one busy from the next.
+            armBusyDeadline()
+            wakeWhenBusyContextSettles()
             return false
         case .unavailable:
             // Nothing on screen to present from. The anchor appearing is the wake-up —
@@ -662,7 +959,16 @@ final class NavigationHost {
         // accidental protection this whole refactor keeps replacing with a deliberate
         // one, so the ordering is fixed rather than relied upon.
         let id = record.id
-        let token = beginTransition(endingWhen: viewController, recordID: id)
+        // The pending pass only gets here with the queue free, and a transition begun since
+        // is not this screen's to replace.
+        guard let token = beginTransition(endingWhen: viewController, recordID: id) else {
+            routeRecords[index].state = .pending
+            routeRecords[index].viewController = nil
+            return false
+        }
+        #if DEBUG
+        presentedRecordCount += 1
+        #endif
 
         if let push {
             guard push(viewController) else {
@@ -834,6 +1140,9 @@ final class NavigationHost {
         cascadeTeardown(record)
         record.onDismiss?()
         record.child?.parent = nil
+        #if DEBUG
+        trackClosed(record, reason: String(describing: reason))
+        #endif
 
         if let token { endTransition(token) }
     }
@@ -872,7 +1181,9 @@ final class NavigationHost {
         guard let index = routeRecords.firstIndex(where: { $0.id == id }) else { return }
         routeRecords[index].state = .presenting
 
-        let token: UUID
+        // Another transition's token is left alone: the queue is held either way, and that
+        // one's own end releases it.
+        let token: UUID?
         if transitionRecordID == id, let current = transitionToken {
             token = current
         } else {
@@ -890,18 +1201,23 @@ final class NavigationHost {
                 }
                 self.fail(id, reason: reason, hint: hint, cause: cause)
             }
-            self.endTransition(token)
+            if let token { self.endTransition(token) }
         }
     }
 
     // MARK: - Serialising transitions
 
+    /// Takes the queue for a transition, or returns `nil` when someone else already has it.
+    ///
+    /// An existing token is never replaced: that dropped the completion of the transition it
+    /// stood for, and the screen it was waiting to see arrive no longer ended anything.
     @discardableResult
     private func beginTransition(
         endingWhen screen: UIViewController?,
         recordID: UUID? = nil,
         completion: (() -> Void)? = nil
-    ) -> UUID {
+    ) -> UUID? {
+        guard transitionToken == nil else { return nil }
         let token = UUID()
         transitionToken = token
         transitionScreen = screen
@@ -911,8 +1227,14 @@ final class NavigationHost {
             guard let self, self.transitionToken == token else { return }
             // The safety net, and not by itself a verdict: a screen that is on screen
             // arrived, whoever failed to say so, and only one that is not is a failure.
-            if self.failIfStillAbsent() { return }
+            if self.failIfStillAbsent() {
+                #if DEBUG
+                Self.watchdogStats["failedAbsent", default: 0] += 1
+                #endif
+                return
+            }
             #if DEBUG
+            Self.watchdogStats["released", default: 0] += 1
             print("""
                 Stinsen: a transition never reported completion within \
                 \(self.transitionTimeoutForTesting)s; releasing the queue so navigation can \
@@ -957,7 +1279,50 @@ final class NavigationHost {
         transitionCompletion = nil
         completion?()
 
-        presentPendingRecords()
+        let waiters = idleWaiters
+        idleWaiters = []
+        waiters.forEach { $0() }
+
+        wake(.transitionEnded)
+    }
+
+    /// Runs `action` when this host has no transition in flight: now if it has none, from
+    /// the end of the current one otherwise.
+    private func whenIdle(_ action: @escaping () -> Void) {
+        guard transitionToken != nil else {
+            action()
+            return
+        }
+        idleWaiters.append(action)
+    }
+
+    /// The UIKit transition that is still running under this host's screens, if any.
+    ///
+    /// Not the same question as `hasActiveTransition`: the host counts a transition as over
+    /// when the screen it waited for has arrived, and UIKit goes on reporting the
+    /// navigation container as transitioning for a moment after that.
+    private var runningUIKitTransition: UIViewControllerTransitionCoordinator? {
+        base?.transitionCoordinator ?? base?.navigationController?.transitionCoordinator
+    }
+
+    /// Runs `action` once none of `hosts` has a transition in flight, and UIKit has finished
+    /// the ones it was running under them.
+    ///
+    /// The wait is in two halves, the host's own transition and then UIKit's
+    /// (`afterUIKitSettles`), and a host may have taken a token again by the time the second is
+    /// over, so the first is checked again after it.
+    static func afterTransitions(of hosts: [NavigationHost], then action: @escaping () -> Void) {
+        if let busy = hosts.first(where: \.hasActiveTransition) {
+            busy.whenIdle { afterTransitions(of: hosts, then: action) }
+            return
+        }
+        afterUIKitSettles(of: hosts) {
+            if hosts.contains(where: \.hasActiveTransition) {
+                afterTransitions(of: hosts, then: action)
+            } else {
+                action()
+            }
+        }
     }
 
     /// Promotes a record once there is something on screen for it to be live *as*.
@@ -1014,15 +1379,15 @@ final class NavigationHost {
         // to present" from the second navigation onwards — permanently.
         let context = ScreenChain.walk(from: base).last ?? base
         // Busy before on-screen, in that order: a screen in the middle of being
-        // presented has no window *yet*, and calling that "unavailable" would stop the
-        // retry that is the only thing waiting for it.
+        // presented has no window *yet*, and calling that "unavailable" would drop the
+        // wake (`wakeWhenBusyContextSettles()`) that is the only thing waiting for it.
         if isTransitioning(context) { return .busy }
         // A screen arriving that we did not start — the app's own push, or another
         // coordinator's onto the same navigation controller — was expected to land here
         // and strand: `.unavailable` means "wait to be told", and the wake-ups are our own
         // screens' probes, which that screen does not have. It does not strand, because
         // `isTransitioning` above sees the transition through the shared navigation
-        // controller and asks for a retry instead. Tried to construct a case where the
+        // controller and waits for its end instead. Tried to construct a case where the
         // window check is reached with a foreign screen still on its way and could not, so
         // there is no extra branch here for one.
         guard context.viewIfLoaded?.window != nil else { return .unavailable }
@@ -1071,14 +1436,41 @@ final class NavigationHost {
     ///    frame. Popping *underneath* the outgoing modal shows one transition.
     /// - Note: assumes the caller has already reconciled — every entry point does,
     ///   because `count` has to be resolved against the same array this operates on.
-    func unwind(keepingFirst count: Int, animated: Bool, completion: (() -> Void)? = nil) {
+    func unwind(keepingFirst count: Int, animated: Bool, recordsClose: Bool = false, completion: (() -> Void)? = nil) {
         let current = records
         guard count < current.count else {
-            completion?()
+            // Nothing left on the books to close, but a close of this host's own may still be
+            // coming off UIKit (a child's `dismissCoordinator` this host is carrying out). The
+            // books being empty is not the screens being gone, so the completion waits for that
+            // transition and for UIKit to finish it.
+            if let completion, transitionToken != nil {
+                Self.afterTransitions(of: [self], then: completion)
+            } else if let completion {
+                // Not before the call returns, whatever there is or is not to wait for.
+                DispatchQueue.main.async { completion() }
+            }
             return
         }
         let keep = max(0, count)
         let removed = Array(current[keep...])
+
+        // A close `popLast` / `popToRoot` began is under way until its completion is called, and
+        // its screens are taken out of `closingScreens` before the caller's own closure runs, so a
+        // close asked for from inside it is after the end. Wrapped here once, whichever path
+        // below ends up calling it.
+        var finish = completion
+        let taken = recordsClose ? removed.compactMap(\.viewController) : []
+        if !taken.isEmpty {
+            taken.forEach(closingScreens.add)
+            let caller = completion
+            var ended = false
+            finish = { [weak self] in
+                guard !ended else { return }
+                ended = true
+                taken.forEach { self?.closingScreens.remove($0) }
+                caller?()
+            }
+        }
 
         // Only what was recorded is dropped from the books and reported: a screen this
         // coordinator did not open has no `onDismiss` and no child to tell.
@@ -1087,6 +1479,16 @@ final class NavigationHost {
         routeRecords.removeAll { removedIDs.contains($0.id) }
 
         let target = keep > 0 ? current[keep - 1].viewController : base
+
+        // A transition of this host is in flight: the screens come off UIKit when it ends
+        // (`closeWhenIdle`). Closing them now is what used to overwrite the transition's
+        // token, and with it the completion of the route that was still arriving.
+        if transitionToken != nil {
+            release(recorded)
+            closeWhenIdle(removed: removed, downTo: target, animated: animated, completion: finish)
+            return
+        }
+
         // Closing animates too, so it holds the queue like any other transition. That is
         // what makes "pop, then open that" work: the second call records its screen
         // immediately and it goes up when the pop is done.
@@ -1109,25 +1511,187 @@ final class NavigationHost {
             ScreenLifecycleAttachment.attached(to: $0, receiver: self) != nil
         } ?? false
         guard departing?.viewIfLoaded?.window != nil, isObserved else {
+            // Read before the teardown: a transition already running under these screens (a
+            // child's pop on the same navigation controller) is still running when the books
+            // are cleared, and "closed" is when UIKit has finished it, not when it was asked.
+            let uikitBusy = runningUIKitTransition != nil
             performTeardown(of: removed, downTo: target, animated: animated)
             release(recorded)
-            completion?()
-            presentPendingRecords()
-            // Nothing here will be told when the screens that are left finish settling, and a
-            // route the completion recorded is waiting for exactly that: right after a pop
-            // the screen it goes onto is often not in a window yet, which reads as "nowhere
-            // to present" and is not retried. Nothing of ours is on that screen to wake the
-            // queue, so ask again shortly. Bounded like every retry.
-            if !isObserved, routeRecords.contains(where: { $0.state == .pending }) {
-                scheduleRetry()
+            // And after it: an animated close of a screen in the window starts a UIKit transition
+            // of its own, which is what "closed" is waiting for just the same. A screen that is not
+            // in a window starts none, so that one still runs the completion at once.
+            let running: () -> UIViewControllerTransitionCoordinator? = { [self] in
+                runningCloseTransition(departing: departing, target: target)
             }
+            if let finish, uikitBusy || running() != nil {
+                Self.afterSettles(watching: running, then: finish)
+            } else if let finish {
+                // A turn later, not before the call returns.
+                DispatchQueue.main.async { finish() }
+            }
+            wake(.unwindFinished)
+            // A route the completion records is waiting for the screens that are left to settle,
+            // and right after a pop the one it goes onto is often not in a window yet. A screen
+            // this host observes says when it arrives (`wake(.screenAppeared)`); one it does not
+            // is looked at once, after the completion and the UIKit transition above (queued
+            // behind them, so the route the completion recorded is there to be seen).
+            if !isObserved { wakeWhenClosedScreensSettle(departing: departing, target: target) }
             return
         }
 
-        beginTransition(endingWhen: departing, completion: completion)
+        beginTransition(endingWhen: departing, completion: finish)
         performTeardown(of: removed, downTo: target, animated: animated)
 
+        // A UIKit transition under the close (the push of a screen of a child, say) already used up the
+        // container's one `.covered` disappear, so no `viewDidDisappear` is left to end the queue. When
+        // UIKit is done, end it if the screen is really gone; a coordinator that was only the push's
+        // is waited out again by `afterSettles`. A screen still up when no UIKit transition is left has not
+        // left at all, so there is no later signal to wait for: that case is the watchdog's.
+        if let departing, runningCloseTransition(departing: departing, target: target) != nil {
+            Self.afterSettles(
+                watching: { [weak self] in self?.runningCloseTransition(departing: departing, target: target) },
+                then: { [weak self] in
+                    guard departing.parent == nil, departing.presentingViewController == nil else { return }
+                    self?.endTransitionOnDeparture(of: departing)
+                }
+            )
+        }
+
         release(recorded)
+    }
+
+    /// Whether `popLast` / `popToRoot` asked to keep `count` screens would close nothing but what
+    /// an earlier `popLast` / `popToRoot` that is not over yet already took. Then the call is a
+    /// repeat of that close and its action is let go; with nothing to close from the start it is
+    /// not, and `unwind` runs the action once. Call after `reconcile()`, with the same `count`
+    /// as `unwind`.
+    func closeIsAlreadyUnderWay(keepingFirst count: Int) -> Bool {
+        guard closingScreens.count > 0 else { return false }
+        let current = records
+        return current[min(max(0, count), current.count)...].allSatisfy { record in
+            record.viewController.map(closingScreens.contains) ?? false
+        }
+    }
+
+    /// The transition a close of `departing` down to `target` started, if one is still running.
+    private func runningCloseTransition(
+        departing: UIViewController?,
+        target: UIViewController?
+    ) -> UIViewControllerTransitionCoordinator? {
+        if let hosted = runningUIKitTransition { return hosted }
+        for screen in [departing, target] {
+            if let transition = screen?.transitionCoordinator ?? screen?.navigationController?.transitionCoordinator {
+                return transition
+            }
+        }
+        return nil
+    }
+
+    /// Looks at the queue once, when the transition a close of screens this host does not hear
+    /// started has ended. A screen of the app's own with no probe says nothing when it arrives:
+    /// it waits for its next event (`didAppear`, `didShow`) after this one look, as the 50ms
+    /// timer this replaced did (it looked once and stopped; measured progressed 0). No new deadline.
+    private func wakeWhenClosedScreensSettle(departing: UIViewController?, target: UIViewController?) {
+        Self.afterSettles(
+            watching: { [weak self] in self?.runningCloseTransition(departing: departing, target: target) },
+            then: { [weak self] in self?.wake(.closeSettled) }
+        )
+    }
+
+    /// Takes `removed` off UIKit once this host's transition is over, and runs `completion`
+    /// when they are gone.
+    ///
+    /// The half of `unwind` that waits: the books and the `onDismiss` calls have already been
+    /// done inside the call. The queue is taken the moment the transition ends
+    /// (`queueBehindTransition` runs inside `endTransition`, ahead of the pending pass), so a
+    /// route recorded after the close does not go up before the screens it was meant to follow
+    /// have come down; the take is then kept across `afterUIKitSettles`.
+    ///
+    /// Waits for this host's own transition only, not for those of hosts below it: a child's
+    /// transition is that child's to finish, and the close is the parent's.
+    private func closeWhenIdle(
+        removed: [RouteRecord],
+        downTo target: UIViewController?,
+        animated: Bool,
+        completion: (() -> Void)?
+    ) {
+        // Held strongly until then: the records keep their screens weakly, and a screen
+        // nothing else holds would be gone before there was anything to take off.
+        let screens = removed.compactMap(\.viewController)
+        queueBehindTransition { [weak self] in
+            guard let self else { return }
+            let hold = self.beginTransition(endingWhen: nil)
+            Self.afterUIKitSettles(of: [self]) { [weak self] in
+                guard let self else { return }
+                _ = screens
+                let departing = removed.first?.viewController
+                let isObserved = departing.map {
+                    ScreenLifecycleAttachment.attached(to: $0, receiver: self) != nil
+                } ?? false
+                // The hold can be gone if the watchdog ran out first; then there is no
+                // transition to hang the completion on, and it runs as soon as the screens
+                // have been asked to go.
+                if let hold, self.transitionToken == hold,
+                   departing?.viewIfLoaded?.window != nil, isObserved {
+                    self.transitionScreen = departing
+                    self.transitionCompletion = completion
+                    self.performTeardown(of: removed, downTo: target, animated: animated)
+                    return
+                }
+                self.performTeardown(of: removed, downTo: target, animated: animated)
+                completion?()
+                if let hold { self.endTransition(hold) }
+                if !isObserved, self.routeRecords.contains(where: { $0.state == .pending }) {
+                    self.wakeWhenClosedScreensSettle(departing: departing, target: target)
+                }
+            }
+        }
+    }
+
+    /// Runs `work` once this host has no transition in flight, with the host still free at that
+    /// point: a waiter ahead in the same drain may have taken it again, and then this one goes
+    /// back to waiting.
+    private func queueBehindTransition(_ work: @escaping () -> Void) {
+        whenIdle { [weak self] in
+            guard let self else { return }
+            guard self.transitionToken == nil else {
+                self.queueBehindTransition(work)
+                return
+            }
+            work()
+        }
+    }
+
+    /// Runs `action` a run loop turn from now, and once UIKit has finished whatever it is
+    /// running under the screens of `hosts`.
+    ///
+    /// The turn is not a preference. The end of a host's transition is announced from inside
+    /// the very appearance callback that completes it, and a screen cannot be removed from
+    /// inside the callback that says it arrived.
+    private static func afterUIKitSettles(of hosts: [NavigationHost], then action: @escaping () -> Void) {
+        afterSettles(watching: { hosts.lazy.compactMap(\.runningUIKitTransition).first }, then: action)
+    }
+
+    /// `afterUIKitSettles` for a transition the caller finds itself rather than through a host:
+    /// runs `action` a run loop turn from now, and once `running` has nothing left to report.
+    ///
+    /// `running` is read again after each transition it names has ended, because UIKit can
+    /// still report the container as transitioning from inside that transition's completion.
+    static func afterSettles(
+        watching running: @escaping () -> UIViewControllerTransitionCoordinator?,
+        then action: @escaping () -> Void
+    ) {
+        DispatchQueue.main.async {
+            guard let current = running() else {
+                action()
+                return
+            }
+            // A coordinator that cannot take a completion has nothing to wait on.
+            let queued = current.animate(alongsideTransition: nil) { _ in
+                afterSettles(watching: running, then: action)
+            }
+            if !queued { action() }
+        }
     }
 
     /// Takes the screens down, newest first, collapsing runs of built-in presentations
@@ -1152,7 +1716,10 @@ final class NavigationHost {
         while index >= 0 {
             if !removed[index].isBuiltIn {
                 if let viewController = removed[index].viewController {
-                    removed[index].presentation.dismissed(viewController: viewController)
+                    removed[index].presentation.dismissed(
+                        viewController: viewController,
+                        context: PresentationContext(animated: animated, isRestoring: false)
+                    )
                 }
                 index -= 1
                 continue
@@ -1270,7 +1837,7 @@ extension NavigationHost: ScreenLifecycleReceiver {
             // way — including the anchor itself, which is how routing before the first
             // render eventually renders.
             endTransitionOnArrival(of: viewController)
-            presentPendingRecords()
+            wake(.screenAppeared)
             lifecycleAware?.screenDidAppear(route, viewController: viewController, animated: animated)
         case .willDisappear:
             lifecycleAware?.screenWillDisappear(route, viewController: viewController, animated: animated)
@@ -1310,10 +1877,12 @@ extension NavigationHost: ScreenLifecycleReceiver {
     /// Deliberately not tied to `transitionCoordinator`. Riding it works for a push but
     /// not for a presentation — a completion registered from `viewDidAppear` there is
     /// simply never called (measured), and the queue then sat until the watchdog. So the
-    /// arrival itself is the signal, and the remaining slack — UIKit still reports the
-    /// screen as `isBeingPresented` for a moment afterwards — is absorbed by the retry
-    /// in `presentPendingRecords`, which is needed for externally driven transitions
-    /// anyway.
+    /// arrival itself is the signal. UIKit still reports the screen as `isBeingPresented`
+    /// for a moment afterwards (about 0.2 s after a non-animated present, measured); a route
+    /// asked for in that moment finds the context busy with a `transitionCoordinator`, and
+    /// `wakeWhenBusyContextSettles()` rides its completion (measured: hooked, never the
+    /// coordinator-less branch; R16SignalSourceTests.testModalThenNextRoute_*). There is no
+    /// retry behind it.
     private func endTransitionOnArrival(of viewController: UIViewController) {
         guard viewController === transitionScreen, let token = transitionToken else { return }
         endTransition(token)

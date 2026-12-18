@@ -1,6 +1,7 @@
 import SwiftUI
 import Foundation
 
+@preconcurrency
 @MainActor
 public class TabRouter<T>: Routable {
     public var coordinator: T {
@@ -14,28 +15,33 @@ public class TabRouter<T>: Routable {
     }
 }
 
-@MainActor
 public extension TabRouter where T: TabCoordinatable {
     /**
      Searches the tabbar for the first route that matches the route and makes it the active tab.
 
      - Parameter route: The route that will be focused.
+
+     - Throws: `FocusError.routeNotFound`
+               if the route is not one of the coordinator's tabs.
      */
     @discardableResult func focusFirst<Output: Coordinatable>(
         _ route: KeyPath<T, Content<T, Output>>
-    ) -> Output {
-        self.coordinator.focusFirst(route)
+    ) throws -> Output {
+        try self.coordinator.focusFirst(route)
     }
     
     /**
      Searches the tabbar for the first route that matches the route and makes it the active tab.
 
      - Parameter route: The route that will be focused.
+
+     - Throws: `FocusError.routeNotFound`
+               if the route is not one of the coordinator's tabs.
      */
     @discardableResult func focusFirst<Output: View>(
         _ route: KeyPath<T, Content<T, Output>>
-    ) -> T {
-        self.coordinator.focusFirst(route)
+    ) throws -> T {
+        try self.coordinator.focusFirst(route)
     }
 
     /// Selects the tab at the given index.

@@ -139,6 +139,9 @@ final class LegacyBehaviorOracleTests: XCTestCase {
             weakCaptured = captured
             coordinator.popLast({ _ = captured })
         }
+        // The action runs a turn after the call, and is let go once it has. Nothing announces a release, so it
+        // is asked at the end of every turn. Not failing on the ceiling: the assertion below says what held it.
+        awaitObserved("the closure popLast was given has been let go", timeout: 3, failsOnTimeout: false, until: { weakCaptured == nil })
 
         XCTAssertNil(weakCaptured,
             "popLast() with nothing to pop must not strand its completion anywhere")

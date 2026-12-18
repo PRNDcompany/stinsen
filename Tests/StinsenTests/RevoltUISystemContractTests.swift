@@ -30,7 +30,7 @@
 //  factory (`.pushNewContract(...)`); the erasure test also writes `AnyPresentationType(...)`
 //  itself, which is what erasing twice is.
 //
-//  Waits are conditions (`settle(until:)`). The fixed waits are in tests that assert
+//  Waits end on their event (`awaitArrival`, `awaitHostIdle`, `awaitObserved`). The fixed waits are in tests that assert
 //  nothing further happens, and say so.
 //
 //  The `...overAPopupWithoutNavigation_*` tests do not put a popup up. A bare XCTest host
@@ -147,14 +147,15 @@ final class RevoltUISystemContractTests: XCTestCase {
     private var navigation: UINavigationController { stinsen?.navigation ?? fixture.navigation }
     private var window: UIWindow { stinsen?.window ?? fixture.window }
 
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        fixture.settle(until: condition, timeout: timeout)
-    }
-
-    /// Only for asserting that something does *not* happen, which can never be waited for
-    /// as a condition.
-    private func settle(for duration: TimeInterval) {
-        fixture.settle(duration)
+    /// A route behind everything already queued. Once it has arrived, whatever the calls before it set off
+    /// has been handled, so a count read after it is final: this is "nothing more happens" without a window.
+    private func awaitSentinel(file: StaticString = #filePath, line: UInt = #line) {
+        coordinator.route(.pushNewContract(), to: Text("sentinel"), id: "sentinel")
+        guard let sentinel = record("sentinel") else {
+            return XCTFail("the sentinel route was not recorded", file: file, line: line)
+        }
+        awaitArrival(of: sentinel.id, on: coordinator.host, "the sentinel route arrives after everything queued before it",
+                     timeout: 3, file: file, line: line)
     }
 
     private func record(_ id: String) -> RouteRecord? {
@@ -172,7 +173,7 @@ final class RevoltUISystemContractTests: XCTestCase {
         let rig = StinsenContainerRig()
         stinsen = rig
         coordinator = rig.coordinator
-        settle(until: { rig.base.viewIfLoaded?.window != nil })
+        awaitObserved("rig.base.viewIfLoaded?.window != nil", timeout: 3, until: { rig.base.viewIfLoaded?.window != nil })
         XCTAssertNotNil(rig.base.viewIfLoaded?.window, "the rig never reached a window")
     }
 
@@ -203,16 +204,16 @@ final class RevoltUISystemContractTests: XCTestCase {
         line: UInt = #line
     ) -> UIViewController? {
         coordinator.route(presentation, to: content ?? AnyView(Text(id)), id: id, onDismiss: onDismiss)
-        settle(until: { self.record(id)?.viewController != nil })
+        awaitObserved("self.record(id)?.viewController != nil", timeout: 3, until: { self.record(id)?.viewController != nil })
         guard let screen = record(id)?.viewController else {
             XCTFail("\(id) was never handed to UIKit. Reported: \(observed)", file: file, line: line)
             return nil
         }
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "self.navigation.topViewController === screen && self.navigation. ...", until: {
             self.navigation.topViewController === screen
                 && self.navigation.transitionCoordinator == nil
                 && screen.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         XCTAssertTrue(navigation.topViewController === screen, "\(id) never came up", file: file, line: line)
         return screen
     }
@@ -244,11 +245,12 @@ final class RevoltUISystemContractTests: XCTestCase {
         let anchor = useAnchorWithoutNavigation()
         var pushCalls = 0
         var dismissed = 0
+        let dismissedRan = expectation(description: "dismissed: the route's onDismiss ran")
         let presentation: AnyPresentationType = AnyPresentationType.pushNewContract(onPush: { _ in pushCalls += 1 })
 
-        coordinator.route(presentation, to: Text("nowhere"), id: "nowhere", onDismiss: { dismissed += 1 })
+        coordinator.route(presentation, to: Text("nowhere"), id: "nowhere", onDismiss: { dismissed += 1; if dismissed == 1 { dismissedRan.fulfill() } })
         // The failure is carried out a turn after the call returns, so it is waited for.
-        settle(until: { dismissed == 1 && !self.coordinator.failures.isEmpty })
+        wait(for: [dismissedRan], timeout: 3)
 
         XCTAssertEqual(pushCalls, 0, "the closure was never called")
         XCTAssertEqual(NearestNavigationSearchCount.calls, 0, "and nothing searched either")
@@ -263,7 +265,10 @@ final class RevoltUISystemContractTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.count, 0, "the failed route is off the books")
 
         // Not a second time, whichever path comes along next.
-        settle(for: 0.3)   // asserting that nothing further happens
+        // There is no navigation container to arrive on, so the route behind it is a sheet, and what shows it
+        // went up is the anchor presenting it (a bare host never reports the present as over).
+        coordinator.route(.sheet(), to: Text("sentinel"), id: "sentinel")
+        awaitObserved("the sentinel sheet is put up behind the failed route", timeout: 3, until: { anchor.presentedViewController != nil })
         coordinator.host.reconcile()
         XCTAssertEqual(dismissed, 1, "exactly once")
         XCTAssertEqual(coordinator.failures.count, 1)
@@ -278,7 +283,7 @@ final class RevoltUISystemContractTests: XCTestCase {
         coordinator.route(.sheet(), to: Text("next"), id: "next")
         // `presentedViewController` is set when `present` is called, not when the transition
         // ends, which a bare host never reports.
-        settle(until: { anchor.presentedViewController != nil })
+        awaitObserved("anchor.presentedViewController != nil", timeout: 3, until: { anchor.presentedViewController != nil })
 
         XCTAssertEqual(dismissed, 1)
         XCTAssertNotNil(anchor.presentedViewController,
@@ -318,12 +323,12 @@ final class RevoltUISystemContractTests: XCTestCase {
         // earliest, so on this call stack the core cannot have been told yet.
         XCTAssertTrue(coordinator.failures.isEmpty && dismissed == 0,
                       "the core is not told when the closure returns: from the outside a closure that did nothing looks late")
-        settle(until: { NearestNavigationSearchCount.calls > 0 })
+        awaitObserved("NearestNavigationSearchCount.calls > 0", timeout: 3, until: { NearestNavigationSearchCount.calls > 0 })
 
         XCTAssertEqual(NearestNavigationSearchCount.calls, 1,
                        "the closure was called and searched for its navigation controller itself")
 
-        settle(until: { !self.coordinator.failures.isEmpty }, timeout: 3)
+        awaitObserved("!self.coordinator.failures.isEmpty", timeout: 3, until: { !self.coordinator.failures.isEmpty })
 
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent],
                        "it ends as a failure that the screen never arrived, found after the fact")
@@ -356,7 +361,11 @@ final class RevoltUISystemContractTests: XCTestCase {
 
         coordinator.route(twice, to: Text("view"), id: "view")
         coordinator.route(twice, to: TestChildCoordinator(), id: "child")
-        settle(until: { self.navigation.viewControllers.count == 3 }, timeout: 5)
+        if let child = record("child") {
+            awaitArrival(of: child.id, on: coordinator.host, "the second route arrives after the first", timeout: 5)
+        } else {
+            XCTFail("the second route was not recorded")
+        }
 
         XCTAssertEqual(received.count, 2, "one call per overload")
         XCTAssertTrue(received.allSatisfy { $0 === navigation }, "both were handed the coordinator's navigation controller")
@@ -374,26 +383,27 @@ final class RevoltUISystemContractTests: XCTestCase {
     private func assertClosedFromOutside(inPlainContainer: Bool, file: StaticString = #filePath, line: UInt = #line) {
         if !inPlainContainer { useStinsenContainer() }
         var fired = 0
-        guard let screen = pushScreen(.pushNewContract(), id: "outside", onDismiss: { fired += 1 }) else { return }
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
+        guard let screen = pushScreen(.pushNewContract(), id: "outside", onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } }) else { return }
 
         navigation.popViewController(animated: false)
         window.layoutIfNeeded()
-        settle(until: { !screen.isAttachedToHierarchy })
+        awaitObserved("!screen.isAttachedToHierarchy", timeout: 3, until: { !screen.isAttachedToHierarchy })
         XCTAssertFalse(screen.isAttachedToHierarchy, "the popped screen is still attached", file: file, line: line)
         if inPlainContainer {
             // Nothing told the coordinator. The next navigation call brings it up to date.
             coordinator.popToRoot()
         }
-        settle(until: { fired > 0 })
+        wait(for: [firedRan], timeout: 3)
         XCTAssertEqual(fired, 1, "popped from outside: onDismiss once", file: file, line: line)
 
         // Whichever path comes along next does not report it again.
         coordinator.host.reconcile()
         coordinator.host.reconcile()
         coordinator.popToRoot()
-        settle(for: 0.3)   // asserting that nothing further happens
-        XCTAssertEqual(fired, 1, "later calls did not run onDismiss again", file: file, line: line)
         XCTAssertEqual(coordinator.stack.value.count, 0, file: file, line: line)
+        awaitSentinel(file: file, line: line)
+        XCTAssertEqual(fired, 1, "later calls did not run onDismiss again", file: file, line: line)
         XCTAssertTrue(observed.isEmpty, "closing from outside was reported as a failure: \(observed)", file: file, line: line)
     }
 
@@ -407,17 +417,18 @@ final class RevoltUISystemContractTests: XCTestCase {
 
     func testNewContractPush_closedByTheCoordinator_firesOnDismissOnce_revoltCopy() {
         var fired = 0
-        let child = coordinator.route(.pushNewContract(), to: TestChildCoordinator(), id: "child", onDismiss: { fired += 1 })
-        settle(until: { self.record("child")?.viewController != nil })
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
+        let child = coordinator.route(.pushNewContract(), to: TestChildCoordinator(), id: "child", onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } })
+        awaitObserved("self.record(\"child\")?.viewController != nil", timeout: 3, until: { self.record("child")?.viewController != nil })
         guard let screen = record("child")?.viewController else {
             return XCTFail("the coordinator was never shown. Reported: \(observed)")
         }
-        settle(until: { self.navigation.topViewController === screen && self.navigation.transitionCoordinator == nil })
+        awaitHostIdle(of: [coordinator.host], "self.navigation.topViewController === screen && self.navigation. ...", until: { self.navigation.topViewController === screen && self.navigation.transitionCoordinator == nil }, timeout: 3)
         XCTAssertTrue(navigation.topViewController === screen, "precondition: the child is up")
 
         child.dismissCoordinator()
-        settle(until: { !screen.isAttachedToHierarchy && self.navigation.transitionCoordinator == nil })
-        settle(until: { fired > 0 })
+        awaitHostIdle(of: [coordinator.host], "!screen.isAttachedToHierarchy && self.navigation.transitionCoord ...", until: { !screen.isAttachedToHierarchy && self.navigation.transitionCoordinator == nil }, timeout: 3)
+        wait(for: [firedRan], timeout: 3)
         XCTAssertEqual(fired, 1, "closed from the coordinator: onDismiss once")
         XCTAssertEqual(coordinator.stack.value.count, 0)
 
@@ -426,7 +437,7 @@ final class RevoltUISystemContractTests: XCTestCase {
         coordinator.popLast()
         coordinator.host.reconcile()
         coordinator.host.reconcile()
-        settle(for: 0.3)   // asserting that nothing further happens
+        awaitSentinel()
         XCTAssertEqual(fired, 1, "closing twice did not run onDismiss again")
         XCTAssertTrue(asserted.isEmpty, "closing twice asserted: \(asserted)")
     }

@@ -20,6 +20,7 @@ struct TabChildItem {
 
 /// Wrapper around childCoordinators
 /// Used so that you don't need to write @Published
+@preconcurrency
 @MainActor
 public class TabChild: ObservableObject {
     weak var parent: ChildDismissable?
@@ -31,13 +32,47 @@ public class TabChild: ObservableObject {
     
     public var activeTab: Int {
         didSet {
-            allItems[activeTab].onTapped(oldValue == activeTab)
+            // The one place that knows whether `activeTab` names a tab: `selectTab` (router and
+            // coordinator) and this setter all end here. An index outside the tabs, or any index
+            // before the tabs exist, would trap on `allItems[activeTab]` below, so it is put back
+            // and reported instead. Nothing is announced and no tab changes. (The same value again is not a change.)
+            if activeTab != oldValue, !(allItems?.indices.contains(activeTab) ?? false) {
+                let rejected = activeTab
+                let count: Int? = allItems?.count
+                let found = count.map { "there are \($0) tab(s)" } ?? "the tabs are not ready yet"
+                activeTab = oldValue
+                PresentationMisuse.report(
+                    "Stinsen: activeTab \(rejected) names no tab (\(found)). The selection stays at \(oldValue).",
+                    assertInDebug: false
+                )
+                return
+            }
+            // Only the user tapping a tab is announced to `onTapped`, as UIKit does with
+            // `didSelect`: choosing a tab from code (`selectTab`, `focusFirst`, this setter)
+            // is not a tap, and was reported as a re-tap whenever it named the showing tab.
+            if isUserSelection {
+                allItems[activeTab].onTapped(oldValue == activeTab)
+            }
             // Announced even when the value did not change, so a re-tap is observable.
             activeTabDidChange.send(activeTab)
             guard oldValue != activeTab else { return }
             let newItem = allItems[activeTab]
             self.activeItem = newItem
         }
+    }
+
+    /// Set while `userSelectedTab(_:)` assigns, so `activeTab`'s `didSet` can tell the
+    /// user's tap from a selection made in code.
+    private var isUserSelection = false
+
+    /// The user chose the tab at `index`, by tapping it in the tab bar.
+    ///
+    /// Selects it like assigning `activeTab` does and additionally announces it to the
+    /// tab's `onTapped`, with `isRepeat` set when it was already the active tab.
+    func userSelectedTab(_ index: Int) {
+        isUserSelection = true
+        defer { isUserSelection = false }
+        activeTab = index
     }
 
     /// Fires whenever `activeTab` is assigned.

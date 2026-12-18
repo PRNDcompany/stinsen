@@ -137,10 +137,6 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         DeferredMisuseReportLifetime.register(coordinator.host)
         return coordinator
     }
-    private func settle(_ condition: () -> Bool, timeout: TimeInterval = 5) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition() && Date() < deadline { RunLoop.current.run(until: Date().addingTimeInterval(0.02)) }
-    }
     private func still(_ controller: UIViewController?) -> Bool {
         guard let controller else { return false }
         return controller.viewIfLoaded?.window != nil
@@ -166,7 +162,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let host = UIHostingController(rootView: coordinator.view())
         host.title = "home>deliveryMain"
         show(host)
-        settle { coordinator.innerNavigation != nil && still(coordinator.innerNavigation?.topViewController) }
+        Await.awaitObserved("hidden navigation attached", until: { [self] in coordinator.innerNavigation != nil && still(coordinator.innerNavigation?.topViewController) })
         guard let inner = coordinator.innerNavigation else {
             return finish("DH1", ["home>deliveryMain"], 0, 0,
                           ["hidden navigation never attached"] + coordinator.lifecycleFailures + assertionMessages)
@@ -174,19 +170,19 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         var screens = [path(inner)]
         var dismissed = 0, completed = 0
         coordinator.route(DealerPresentation.push("settings"), to: Text("settings"), id: "settings", onDismiss: { dismissed += 1 })
-        settle { (inner.viewControllers.count == 2 && still(inner.topViewController)
-            && coordinator.host.records.last?.state == .live) || !coordinator.lifecycleFailures.isEmpty }
+        Await.awaitHostIdle(of: [coordinator.host], "settings push arrived", until: { [self] in (inner.viewControllers.count == 2 && still(inner.topViewController)
+            && coordinator.host.records.last?.state == .live) || !coordinator.lifecycleFailures.isEmpty })
         screens.append(path(inner))
         if inner.viewControllers.count == 2 && still(inner.topViewController)
             && coordinator.host.records.last?.state == .live {
             coordinator.popLast { completed += 1 }
-            settle { inner.viewControllers.count == 1 && completed == 1 }
-            settle { dismissed == 1 }
+            Await.awaitHostIdle(of: [coordinator.host], "settings popped, completion ran", until: { [self] in inner.viewControllers.count == 1 && completed == 1 })
+            Await.awaitHostIdle(of: [coordinator.host], "settings onDismiss ran", until: { [self] in dismissed == 1 })
         }
         screens.append(path(inner))
         let history = makeCoordinator(container: .hiddenNavigation)
-        settle { inner.viewControllers.count == 1 && still(inner.topViewController)
-            && coordinator.host.records.isEmpty }
+        Await.awaitHostIdle(of: [coordinator.host], "hidden-nav root stable, no record", until: { [self] in inner.viewControllers.count == 1 && still(inner.topViewController)
+            && coordinator.host.records.isEmpty })
         let rootStableForHistory = inner.viewControllers.count == 1
             && still(inner.topViewController) && coordinator.host.records.isEmpty
         var historyRouteRequested = false
@@ -195,10 +191,10 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             coordinator.route(DealerPresentation.modal("history"), to: history,
                               id: "history", onDismiss: { dismissed += 1 })
         }
-        settle { coordinator.host.records.last?.viewController?.title == "history"
+        Await.awaitHostIdle(of: [coordinator.host, history.host], "history modal arrived", until: { [self] in coordinator.host.records.last?.viewController?.title == "history"
             && coordinator.host.records.last?.state == .live
             && still(coordinator.host.records.last?.viewController)
-            && still(history.innerNavigation?.topViewController) }
+            && still(history.innerNavigation?.topViewController) })
         let historyArrived = coordinator.host.records.last?.viewController?.title == "history"
             && still(history.innerNavigation?.topViewController)
         if historyArrived { screens.append("deliveryMain>history") }
@@ -206,20 +202,20 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         if historyArrived, let historyNav = history.innerNavigation {
             history.route(DealerPresentation.push("location"), to: Text("location"),
                           id: "location", onDismiss: { dismissed += 1 })
-            settle { historyNav.viewControllers.count == 2 && still(historyNav.topViewController)
-                && history.host.records.last?.state == .live }
+            Await.awaitHostIdle(of: [history.host, coordinator.host], "location push arrived", until: { [self] in historyNav.viewControllers.count == 2 && still(historyNav.topViewController)
+                && history.host.records.last?.state == .live })
             locationArrived = historyNav.viewControllers.count == 2 && still(historyNav.topViewController)
             if locationArrived {
                 screens.append("history:root>location")
                 history.popLast { completed += 1 }
-                settle { historyNav.viewControllers.count == 1 && completed == 2 }
-                settle { dismissed == 2 }
+                Await.awaitHostIdle(of: [history.host, coordinator.host], "location popped, completion ran", until: { [self] in historyNav.viewControllers.count == 1 && completed == 2 })
+                Await.awaitHostIdle(of: [history.host, coordinator.host], "location onDismiss ran", until: { [self] in dismissed == 2 })
                 screens.append("history:root")
             }
             if historyNav.viewControllers.count == 1 && still(historyNav.topViewController) {
                 coordinator.popLast { completed += 1 }
-                settle { completed == 3 && coordinator.host.records.isEmpty }
-                settle { dismissed == 3 }
+                Await.awaitHostIdle(of: [coordinator.host, history.host], "history popped, completion ran", until: { [self] in completed == 3 && coordinator.host.records.isEmpty })
+                Await.awaitHostIdle(of: [coordinator.host, history.host], "history onDismiss ran", until: { [self] in dismissed == 3 })
             }
         }
         screens.append(path(inner))
@@ -244,9 +240,9 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let progress = makeCoordinator(container: .floatingPanel)
         let progressHost = UIHostingController(rootView: progress.view())
         progressHost.title = "progressRecord"
-        settle { still(root) }
+        Await.awaitObserved("root on screen", until: { [self] in still(root) })
         outer.pushViewController(progressHost, animated: false)
-        settle { still(progressHost) && progress.host.base != nil }
+        Await.awaitObserved("progress host pushed and bound", until: { [self] in still(progressHost) && progress.host.base != nil })
         var screens = [path(outer)]
         var dismissed = 0, completed = 0
         let delivery = makeCoordinator(container: .hiddenNavigation)
@@ -254,9 +250,9 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             progress.route(DealerPresentation.push("deliveryMain"), to: delivery,
                            id: "deliveryMain", onDismiss: { dismissed += 1 })
         }
-        settle { outer.viewControllers.count == 3 && still(outer.topViewController)
+        Await.awaitHostIdle(of: [progress.host, delivery.host], "deliveryMain push arrived", until: { [self] in outer.viewControllers.count == 3 && still(outer.topViewController)
             && still(delivery.innerNavigation?.topViewController)
-            && progress.host.records.last?.state == .live }
+            && progress.host.records.last?.state == .live })
         let parentPushArrived = outer.viewControllers.count == 3
             && still(delivery.innerNavigation?.topViewController)
         if parentPushArrived { screens.append(path(outer)) }
@@ -271,23 +267,23 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             delivery.route(DealerPresentation.push("settings"), to: Text("settings"),
                            id: "settings", onDismiss: { dismissed += 1 })
         }
-        settle { inner.viewControllers.count == 2 && still(inner.topViewController)
-            && delivery.host.records.last?.state == .live }
+        Await.awaitHostIdle(of: [delivery.host, progress.host], "settings push arrived in inner nav", until: { [self] in inner.viewControllers.count == 2 && still(inner.topViewController)
+            && delivery.host.records.last?.state == .live })
         let settingsInInnerNav = inner.viewControllers.count == 2
             && outer.viewControllers.count == 3 && still(inner.topViewController)
         if settingsInInnerNav { screens.append("deliveryMain:root>settings") }
         if settingsInInnerNav {
             delivery.popLast { completed += 1 }
-            settle { completed == 1 && dismissed == 1
+            Await.awaitHostIdle(of: [delivery.host, progress.host], "settings popped, completion and onDismiss ran", until: { [self] in completed == 1 && dismissed == 1
                 && inner.viewControllers.count == 1 && still(inner.topViewController)
-                && delivery.host.records.isEmpty }
+                && delivery.host.records.isEmpty })
         }
         if inner.viewControllers.count == 1 && still(inner.topViewController)
             && delivery.host.records.isEmpty {
             screens.append("deliveryMain:root")
             progress.popLast { completed += 1 }
-            settle { completed == 2 && dismissed == 2
-                && outer.viewControllers.count == 2 && progress.host.records.isEmpty }
+            Await.awaitHostIdle(of: [progress.host, delivery.host], "deliveryMain popped, completion and onDismiss ran", until: { [self] in completed == 2 && dismissed == 2
+                && outer.viewControllers.count == 2 && progress.host.records.isEmpty })
         }
         screens.append(path(outer))
         var failures = progress.lifecycleFailures + delivery.lifecycleFailures + assertionMessages
@@ -311,7 +307,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let parent = makeCoordinator(container: .plain)
         let host = UIHostingController(rootView: parent.view()); host.title = "home"
         show(host)
-        settle { still(host) && parent.host.base != nil }
+        Await.awaitObserved("home host bound", until: { [self] in still(host) && parent.host.base != nil })
         var screens = ["home"]
         var dismissed = 0, completed = 0, successCalls = 0
         let myPage = makeCoordinator(container: .hiddenNavigation)
@@ -319,9 +315,9 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             parent.route(DealerPresentation.modal("myPage"), to: myPage,
                          id: "myPage", onDismiss: { dismissed += 1 })
         }
-        settle { parent.host.records.last?.viewController?.title == "myPage"
+        Await.awaitHostIdle(of: [parent.host, myPage.host], "myPage modal arrived", until: { [self] in parent.host.records.last?.viewController?.title == "myPage"
             && still(myPage.innerNavigation?.topViewController)
-            && parent.host.records.last?.state == .live }
+            && parent.host.records.last?.state == .live })
         let myPageArrived = still(myPage.innerNavigation?.topViewController)
         if myPageArrived { screens.append("home>myPage") }
         let phone = makeCoordinator(container: .hiddenNavigation)
@@ -329,9 +325,9 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             myPage.route(DealerPresentation.modal("phoneAuth"), to: phone,
                          id: "phoneAuth", onDismiss: { dismissed += 1 })
         }
-        settle { myPage.host.records.last?.viewController?.title == "phoneAuth"
+        Await.awaitHostIdle(of: [myPage.host, phone.host, parent.host], "phoneAuth modal arrived", until: { [self] in myPage.host.records.last?.viewController?.title == "phoneAuth"
             && still(phone.innerNavigation?.topViewController)
-            && myPage.host.records.last?.state == .live }
+            && myPage.host.records.last?.state == .live })
         let phoneArrived = still(phone.innerNavigation?.topViewController)
         if phoneArrived { screens.append("myPage>phoneAuth") }
         let inner = phone.innerNavigation
@@ -339,8 +335,8 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             phone.route(DealerPresentation.push("verification"), to: Text("verification"),
                         id: "verification", onDismiss: { dismissed += 1 })
         }
-        settle { inner?.viewControllers.count == 2 && still(inner?.topViewController)
-            && phone.host.records.last?.state == .live }
+        Await.awaitHostIdle(of: [phone.host, myPage.host], "verification push arrived", until: { [self] in inner?.viewControllers.count == 2 && still(inner?.topViewController)
+            && phone.host.records.last?.state == .live })
         let verificationArrived = inner?.viewControllers.count == 2
             && still(inner?.topViewController)
         if verificationArrived {
@@ -348,18 +344,18 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             // Pinned PhoneAuthCoordinator invokes this after a successful verification result.
             successCalls += 1
             phone.popLast { completed += 1 }
-            settle { completed == 1 && dismissed == 1
-                && inner?.viewControllers.count == 1 && still(inner?.topViewController) }
+            Await.awaitHostIdle(of: [parent.host, myPage.host, phone.host], "verification popped, completion and onDismiss ran", until: { [self] in completed == 1 && dismissed == 1
+                && inner?.viewControllers.count == 1 && still(inner?.topViewController) })
         }
         if inner?.viewControllers.count == 1 && still(inner?.topViewController) {
             screens.append("phoneAuth:root")
             myPage.popLast { completed += 1 }
-            settle { completed == 2 && dismissed == 2 && myPage.host.records.isEmpty }
+            Await.awaitHostIdle(of: [parent.host, myPage.host, phone.host], "phoneAuth closed", until: { [self] in completed == 2 && dismissed == 2 && myPage.host.records.isEmpty })
         }
         if myPage.host.records.isEmpty && still(myPage.innerNavigation?.topViewController) {
             screens.append("myPage")
             parent.popLast { completed += 1 }
-            settle { completed == 3 && dismissed == 3 && parent.host.records.isEmpty }
+            Await.awaitHostIdle(of: [parent.host, myPage.host, phone.host], "myPage closed", until: { [self] in completed == 3 && dismissed == 3 && parent.host.records.isEmpty })
         }
         if still(host) { screens.append("home") }
         var failures = parent.lifecycleFailures + myPage.lifecycleFailures
@@ -387,18 +383,18 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         show(outer)
         let host = UIHostingController(rootView: coordinator.view()); host.title = "progressRecord"
         outer.pushViewController(host, animated: false)
-        settle { still(host) && coordinator.host.base != nil }
+        Await.awaitObserved("panel host pushed and bound", until: { [self] in still(host) && coordinator.host.base != nil })
         var screens = [path(outer)]
         var dismissed = 0, completed = 0
         coordinator.route(DealerPresentation.push("progressDetail"), to: Text("progressDetail"), id: "progressDetail", onDismiss: { dismissed += 1 })
-        settle { (outer.viewControllers.count == 3 && still(outer.topViewController)
-            && coordinator.host.records.last?.state == .live) || !coordinator.lifecycleFailures.isEmpty }
+        Await.awaitHostIdle(of: [coordinator.host], "progressDetail push arrived", until: { [self] in (outer.viewControllers.count == 3 && still(outer.topViewController)
+            && coordinator.host.records.last?.state == .live) || !coordinator.lifecycleFailures.isEmpty })
         screens.append(path(outer))
         if outer.viewControllers.count == 3 && still(outer.topViewController)
             && coordinator.host.records.last?.state == .live {
             coordinator.popLast { completed += 1 }
-            settle { outer.viewControllers.count == 2 && completed == 1 }
-            settle { dismissed == 1 }
+            Await.awaitHostIdle(of: [coordinator.host], "progressDetail popped, completion ran", until: { [self] in outer.viewControllers.count == 2 && completed == 1 })
+            Await.awaitHostIdle(of: [coordinator.host], "progressDetail onDismiss ran", until: { [self] in dismissed == 1 })
         }
         screens.append(path(outer))
         var failures = coordinator.lifecycleFailures + assertionMessages
@@ -420,7 +416,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let root = UIViewController(); root.title = "home"
         let navigation = UINavigationController(rootViewController: root)
         show(navigation)
-        settle { still(root) }
+        Await.awaitObserved("root on screen", until: { [self] in still(root) })
         let progress = makeCoordinator(container: .floatingPanel)
         let progressHost = UIHostingController(rootView: progress.view())
         progressHost.title = "progressRecord"
@@ -430,23 +426,23 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         if still(appTop), let appNavigation = appTop.navigationController {
             appNavigation.pushViewController(progressHost, animated: false)
         }
-        settle { still(progressHost) && progress.host.base != nil
-            && navigation.topViewController === progressHost }
+        Await.awaitObserved("progress host pushed and bound", until: { [self] in still(progressHost) && progress.host.base != nil
+            && navigation.topViewController === progressHost })
         if still(progressHost) { screens.append(path(navigation)) }
         if still(progressHost) {
             progress.route(DealerPresentation.push("progressDetail"), to: Text("progressDetail"),
                            id: "progressDetail", onDismiss: { dismissed += 1 })
         }
-        settle { navigation.viewControllers.count == 3 && still(navigation.topViewController)
-            && progress.host.records.last?.state == .live }
+        Await.awaitHostIdle(of: [progress.host], "progressDetail push arrived", until: { [self] in navigation.viewControllers.count == 3 && still(navigation.topViewController)
+            && progress.host.records.last?.state == .live })
         let detail = navigation.topViewController
         if navigation.viewControllers.count == 3 && still(detail) {
             screens.append(path(navigation))
             progress.route(DealerPresentation.modal("alert", style: .overFullScreen),
                            to: Text("alert"), id: "alert", onDismiss: { dismissed += 1 })
         }
-        settle { progress.host.records.last?.viewController?.title == "alert"
-            && still(progress.host.records.last?.viewController) }
+        Await.awaitHostIdle(of: [progress.host], "alert popup arrived", until: { [self] in progress.host.records.last?.viewController?.title == "alert"
+            && still(progress.host.records.last?.viewController) })
         let popup = progress.host.records.last?.viewController
         print("DD3_POPUP_CONTEXT presenter=\(popup?.presentingViewController?.title ?? "nil") top=\(topMost(navigation).title ?? "nil") window=\(popup?.viewIfLoaded?.window != nil)")
         let popupArrivedAboveDetail = popup?.title == "alert"
@@ -454,15 +450,15 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         if popupArrivedAboveDetail { screens.append("progressDetail>alert") }
         if still(popup) {
             progress.popLast { completed += 1 }
-            settle { completed == 1 && dismissed == 1 && popup?.viewIfLoaded?.window == nil }
+            Await.awaitHostIdle(of: [progress.host], "alert popup closed", until: { [self] in completed == 1 && dismissed == 1 && popup?.viewIfLoaded?.window == nil })
         }
         if navigation.viewControllers.count == 3 && still(detail) {
             progress.popLast { completed += 1 }
-            settle { completed == 2 && dismissed == 2 && navigation.viewControllers.count == 2 }
+            Await.awaitHostIdle(of: [progress.host], "progressDetail popped", until: { [self] in completed == 2 && dismissed == 2 && navigation.viewControllers.count == 2 })
         }
         screens.append(path(navigation))
         if still(progressHost) { navigation.popViewController(animated: false) }
-        settle { navigation.viewControllers.count == 1 && still(root) }
+        Await.awaitObserved("back to root after UIKit pop", until: { [self] in navigation.viewControllers.count == 1 && still(root) })
         screens.append(path(navigation))
         var failures = progress.lifecycleFailures + assertionMessages
         if !popupArrivedAboveDetail { failures.append("popup did not attach above app-pushed progress detail") }
@@ -487,7 +483,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let root = UIViewController(); root.title = "home"
         let navigation = UINavigationController(rootViewController: root)
         show(navigation)
-        settle { still(root) }
+        Await.awaitObserved("root on screen", until: { [self] in still(root) })
         let car = makeCoordinator(container: .floatingPanel)
         let carHost = UIHostingController(rootView: car.view()); carHost.title = "carDetail"
         var screens = [path(navigation)]
@@ -496,7 +492,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         if still(appTop), let appNavigation = appTop.navigationController {
             appNavigation.pushViewController(carHost, animated: false)
         }
-        settle { navigation.topViewController === carHost && still(carHost) && car.host.base != nil }
+        Await.awaitObserved("carDetail pushed and bound", until: { [self] in navigation.topViewController === carHost && still(carHost) && car.host.base != nil })
         if still(carHost) { screens.append(path(navigation)) }
         if still(carHost) {
             car.route(DealerPresentation.modal("bidInput", style: .overFullScreen),
@@ -506,28 +502,28 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
                           to: Text("bidWarning"), id: "bidWarning", onDismiss: { dismissed += 1 })
             })
         }
-        settle { car.host.records.last?.viewController?.title == "bidInput"
-            && still(car.host.records.last?.viewController) }
+        Await.awaitHostIdle(of: [car.host], "bidInput popup arrived", until: { [self] in car.host.records.last?.viewController?.title == "bidInput"
+            && still(car.host.records.last?.viewController) })
         let bid = car.host.records.last?.viewController
         let bidArrived = bid?.title == "bidInput" && still(bid)
             && bid.map { topMost(navigation) === $0 } == true
         if bidArrived { screens.append("carDetail>bidInput") }
         if bidArrived {
             car.popLast { completed += 1 }
-            settle { completed == 1 && dismissed == 1 }
+            Await.awaitHostIdle(of: [car.host], "bidInput closed", until: { [self] in completed == 1 && dismissed == 1 })
         }
-        settle { car.host.records.last?.viewController?.title == "bidWarning"
-            && still(car.host.records.last?.viewController) }
+        Await.awaitHostIdle(of: [car.host], "bidWarning popup arrived", until: { [self] in car.host.records.last?.viewController?.title == "bidWarning"
+            && still(car.host.records.last?.viewController) })
         let warning = car.host.records.last?.viewController
         let warningArrived = warning?.title == "bidWarning" && still(warning)
             && warning.map { topMost(navigation) === $0 } == true
         if warningArrived { screens.append("carDetail>bidWarning") }
         if warningArrived {
             car.popLast { completed += 1 }
-            settle { completed == 2 && dismissed == 2 && car.host.records.isEmpty }
+            Await.awaitHostIdle(of: [car.host], "bidWarning closed", until: { [self] in completed == 2 && dismissed == 2 && car.host.records.isEmpty })
         }
         if still(carHost) { navigation.popViewController(animated: false) }
-        settle { navigation.viewControllers.count == 1 && still(root) }
+        Await.awaitObserved("back to root after UIKit pop", until: { [self] in navigation.viewControllers.count == 1 && still(root) })
         screens.append(path(navigation))
         var failures = car.lifecycleFailures + assertionMessages
         if !bidArrived { failures.append("bid popup did not arrive above app-pushed car detail") }
@@ -548,7 +544,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         show(navigation)
         let root = UIHostingController(rootView: coordinator.view()); root.title = "carDetail"
         navigation.pushViewController(root, animated: false)
-        settle { still(root) && coordinator.host.base != nil }
+        Await.awaitObserved("carDetail host bound", until: { [self] in still(root) && coordinator.host.base != nil })
         var screens = ["carDetail"]
         var dismissed = 0, completed = 0
         let names = ["lowPrice", "highPrice", "lastBid", "firstLeaseBid", "corporateZero"]
@@ -563,14 +559,14 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         }
         routeWarning(0)
         for name in names {
-            settle { (coordinator.host.records.last?.viewController?.title == name
+            Await.awaitHostIdle(of: [coordinator.host], "warning popup arrived", until: { [self] in (coordinator.host.records.last?.viewController?.title == name
                 && coordinator.host.records.last?.state == .live
                 && still(coordinator.host.records.last?.viewController))
-                || !coordinator.lifecycleFailures.isEmpty }
+                || !coordinator.lifecycleFailures.isEmpty })
             guard let popup = coordinator.host.records.last?.viewController, still(popup) else { break }
             screens.append("carDetail>\(name)")
             coordinator.popLast { completed += 1 }
-            settle { completed == screens.count - 1 }
+            Await.awaitHostIdle(of: [coordinator.host], "warning popup completion ran", until: { [self] in completed == screens.count - 1 })
         }
         screens.append("carDetail")
         var failures = coordinator.lifecycleFailures + assertionMessages
@@ -586,12 +582,12 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let coordinator = makeCoordinator(container: .plain)
         let root = UIHostingController(rootView: coordinator.view()); root.title = "driverOptions"
         show(root)
-        settle { still(root) && coordinator.host.base != nil }
+        Await.awaitObserved("root host bound", until: { [self] in still(root) && coordinator.host.base != nil })
         var screens = ["driverOptions"]
         var dismissed = 0, completed = 0
         coordinator.route(DealerPresentation.modal("reservation", style: .pageSheet),
                           to: Text("reservation"), id: "reservation", onDismiss: { dismissed += 1 })
-        settle { still(root.presentedViewController) }
+        Await.awaitHostIdle(of: [coordinator.host], "reservation sheet arrived", until: { [self] in still(root.presentedViewController) })
         let reservationArrived = root.presentedViewController?.title == "reservation" && still(root.presentedViewController)
         screens.append("driverOptions>reservation")
         coordinator.popLast {
@@ -599,7 +595,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             coordinator.route(DealerPresentation.modal("application"),
                               to: Text("application"), id: "application", onDismiss: { dismissed += 1 })
         }
-        settle { root.presentedViewController?.title == "application" && still(root.presentedViewController) }
+        Await.awaitHostIdle(of: [coordinator.host], "application modal arrived", until: { [self] in root.presentedViewController?.title == "application" && still(root.presentedViewController) })
         let applicationArrived = root.presentedViewController?.title == "application" && still(root.presentedViewController)
         screens.append("driverOptions>application")
         var cardAwaitResumed = false
@@ -612,31 +608,31 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             }
             cardAwaitResumed = true
         }
-        settle { root.presentedViewController?.presentedViewController?.title == "cardManagement"
-            && still(root.presentedViewController?.presentedViewController) }
+        Await.awaitHostIdle(of: [coordinator.host], "cardManagement arrived", until: { [self] in root.presentedViewController?.presentedViewController?.title == "cardManagement"
+            && still(root.presentedViewController?.presentedViewController) })
         let cardArrived = root.presentedViewController?.presentedViewController?.title == "cardManagement"
             && still(root.presentedViewController?.presentedViewController)
         screens.append("driverOptions>application>cardManagement")
         coordinator.popLast { completed += 1 }
-        settle { root.presentedViewController?.presentedViewController == nil
-            && completed == 2 && cardAwaitResumed }
+        Await.awaitHostIdle(of: [coordinator.host], "cardManagement closed", until: { [self] in root.presentedViewController?.presentedViewController == nil
+            && completed == 2 && cardAwaitResumed })
         coordinator.popLast { completed += 1 }
-        settle { root.presentedViewController == nil && completed == 3 }
-        settle { dismissed == 3 }
+        Await.awaitHostIdle(of: [coordinator.host], "application closed", until: { [self] in root.presentedViewController == nil && completed == 3 })
+        Await.awaitHostIdle(of: [coordinator.host], "application onDismiss ran", until: { [self] in dismissed == 3 })
         var historyArrived = false
         let history = makeCoordinator(container: .hiddenNavigation)
         if root.presentedViewController == nil && still(root) {
             coordinator.route(DealerPresentation.modal("history"), to: history,
                               id: "history", onDismiss: { dismissed += 1 })
-            settle { root.presentedViewController?.title == "history"
-                && still(root.presentedViewController) && still(history.innerNavigation?.topViewController) }
+            Await.awaitHostIdle(of: [coordinator.host, history.host], "history modal arrived", until: { [self] in root.presentedViewController?.title == "history"
+                && still(root.presentedViewController) && still(history.innerNavigation?.topViewController) })
             historyArrived = root.presentedViewController?.title == "history"
                 && still(root.presentedViewController) && still(history.innerNavigation?.topViewController)
             if historyArrived {
                 screens.append("driverOptions>history")
                 coordinator.popLast { completed += 1 }
-                settle { root.presentedViewController == nil && completed == 4 }
-                settle { dismissed == 4 }
+                Await.awaitHostIdle(of: [coordinator.host, history.host], "history closed", until: { [self] in root.presentedViewController == nil && completed == 4 })
+                Await.awaitHostIdle(of: [coordinator.host, history.host], "history onDismiss ran", until: { [self] in dismissed == 4 })
             }
         }
         screens.append("driverOptions")
@@ -657,7 +653,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let coordinator = makeCoordinator(container: .plain)
         let root = UIHostingController(rootView: coordinator.view()); root.title = "home"
         show(root)
-        settle { still(root) && coordinator.host.base != nil }
+        Await.awaitObserved("root host bound", until: { [self] in still(root) && coordinator.host.base != nil })
         var screens = ["home"]
         var dismissed = 0, completed = 0
         coordinator.route(DealerPresentation.modal("membershipWeb"),
@@ -665,11 +661,11 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         coordinator.route(DealerPresentation.modal("autoDeliveryOnboarding", style: .pageSheet),
                           to: Text("autoDeliveryOnboarding"), id: "autoDeliveryOnboarding",
                           onDismiss: { dismissed += 1 })
-        settle { coordinator.host.records.count >= 2 || !coordinator.lifecycleFailures.isEmpty }
-        settle { still(root.presentedViewController) }
+        Await.awaitHostIdle(of: [coordinator.host], "both routes recorded or a failure reported", until: { [self] in coordinator.host.records.count >= 2 || !coordinator.lifecycleFailures.isEmpty })
+        Await.awaitHostIdle(of: [coordinator.host], "first modal arrived", until: { [self] in still(root.presentedViewController) })
         if let first = root.presentedViewController { screens.append("home>\(first.title ?? "untitled")") }
-        settle { still(root.presentedViewController?.presentedViewController)
-            || coordinator.lifecycleFailures.count > 0 }
+        Await.awaitHostIdle(of: [coordinator.host], "second modal arrived or a failure reported", until: { [self] in still(root.presentedViewController?.presentedViewController)
+            || coordinator.lifecycleFailures.count > 0 })
         if let second = root.presentedViewController?.presentedViewController {
             screens.append("home>membershipWeb>\(second.title ?? "untitled")")
         }
@@ -684,12 +680,12 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let coordinator = makeCoordinator(container: .plain)
         let root = UIHostingController(rootView: coordinator.view()); root.title = "progressRecord"
         show(root)
-        settle { still(root) && coordinator.host.base != nil }
+        Await.awaitObserved("root host bound", until: { [self] in still(root) && coordinator.host.base != nil })
         var screens = ["progressRecord"]
         var dismissed = 0, completed = 0
         coordinator.route(DealerPresentation.modal("reviewWrite"), to: Text("reviewWrite"),
                           id: "reviewWrite", onDismiss: { dismissed += 1 })
-        settle { root.presentedViewController?.title == "reviewWrite" && still(root.presentedViewController) }
+        Await.awaitHostIdle(of: [coordinator.host], "reviewWrite arrived", until: { [self] in root.presentedViewController?.title == "reviewWrite" && still(root.presentedViewController) })
         let review = root.presentedViewController
         let reviewArrived = review?.title == "reviewWrite" && still(review)
         screens.append("progressRecord>reviewWrite")
@@ -698,8 +694,8 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
                               to: Text("cancelConfirm"), id: "cancelConfirm",
                               onDismiss: { dismissed += 1 })
         }
-        settle { review?.presentedViewController?.title == "cancelConfirm"
-            && still(review?.presentedViewController) }
+        Await.awaitHostIdle(of: [coordinator.host], "cancelConfirm arrived", until: { [self] in review?.presentedViewController?.title == "cancelConfirm"
+            && still(review?.presentedViewController) })
         let confirmArrived = review?.presentedViewController?.title == "cancelConfirm"
             && still(review?.presentedViewController)
         screens.append("progressRecord>reviewWrite>cancelConfirm")
@@ -710,8 +706,8 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
                 coordinator.popLast { completed += 1 }
             }
         }
-        settle { completed == 2 && root.presentedViewController == nil }
-        settle { dismissed == 2 }
+        Await.awaitHostIdle(of: [coordinator.host], "both layers closed", until: { [self] in completed == 2 && root.presentedViewController == nil })
+        Await.awaitHostIdle(of: [coordinator.host], "onDismiss ran twice", until: { [self] in dismissed == 2 })
         screens.append("progressRecord")
         var failures = coordinator.lifecycleFailures + assertionMessages
         if !reviewArrived { failures.append("reviewWrite fullScreen did not arrive") }
@@ -727,14 +723,14 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let root = UIHostingController(rootView: coordinator.view()); root.title = "progressRecord"
         let navigation = UINavigationController(rootViewController: root)
         show(navigation)
-        settle { still(root) && coordinator.host.base != nil }
+        Await.awaitObserved("root host bound", until: { [self] in still(root) && coordinator.host.base != nil })
         var screens = ["progressRecord"]
         var dismissed = 0, completed = 0
         var allPushesArrived = true
         for title in ["detail", "bidConfirm", "consignment"] {
             coordinator.route(DealerPresentation.push(title), to: Text(title), id: title,
                               onDismiss: { dismissed += 1 })
-            settle { navigation.topViewController?.title == title && still(navigation.topViewController) }
+            Await.awaitHostIdle(of: [coordinator.host], "setup push arrived", until: { [self] in navigation.topViewController?.title == title && still(navigation.topViewController) })
             let arrived = navigation.topViewController?.title == title && still(navigation.topViewController)
             allPushesArrived = allPushesArrived && arrived
             screens.append(path(navigation))
@@ -743,8 +739,8 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             coordinator.route(DealerPresentation.modal("bidResult", style: .pageSheet),
                               to: Text("bidResult"), id: "bidResult", onDismiss: { dismissed += 1 })
         }
-        settle { navigation.topViewController?.presentedViewController?.title == "bidResult"
-            && still(navigation.topViewController?.presentedViewController) }
+        Await.awaitHostIdle(of: [coordinator.host], "bidResult modal arrived", until: { [self] in navigation.topViewController?.presentedViewController?.title == "bidResult"
+            && still(navigation.topViewController?.presentedViewController) })
         let resultArrived = navigation.topViewController?.presentedViewController?.title == "bidResult"
             && still(navigation.topViewController?.presentedViewController)
         screens.append("progressRecord>detail>bidConfirm>consignment>bidResult")
@@ -754,7 +750,9 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             coordinator.popToRoot {
                 completed += 1
                 Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 100_000_000) // mocked refresh/network
+                    // Delay producer, kept: the 100 ms is the mocked refresh/network latency the app awaits after
+                    // popToRoot, not a wait for any event; the wait for its result is the host idle below.
+                    try? await Task.sleep(nanoseconds: 100_000_000)
                     popupRequested = true
                     coordinator.route(DealerPresentation.modal("dealerStudy", style: .overFullScreen),
                                       to: Text("dealerStudy"), id: "dealerStudy",
@@ -762,18 +760,18 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
                 }
             }
         }
-        settle { popupRequested && navigation.viewControllers.count == 1
-            && still(root.presentedViewController) }
+        Await.awaitHostIdle(of: [coordinator.host], "dealerStudy arrived after popToRoot", until: { [self] in popupRequested && navigation.viewControllers.count == 1
+            && still(root.presentedViewController) })
         let popupArrived = popupRequested && navigation.viewControllers.count == 1
             && root.presentedViewController?.title == "dealerStudy" && still(root.presentedViewController)
         screens.append("progressRecord>dealerStudy")
         if popupArrived {
             coordinator.popLast { completed += 1 }
-            settle { root.presentedViewController == nil && completed == 2 }
+            Await.awaitHostIdle(of: [coordinator.host], "dealerStudy closed", until: { [self] in root.presentedViewController == nil && completed == 2 })
             coordinator.route(DealerPresentation.push("consignmentDelivery"),
                               to: Text("consignmentDelivery"), id: "consignmentDelivery")
-            settle { navigation.topViewController?.title == "consignmentDelivery"
-                && still(navigation.topViewController) }
+            Await.awaitHostIdle(of: [coordinator.host], "consignmentDelivery push arrived", until: { [self] in navigation.topViewController?.title == "consignmentDelivery"
+                && still(navigation.topViewController) })
         }
         let finalPushArrived = navigation.topViewController?.title == "consignmentDelivery"
             && still(navigation.topViewController)
@@ -793,7 +791,7 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         let root = UIHostingController(rootView: progress.view()); root.title = "progressRecord"
         let navigation = UINavigationController(rootViewController: root)
         show(navigation)
-        settle { still(root) && progress.host.base != nil }
+        Await.awaitObserved("root host bound", until: { [self] in still(root) && progress.host.base != nil })
         let bid = makeCoordinator(container: .plain)
         let information = makeCoordinator(container: .plain)
         let delivery = makeCoordinator(container: .plain)
@@ -801,8 +799,8 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
         var dismissed = 0, completed = 0
         progress.route(DealerPresentation.push("bidConfirm"), to: bid, id: "bidConfirm",
                        onDismiss: { dismissed += 1 })
-        settle { navigation.viewControllers.count == 2 && still(navigation.topViewController)
-            && bid.host.base != nil }
+        Await.awaitHostIdle(of: [progress.host, bid.host, information.host, delivery.host], "bidConfirm push arrived", until: { [self] in navigation.viewControllers.count == 2 && still(navigation.topViewController)
+            && bid.host.base != nil })
         let bidArrived = navigation.topViewController?.title == "bidConfirm"
             && still(navigation.topViewController)
         screens.append(path(navigation))
@@ -810,8 +808,8 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             bid.route(DealerPresentation.push("importantInformation"), to: information,
                       id: "importantInformation", onDismiss: { dismissed += 1 })
         }
-        settle { navigation.viewControllers.count == 3 && still(navigation.topViewController)
-            && information.host.base != nil }
+        Await.awaitHostIdle(of: [progress.host, bid.host, information.host, delivery.host], "importantInformation push arrived", until: { [self] in navigation.viewControllers.count == 3 && still(navigation.topViewController)
+            && information.host.base != nil })
         let infoArrived = navigation.topViewController?.title == "importantInformation"
             && still(navigation.topViewController)
         screens.append(path(navigation))
@@ -819,23 +817,23 @@ final class ScenarioDealerFlowHostedTests: XCTestCase {
             information.route(DealerPresentation.push("delivery"), to: delivery,
                               id: "delivery", onDismiss: { dismissed += 1 })
         }
-        settle { navigation.viewControllers.count == 4 && still(navigation.topViewController)
-            && delivery.host.base != nil }
+        Await.awaitHostIdle(of: [progress.host, bid.host, information.host, delivery.host], "delivery push arrived", until: { [self] in navigation.viewControllers.count == 4 && still(navigation.topViewController)
+            && delivery.host.base != nil })
         let deliveryArrived = navigation.topViewController?.title == "delivery"
             && still(navigation.topViewController)
         screens.append(path(navigation))
         if deliveryArrived { delivery.dismissCoordinator { completed += 1 } }
-        settle { navigation.viewControllers.count == 3 && completed == 1 && dismissed == 1 }
+        Await.awaitHostIdle(of: [progress.host, bid.host, information.host, delivery.host], "delivery dismissed", until: { [self] in navigation.viewControllers.count == 3 && completed == 1 && dismissed == 1 })
         screens.append(path(navigation))
         if navigation.viewControllers.count == 3 && still(navigation.topViewController) {
             information.dismissCoordinator { completed += 1 }
         }
-        settle { navigation.viewControllers.count == 2 && completed == 2 && dismissed == 2 }
+        Await.awaitHostIdle(of: [progress.host, bid.host, information.host, delivery.host], "information dismissed", until: { [self] in navigation.viewControllers.count == 2 && completed == 2 && dismissed == 2 })
         screens.append(path(navigation))
         if navigation.viewControllers.count == 2 && still(navigation.topViewController) {
             bid.dismissCoordinator { completed += 1 }
         }
-        settle { navigation.viewControllers.count == 1 && completed == 3 && dismissed == 3 }
+        Await.awaitHostIdle(of: [progress.host, bid.host, information.host, delivery.host], "bid dismissed", until: { [self] in navigation.viewControllers.count == 1 && completed == 3 && dismissed == 3 })
         screens.append(path(navigation))
         var failures = progress.lifecycleFailures + bid.lifecycleFailures
             + information.lifecycleFailures + delivery.lifecycleFailures + assertionMessages

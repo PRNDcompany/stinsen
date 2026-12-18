@@ -9,9 +9,11 @@ final class HomeCoordinator: NavigationCoordinatable {
     @Root var start = makeStart
     
     let todosStore: TodosStore
+    let authenticatedRouter: TabRouter<AuthenticatedCoordinator>
     
-    init(todosStore: TodosStore) {
+    init(todosStore: TodosStore, authenticatedRouter: TabRouter<AuthenticatedCoordinator>) {
         self.todosStore = todosStore
+        self.authenticatedRouter = authenticatedRouter
     }
     
     deinit {

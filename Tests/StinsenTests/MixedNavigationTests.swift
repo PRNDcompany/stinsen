@@ -25,9 +25,10 @@
 //  unchanged, to `Examples/App/HostedTests/MixedNavigationTests.swift`: a bare XCTest host
 //  never finishes a present transition, and the app host does.
 //
-//  Waits are conditions (`settle(until:)`), never durations: a fixed wait is a bet on how
-//  busy the machine is. The one place a short timeout is used on purpose is a test that
-//  asserts nothing happened, which can only ever be "nothing happened for a while".
+//  Waits end on their event (`awaitHostIdle`, `awaitObserved`), never on a duration: a fixed wait is
+//  a bet on how busy the machine is. The one place a short window is used on purpose is a test that
+//  asserts nothing happened (`awaitNothingMoreObserved`), which can only ever be "nothing happened
+//  for a while".
 //
 
 import XCTest
@@ -165,18 +166,10 @@ final class MixedNavigationTests: XCTestCase {
 
     // MARK: - Helpers
 
-    /// Pumps the run loop until `condition` holds, then stops.
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     private func makeRig(_ container: Rig.Container) {
         rig = Rig(container)
         // The coordinator can present from `base` once it is in a window, and not before.
-        settle(until: { self.rig.base.viewIfLoaded?.window != nil })
+        awaitObserved("self.rig.base.viewIfLoaded?.window != nil", timeout: 3, until: { self.rig.base.viewIfLoaded?.window != nil })
         XCTAssertNotNil(rig.base.viewIfLoaded?.window, "the rig never reached a window")
     }
 
@@ -194,11 +187,11 @@ final class MixedNavigationTests: XCTestCase {
     @discardableResult
     private func push(_ controller: UIViewController, id: String, onDismiss: (() -> Void)? = nil) -> UIViewController {
         coordinator.route(.push, to: controller, id: id, onDismiss: onDismiss)
-        settle(until: {
+        awaitHostIdle(of: [coordinator.host], "self.navigation.topViewController === controller && self.navigat ...", until: {
             self.navigation.topViewController === controller
                 && self.navigation.transitionCoordinator == nil
                 && controller.viewIfLoaded?.window != nil
-        })
+        }, timeout: 3)
         XCTAssertTrue(navigation.topViewController === controller, "\(id) never reached the top: \(titles)")
         return controller
     }
@@ -212,7 +205,7 @@ final class MixedNavigationTests: XCTestCase {
             return nil
         }
         rig.window.layoutIfNeeded()
-        settle(until: { !popped.isAttachedToHierarchy })
+        awaitObserved("!popped.isAttachedToHierarchy", timeout: 3, until: { !popped.isAttachedToHierarchy })
         XCTAssertFalse(popped.isAttachedToHierarchy, "\(popped.title ?? "screen") is still attached after the pop")
         return popped
     }
@@ -222,7 +215,9 @@ final class MixedNavigationTests: XCTestCase {
         sheet.modalPresentationStyle = .pageSheet
         presenter.present(sheet, animated: false)
         rig.window.layoutIfNeeded()
-        settle(until: { sheet.presentingViewController != nil && sheet.viewIfLoaded?.window != nil && !sheet.isBeingPresented })
+        // Not `!isBeingPresented`: a bare XCTest host never finishes a present, so that never becomes true. What
+        // the next line asserts, and what the test needs, is that the sheet is up over its presenter.
+        awaitObserved("the sheet is presented over its presenter", timeout: 3, until: { sheet.presentingViewController != nil })
         XCTAssertNotNil(sheet.presentingViewController, "the sheet never came up")
         return sheet
     }
@@ -234,10 +229,11 @@ final class MixedNavigationTests: XCTestCase {
     func testStinsenContainer_externalPop_firesOnDismissOnce_withoutAnotherCall() {
         makeRig(.stinsen)
         var fired = 0
-        push(SilentScreen(), id: "silent", onDismiss: { fired += 1 })
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
+        push(SilentScreen(), id: "silent", onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } })
 
         popOutsideTheCoordinator()
-        settle(until: { fired > 0 })
+        wait(for: [firedRan], timeout: 3)
 
         XCTAssertEqual(fired, 1, "noticed at the pop, with no navigation call and no lifecycle signal")
         XCTAssertTrue(coordinator.stack.value.isEmpty, "the stack is already right")
@@ -253,10 +249,11 @@ final class MixedNavigationTests: XCTestCase {
     func testStinsenContainer_externalPop_ofAnOrdinaryScreen_firesOnDismissOnce() {
         makeRig(.stinsen)
         var fired = 0
-        push(screen("ordinary"), id: "ordinary", onDismiss: { fired += 1 })
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
+        push(screen("ordinary"), id: "ordinary", onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } })
 
         popOutsideTheCoordinator()
-        settle(until: { fired > 0 })
+        wait(for: [firedRan], timeout: 3)
 
         XCTAssertEqual(fired, 1)
         XCTAssertTrue(coordinator.stack.value.isEmpty)
@@ -269,13 +266,15 @@ final class MixedNavigationTests: XCTestCase {
     func testStinsenContainer_externalPopToRoot_reportsEveryScreenOnce_deepestFirst() {
         makeRig(.stinsen)
         var order: [String] = []
-        push(screen("a"), id: "a", onDismiss: { order.append("a") })
-        push(screen("b"), id: "b", onDismiss: { order.append("b") })
-        push(SilentScreen(), id: "c", onDismiss: { order.append("c") })
+        let allThreeDismissed = expectation(description: "every screen's onDismiss ran")
+        allThreeDismissed.expectedFulfillmentCount = 3
+        push(screen("a"), id: "a", onDismiss: { order.append("a"); allThreeDismissed.fulfill() })
+        push(screen("b"), id: "b", onDismiss: { order.append("b"); allThreeDismissed.fulfill() })
+        push(SilentScreen(), id: "c", onDismiss: { order.append("c"); allThreeDismissed.fulfill() })
 
         navigation.popToRootViewController(animated: false)
         rig.window.layoutIfNeeded()
-        settle(until: { order.count >= 3 })
+        wait(for: [allThreeDismissed], timeout: 3)
 
         XCTAssertEqual(order, ["c", "b", "a"], "deepest first, each once")
         XCTAssertTrue(coordinator.stack.value.isEmpty)
@@ -292,7 +291,9 @@ final class MixedNavigationTests: XCTestCase {
         push(SilentScreen(), id: "silent", onDismiss: { fired += 1 })
 
         popOutsideTheCoordinator()
-        settle(until: { fired > 0 }, timeout: 0.5)
+        awaitNothingMoreObserved("onDismiss ran although nothing told the coordinator about the outside pop", for: 0.5) {
+            fired > 0
+        }
         XCTAssertEqual(fired, 0, "nothing told the coordinator, so it has not been told")
         XCTAssertNil(coordinator.stack.currentRouteKey, "a read still answers for what is on screen")
 
@@ -322,7 +323,7 @@ final class MixedNavigationTests: XCTestCase {
     ) {
         let stranger = screen("stranger")
         navigation.pushViewController(stranger, animated: true)
-        settle(until: {
+        awaitObserved("delegate.animator.runCount > 0 && delegate.didShowCount > 0 && n ...", timeout: 3, until: {
             delegate.animator.runCount > 0
                 && delegate.didShowCount > 0
                 && navigation.transitionCoordinator == nil
@@ -375,7 +376,7 @@ final class MixedNavigationTests: XCTestCase {
         let firstDidShow = first.didShowCount
 
         popOutsideTheCoordinator()
-        settle(until: { fired > 0 && second.didShowCount > 0 })
+        awaitObserved("fired > 0 && second.didShowCount > 0", timeout: 3, until: { fired > 0 && second.didShowCount > 0 })
 
         XCTAssertEqual(first.didShowCount, firstDidShow, "the replaced delegate hears nothing more")
         XCTAssertGreaterThan(second.didShowCount, 0)
@@ -385,7 +386,8 @@ final class MixedNavigationTests: XCTestCase {
     func testClearingTheAppDelegate_doesNotSilenceStinsen() {
         makeRig(.stinsen)
         var fired = 0
-        push(SilentScreen(), id: "silent", onDismiss: { fired += 1 })
+        let firedRan = expectation(description: "fired: the route's onDismiss ran")
+        push(SilentScreen(), id: "silent", onDismiss: { fired += 1; if fired == 1 { firedRan.fulfill() } })
         let app = RecordingDelegate()
         navigation.delegate = app
 
@@ -393,7 +395,7 @@ final class MixedNavigationTests: XCTestCase {
 
         XCTAssertTrue(navigation.delegate is NavigationDelegateProxy)
         popOutsideTheCoordinator()
-        settle(until: { fired > 0 })
+        wait(for: [firedRan], timeout: 3)
         XCTAssertEqual(fired, 1)
     }
 
@@ -429,7 +431,7 @@ final class MixedNavigationTests: XCTestCase {
         XCTAssertTrue(again === existing, "a second proxy would take the first for the app's delegate")
         let stranger = screen("stranger")
         navigation.pushViewController(stranger, animated: false)
-        settle(until: { app.didShowCount > 0 })
+        awaitObserved("app.didShowCount > 0", timeout: 3, until: { app.didShowCount > 0 })
         XCTAssertEqual(app.didShowCount, 1, "heard once")
     }
 
@@ -438,7 +440,7 @@ final class MixedNavigationTests: XCTestCase {
     func testSheetOverARoute_currentRouteKeyIsUnknown_andTheRouteIsStillInTheStack() {
         makeRig(.stinsen)
         coordinator.route(to: \.detailView)
-        settle(until: { self.navigation.viewControllers.count == 2 && self.navigation.transitionCoordinator == nil })
+        awaitHostIdle(of: [coordinator.host], "self.navigation.viewControllers.count == 2 && self.navigation.tr ...", until: { self.navigation.viewControllers.count == 2 && self.navigation.transitionCoordinator == nil }, timeout: 3)
         let top = navigation.topViewController
         XCTAssertNotNil(top)
 
@@ -464,8 +466,9 @@ final class MixedNavigationTests: XCTestCase {
         let before = navigation.viewControllers.count
 
         model.isActive = true
-        settle(until: { self.navigation.viewControllers.count > before }, timeout: 1.5)
-        settle(until: { self.navigation.transitionCoordinator == nil })
+        // A measurement: the link pushing nothing is an answer too, so running out the ceiling is not a failure.
+        awaitObserved("the stackless link pushed onto the outer navigation controller", timeout: 1.5, failsOnTimeout: false, until: { self.navigation.viewControllers.count > before })
+        awaitHostIdle(of: [coordinator.host], "self.navigation.transitionCoordinator == nil", until: { self.navigation.transitionCoordinator == nil }, timeout: 3)
 
         let pushed = navigation.viewControllers.count > before
         let observation = "stackless NavigationLink, isActive = true: pushed onto the outer UINavigationController = \(pushed); "
@@ -482,7 +485,7 @@ final class MixedNavigationTests: XCTestCase {
             "a screen nobody here opened is on top exactly when the link pushed one")
 
         coordinator.popToRoot()
-        settle(until: { self.navigation.viewControllers.count == 1 && self.navigation.transitionCoordinator == nil })
+        awaitHostIdle(of: [coordinator.host], "self.navigation.viewControllers.count == 1 && self.navigation.tr ...", until: { self.navigation.viewControllers.count == 1 && self.navigation.transitionCoordinator == nil }, timeout: 3)
 
         XCTAssertTrue(navigation.viewControllers.elementsEqual([rig.base], by: ===), "[\(titles)]")
         XCTAssertTrue(coordinator.stack.value.isEmpty)

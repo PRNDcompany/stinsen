@@ -123,6 +123,11 @@ final class CoordinatorNavigationViewController<Coordinator: NavigationCoordinat
         // what preserves the shared transaction and the route's `AnyTransition` instead
         // of approximating them with a UIKit cross-fade.
         guard previousRenderingKind != .swiftUI || activeRenderingKind != .swiftUI else {
+            // No containment transition runs here, so `finishActiveRootTransition` is never
+            // reached, and the slot the switch left would stay full. It can go now: the
+            // renderer reads only the active slot, and SwiftUI keeps the outgoing view
+            // value itself until its removal transition is over.
+            root.releaseInactiveSlot()
             return
         }
         replaceActiveRoot(
@@ -219,6 +224,15 @@ final class CoordinatorNavigationViewController<Coordinator: NavigationCoordinat
         transition.from.removeFromParent()
         transition.to.didMove(toParent: self)
         activeChild = transition.to
+        // The switch is over, so the slot it left is not needed any more. It still holds
+        // the outgoing item, and a coordinator in it would be kept alive by that alone.
+        // Only a transition that ran to its end empties it. On the interruption path
+        // `root.activeSlotIndex` already points at the newer switch, so the slot that is
+        // "not active" is the one holding `transition.to`, still on screen and about to
+        // leave; the newer transition empties its own outgoing slot when it ends.
+        if id != nil {
+            root.releaseInactiveSlot()
+        }
 
         // End after containment reflects the finished hierarchy. A child coordinator's
         // reporter can then distinguish removal from a mere cover by observing that its

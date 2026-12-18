@@ -3,6 +3,7 @@ import SwiftUI
 import Combine
 import UIKit
 
+@preconcurrency
 @MainActor
 public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing {
     typealias Route = NavigationRoute
@@ -19,10 +20,61 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
      */
     func customize(_ view: AnyView) -> CustomizeViewType
     
+    /// Closes this coordinator, through whoever presented it.
+    ///
+    /// This is where the completion contract of every close is written down: `action` here, and
+    /// on `popLast(_:)`, `popTo(id:_:)`, `popToRoot(_:)` and `ChildDismissable.dismissChild`.
+    ///
+    /// **Guaranteed**
+    /// - `action` runs on the main actor, at most once per call.
+    /// - `action` runs after the call has returned.
+    /// - A close that was accepted runs `action` once, after the closing transition has ended,
+    ///   even if the transition is cancelled. `action` says the request is over, not that the
+    ///   screen is gone.
+    /// - The `onDismiss` closures of the screens that were closed run before `action`.
+    /// - `action` is not run when `popTo(id:_:)` returns `false`, nor on a second call to a
+    ///   coordinator that is already closed or already closing. Only the first call's `action`
+    ///   runs. Nor on `popLast(_:)` / `popToRoot(_:)` asked again while an earlier
+    ///   `popLast(_:)` / `popToRoot(_:)` is still under way and has taken everything this call
+    ///   would close. A close that `dismissCoordinator(_:)` or `popTo(id:_:)` began is not
+    ///   counted: those are not repeated by this rule.
+    ///
+    /// **Approximate (may change)**
+    /// - When "ended" is: on the SwiftUI dismiss path, `action` runs a run loop turn after the
+    ///   dismissal was asked for, and after the UIKit transition under this coordinator, if one
+    ///   is running; and a transition that takes longer than the library's time limit is cut off
+    ///   and `action` runs then.
+    ///
+    /// **Unspecified (do not rely on it)**
+    /// - Misuse: closing a coordinator that is not one of its parent's screens, or one that has
+    ///   neither a screen to close nor a parent. DEBUG stops and release logs; whether `action`
+    ///   runs is whatever the code does today.
+    /// - Closing a child of a `TabCoordinatable`: nothing is closed and `action` does not run
+    ///   today, and that may change. A tab does not make itself its children's `parent` (it did
+    ///   not in 2.x either), so a tab child that closes itself takes the "no parent" path above
+    ///   unless the app set that parent.
+    /// - A coordinator or host that is released before the transition ends: `action` does not
+    ///   run today.
+    ///
+    /// How many times `action` runs, by call:
+    ///
+    /// | call                               | something to close | nothing to close                                             | called again, already closed                                 |
+    /// |------------------------------------|--------------------|--------------------------------------------------------------|--------------------------------------------------------------|
+    /// | `popLast`, `popToRoot`             | once               | once, from the start (also after an earlier close has ended) | never, while an earlier `popLast` / `popToRoot` is under way |
+    /// | `popTo(id:)`                       | once               | never (`false`)                                              | never (`false`)                                              |
+    /// | `dismissCoordinator`, has a parent | once               | unspecified                                                  | never                                                        |
+    /// | `dismissCoordinator`, no parent    | once               | never, unspecified                                           | never                                                        |
+    ///
+    /// - Note: The end of a transition is the completion of UIKit's `transitionCoordinator`, which
+    ///   UIKit also calls when the transition is cancelled, for example when the app's navigation
+    ///   delegate returns an interaction controller for a programmatic pop. The library's time
+    ///   limit for a transition that reports nothing is 3 seconds.
     func dismissCoordinator(_ action: (() -> ())?)
     
     /**
      Clears the stack.
+
+     `action` follows the completion contract written on `dismissCoordinator(_:)`.
      */
     @discardableResult func popToRoot(_ action: (() -> ())?) -> Self
 
@@ -191,14 +243,6 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     ) -> Self
     
     @discardableResult func root<Input, Output: Coordinatable>(
-        _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>
-    ) -> Output
-    
-    @discardableResult func root<Input, Output: View>(
-        _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>
-    ) -> Self
-    
-    @discardableResult func root<Input, Output: Coordinatable>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>,
         _ input: Input
     ) -> Output
@@ -209,7 +253,6 @@ public protocol NavigationCoordinatable: Coordinatable, ChildCoordinatorExposing
     ) -> Self
 }
 
-@MainActor
 public extension NavigationCoordinatable {
     weak var parent: ChildDismissable? {
         get {
@@ -232,15 +275,36 @@ public extension NavigationCoordinatable {
         return host
     }
 
-    /// Drops this coordinator's screens without touching UIKit — the parent already did.
+    /// Drops this coordinator's screens, and everything beneath them, without touching UIKit.
+    ///
+    /// For when the screens are already gone or are about to be: a parent removed the screen
+    /// that held this coordinator, or a root switch is closing what the outgoing root opened.
     internal func teardownHost() {
+        // Read before the records go: they are where most of the children are found.
+        let owned = ownedChildren
+        // The records' own children are cascaded to from inside, between their screens'
+        // `onDismiss` calls; the root's children have no record to be reached from.
         stack.host.teardown()
+        for child in owned {
+            NavigationHost.teardownHost(of: child)
+        }
     }
 
     /// The host, without binding it to this coordinator. For asking who watches which
     /// screen, which must not have the side effect `host` has.
     internal var unboundHost: NavigationHost {
         stack.host
+    }
+
+    /// The coordinators this one owns, as objects: the ones its screens hold, then the ones
+    /// it shows as its root. Read-only: nothing is set up, and the host is not bound.
+    ///
+    /// The one list of what hangs beneath a navigation coordinator. The teardown cascade
+    /// (`teardownHost()`), the host lookup (`NavigationHost.hosts(under:)`) and the public
+    /// `childCoordinators` all read it, so none of them can know about a kind of child the
+    /// others do not.
+    internal var ownedChildren: [AnyObject] {
+        stack.host.childObjects + rootCoordinators
     }
 
     /// The coordinators this one shows as its root, as objects. Read-only: nothing is set up.
@@ -262,16 +326,13 @@ public extension NavigationCoordinatable {
     }
 
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)? = nil) {
-
-        // Track for memory leak in debug mode
-        #if DEBUG
-        coordinator.trackForMemoryLeak()
-        #endif
-
+        // The DEBUG leak check is not made here: the screens this closes go through
+        // `NavigationHost.release(_:)`, which checks every coordinator it lets go of.
         host.reconcile()
 
         guard !stack.value.isEmpty else {
-            action?() // Still call the action if provided
+            // Still call the action if provided, but not before this call returns.
+            if let action { DispatchQueue.main.async { action() } }
             return
         }
 
@@ -322,7 +383,7 @@ public extension NavigationCoordinatable {
     }
     
     internal func setupRoot() {
-        let initial = self[keyPath: self.stack.initial] as! NavigationOutputable
+        let initial = self.stack.initialOutput(self)
         let presentable = initial.using(coordinator: self, input: self.stack.initialInput as Any)
 
         let item = NavigationRootItem(
@@ -331,14 +392,14 @@ public extension NavigationCoordinatable {
             child: presentable
         )
         
-        let transition = (initial as? NavigationRootOutputable)?.routeTransition
-        self.stack.root = NavigationRoot(item: item, transition: transition ?? .identity)
+        self.stack.root = NavigationRoot(item: item, transition: initial.routeTransition)
     }
     
-    /// Closes the topmost screen.
+    /// Closes the topmost screen. `action` follows the completion contract on `dismissCoordinator(_:)`.
     func popLast(_ action: (() -> ())? = nil) {
         host.reconcile()
-        host.unwind(keepingFirst: stack.value.count - 1, animated: true, completion: action)
+        guard !host.closeIsAlreadyUnderWay(keepingFirst: stack.value.count - 1) else { return }
+        host.unwind(keepingFirst: stack.value.count - 1, animated: true, recordsClose: true, completion: action)
     }
 
     /// Rewinds to a screen opened with `route(_:to:id:)`.
@@ -349,6 +410,9 @@ public extension NavigationCoordinatable {
     /// When a name appears more than once this rewinds to the **nearest** one, which is
     /// what "go back to the list" means when you have been through two of them. Note
     /// that `focusFirst` does the opposite by design — hence the different verb.
+    ///
+    /// `action` follows the completion contract on `dismissCoordinator(_:)`, and is not run when
+    /// this returns `false`.
     ///
     /// - Returns: whether a screen with that name was found.
     @discardableResult func popTo(id: String, _ action: (() -> ())? = nil) -> Bool {
@@ -403,7 +467,7 @@ public extension NavigationCoordinatable {
     ///   `viewController()` gets no proxy; its coordinator catches up on the next
     ///   navigation call or lifecycle signal instead.
     func navigationController() -> UINavigationController {
-        let navigation = UINavigationController(rootViewController: viewController())
+        let navigation = CoordinatorOwnedNavigationController(rootViewController: viewController())
         // The host, not the coordinator: the proxy lives as long as the controller and
         // must not be what keeps the coordinator alive.
         NavigationDelegateProxy.install(on: navigation) { [weak host = host] in
@@ -414,7 +478,8 @@ public extension NavigationCoordinatable {
 
     @discardableResult func popToRoot(_ action: (() -> ())? = nil) -> Self {
         host.reconcile()
-        host.unwind(keepingFirst: 0, animated: true, completion: action)
+        guard !host.closeIsAlreadyUnderWay(keepingFirst: 0) else { return self }
+        host.unwind(keepingFirst: 0, animated: true, recordsClose: true, completion: action)
         return self
     }
 
@@ -425,7 +490,7 @@ public extension NavigationCoordinatable {
     /// inside a dismissal handler used to be truncated by the very pop that triggered it.
     private func appendRecord(
         presentation: PresentationType,
-        content: StackItemContent,
+        content: Screen,
         route: RouteKey,
         keyPath: Int,
         input: Any?,
@@ -745,7 +810,7 @@ public extension NavigationCoordinatable {
         try self._focusFirst(route, nil)
     }
     
-    /// Closes everything the outgoing root had open.
+    /// Closes everything the outgoing root had open, and puts the new root in.
     ///
     /// A root switch ends a flow — signing out, finishing onboarding — and the screens on
     /// top belonged to it. They used to be left exactly where they were: the root
@@ -753,12 +818,74 @@ public extension NavigationCoordinatable {
     /// had just ended, and the coordinator's records went on describing them, so every
     /// later pop was computed against screens that should no longer have existed.
     ///
+    /// "Everything" is every screen of every coordinator beneath this one (`ownedChildren`,
+    /// all the way down), not only the screens this coordinator opened itself: the outgoing
+    /// root's own screens are in the same navigation stack, and are no less the flow's.
+    ///
     /// Not animated. The root change is the visual event; animating the screens away as
     /// well interleaves two transitions to say one thing.
-    private func unwindForRootSwitch() {
-        host.reconcile()
-        host.unwind(keepingFirst: 0, animated: false)
+    ///
+    /// A screen cannot be removed while UIKit is still bringing it in, so when anything beneath
+    /// is in the middle of a transition the call itself only empties the books and runs every
+    /// `onDismiss`; closing the screens through UIKit, replacing the slot and finishing the
+    /// switch wait for the transition to end.
+    ///
+    /// Once an animated switch is over the slot it left is emptied
+    /// (`CoordinatorNavigationViewController`), so the outgoing root can be released.
+    private func switchRoot(
+        to newItem: NavigationRootItem,
+        animation: Animation?,
+        transition: AnyTransition,
+        zOrder: RootLayer
+    ) {
+        // Binds the host to this coordinator, as asking for it always has.
+        _ = host
+        let hosts = NavigationHost.hosts(under: self)
+        for host in hosts.reversed() { host.reconcile() }
+
+        let closeAndReplace = { [self] in
+            // Deepest first: a coordinator's screens are above the screen that opened it. Each
+            // coordinator among them is checked by `NavigationHost.release(_:)` as it goes.
+            for host in hosts.reversed() {
+                host.unwind(keepingFirst: 0, animated: false)
+            }
+            ensureRoot()
+            #if DEBUG
+            trackReplacedRoot(by: newItem)
+            #endif
+            stack.root.updateItem(newItem, animation: animation, transition: transition, zOrder: zOrder)
+        }
+
+        guard hosts.contains(where: \.hasActiveTransition) else {
+            closeAndReplace()
+            return
+        }
+        teardownHost()
+        NavigationHost.afterTransitions(of: hosts, then: closeAndReplace)
     }
+
+    #if DEBUG
+    /// Hands the outgoing root coordinator to the DEBUG leak check, read before its slot is written over.
+    /// Nothing is checked when the root was a view, or when the switch puts the same coordinator back.
+    private func trackReplacedRoot(by newItem: NavigationRootItem) {
+        guard let outgoing = stack.root?.activeSlot?.item,
+              let object = Self.rootCoordinatorObject(of: outgoing.child),
+              object !== Self.rootCoordinatorObject(of: newItem.child) else { return }
+        CoordinatorMemoryLeakDetector.shared.trackClosed(
+            object, reason: "replaced", parent: self, route: outgoing.route.description
+        )
+    }
+
+    private static func rootCoordinatorObject(of child: ViewPresentable) -> AnyObject? {
+        if let screen = child as? Screen {
+            return screen.coordinatorValue.map { coordinatorInstance($0) }
+        }
+        if let coordinator = child as? any Coordinatable {
+            return coordinatorInstance(coordinator)
+        }
+        return nil
+    }
+    #endif
 
     /// Builds the root storage if no render has done it yet.
     ///
@@ -777,56 +904,38 @@ public extension NavigationCoordinatable {
 
     @discardableResult private func _root<Output: Coordinatable, Input>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>,
-        input: Input? = nil,
+        input: Input,
         animation: Animation? = nil
     ) -> Output {
-        let output: Output = _createRouteOutput(route, input: input)
-        unwindForRootSwitch()
+        let output = self[keyPath: route].closure(self)(input)
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: output)
         let rootSwitch = self[keyPath: route].type
-        ensureRoot()
-        stack.root.updateItem(newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
+        switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
         return output
     }
 
     @discardableResult private func _root<Output: View, Input>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>,
-        input: Input? = nil,
+        input: Input,
         animation: Animation? = nil
     ) -> Self {
-        let output: Output = _createRouteOutput(route, input: input)
-        unwindForRootSwitch()
+        let output = self[keyPath: route].closure(self)(input)
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: AnyView(output))
         let rootSwitch = self[keyPath: route].type
-        ensureRoot()
-        stack.root.updateItem(newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
+        switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
         return self
     }
 
     @discardableResult private func _root<Input>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Screen>>,
-        input: Input? = nil,
+        input: Input,
         animation: Animation? = nil
     ) -> Self {
-        let output: Screen = _createRouteOutput(route, input: input)
-        unwindForRootSwitch()
+        let output = self[keyPath: route].closure(self)(input)
         let newItem = NavigationRootItem(route: .declared(route), input: input, child: output)
         let rootSwitch = self[keyPath: route].type
-        ensureRoot()
-        stack.root.updateItem(newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
+        switchRoot(to: newItem, animation: animation, transition: rootSwitch.transition, zOrder: rootSwitch.zOrder)
         return self
-    }
-
-    /// Creates a route output by invoking the transition's closure with the given input.
-    private func _createRouteOutput<U: RouteType, Input, Output: ViewPresentable>(
-        _ route: KeyPath<Self, Transition<Self, U, Input, Output>>,
-        input: Input?
-    ) -> Output {
-        if let input = input {
-            return self[keyPath: route].closure(self)(input)
-        } else {
-            return self[keyPath: route].closure(self)(() as! Input)
-        }
     }
     
     /// Returns the active root's child if the given route is the one currently rooted.
@@ -860,25 +969,13 @@ public extension NavigationCoordinatable {
     @discardableResult func root<Output: Coordinatable>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Output>>
     ) -> Output {
-        self._root(route)
+        self._root(route, input: ())
     }
 
     @discardableResult func root<Output: View>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Output>>
     ) -> Self {
-        self._root(route)
-    }
-
-    @discardableResult func root<Input, Output: Coordinatable>(
-        _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>
-    ) -> Output {
-        self._root(route)
-    }
-
-    @discardableResult func root<Input, Output: View>(
-        _ route: KeyPath<Self, Transition<Self, RootSwitch, Input, Output>>
-    ) -> Self {
-        self._root(route)
+        self._root(route, input: ())
     }
 
     @discardableResult func root<Input, Output: Coordinatable>(
@@ -905,7 +1002,7 @@ public extension NavigationCoordinatable {
     @discardableResult func root(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Screen>>
     ) -> Self {
-        self._root(route)
+        self._root(route, input: ())
     }
 
     @discardableResult func root<Input>(
@@ -919,7 +1016,7 @@ public extension NavigationCoordinatable {
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Screen>>,
         animation: Animation?
     ) -> Self {
-        self._root(route, animation: animation)
+        self._root(route, input: (), animation: animation)
     }
 
     @discardableResult func root<Input>(
@@ -943,14 +1040,14 @@ public extension NavigationCoordinatable {
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Output>>,
         animation: Animation?
     ) -> Output {
-        self._root(route, animation: animation)
+        self._root(route, input: (), animation: animation)
     }
 
     @discardableResult func root<Output: View>(
         _ route: KeyPath<Self, Transition<Self, RootSwitch, Void, Output>>,
         animation: Animation?
     ) -> Self {
-        self._root(route, animation: animation)
+        self._root(route, input: (), animation: animation)
     }
 
     @discardableResult func root<Input, Output: Coordinatable>(

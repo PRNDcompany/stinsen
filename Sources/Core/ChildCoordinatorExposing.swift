@@ -23,6 +23,7 @@ import Foundation
 /// already, with a default implementation for the first two. `AnyCoordinator` is not
 /// adopted on purpose: a box hides its contents from `as?`, so ask the instance inside it
 /// (`AnyCoordinator.baseObject`) instead.
+@preconcurrency
 @MainActor
 public protocol ChildCoordinatorExposing: AnyObject {
 
@@ -50,14 +51,17 @@ public protocol ChildCoordinatorExposing: AnyObject {
 
 // MARK: - Built-in adoption
 
-/// The coordinators this one has pushed or presented, which the host still has on its books.
+/// The coordinators this one has pushed or presented, which the host still has on its books,
+/// and the ones it shows as its root.
 ///
-/// Read from `stack.value` rather than `host`: the latter binds the host to its owner on
-/// first use, and asking a question must not do that. Includes records that are pending or
-/// not yet attached to anything, since the teardown cascade has to reach those as well.
+/// The same list the teardown cascade and the host lookup read (`ownedChildren`), so that
+/// what a walk through this protocol finds is what the cascade reaches. It is read without
+/// binding the host to its owner, which asking a question must not do. Includes records that
+/// are pending or not yet attached to anything, since the teardown cascade has to reach
+/// those as well.
 public extension NavigationCoordinatable {
     var childCoordinators: [AnyObject] {
-        stack.value.compactMap { $0.childObject }
+        ownedChildren
     }
 }
 

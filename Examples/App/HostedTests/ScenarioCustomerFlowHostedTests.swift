@@ -349,9 +349,15 @@ private enum CustomerTopPresenter {
     static func run(from root: UIViewController, screen: UIViewController) {
         let top = topMost(from: root)
         if top.isBeingDismissed, let presenting = top.presentingViewController {
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 400_000_000)
-                presenting.present(screen, animated: false)
+            // The application presents once the dismissal in flight is over: the transition's own
+            // completion says so, then one turn so UIKit has cleared `isBeingDismissed`.
+            let present = {
+                DispatchQueue.main.async { presenting.present(screen, animated: false) }
+            }
+            if let transition = top.transitionCoordinator {
+                transition.animate(alongsideTransition: nil) { _ in present() }
+            } else {
+                present()
             }
         } else {
             top.present(screen, animated: false)
@@ -474,18 +480,11 @@ private final class CustomerRig {
         window.makeKeyAndVisible()
         navigation.loadViewIfNeeded()
         window.layoutIfNeeded()
-        wait { root.viewIfLoaded?.window != nil }
+        Await.awaitObserved("the root is in the window", timeout: 3) { root.viewIfLoaded?.window != nil }
         snapshot()
     }
 
     deinit { window.isHidden = true }
-
-    private func wait(_ condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
 
     private func presentedChain() -> [UIViewController] {
         var chain: [UIViewController] = []
@@ -536,6 +535,12 @@ private final class CustomerRig {
     }
 
     private func route(_ screen: Screen) {
+        awaitRouted(screen, after: issueRoute(screen))
+    }
+
+    /// Asks the coordinator for `screen` and returns what was on top before. It does not wait, so it can run
+    /// inside a completion closure, where the host cannot be idle yet.
+    private func issueRoute(_ screen: Screen) -> ObjectIdentifier {
         let previous = ObjectIdentifier(top)
         switch screen {
         case .a: coordinator.route(to: \.a, onDismiss: { self.onDismiss += 1 })
@@ -548,7 +553,11 @@ private final class CustomerRig {
         case .variantFull: coordinator.route(to: \.variantFull, onDismiss: { self.onDismiss += 1 })
         case .variantSheet: coordinator.route(to: \.variantSheet, onDismiss: { self.onDismiss += 1 })
         }
-        wait { ObjectIdentifier(self.top) != previous && self.topIsSettled }
+        return previous
+    }
+
+    private func awaitRouted(_ screen: Screen, after previous: ObjectIdentifier) {
+        Await.awaitHostIdle(of: [coordinator.host], "the routed screen is on top and settled", until: { ObjectIdentifier(self.top) != previous && self.topIsSettled }, timeout: 3)
         if ObjectIdentifier(top) == previous { failures.append("route \(screen) did not arrive") }
         snapshot()
     }
@@ -562,20 +571,24 @@ private final class CustomerRig {
                 let before = completion
                 let previous = ObjectIdentifier(top)
                 coordinator.popLast { self.completion += 1 }
-                wait { self.completion > before && ObjectIdentifier(self.top) != previous }
+                Await.awaitHostIdle(of: [coordinator.host], "the pop completed and the top changed", until: { self.completion > before && ObjectIdentifier(self.top) != previous }, timeout: 3)
                 if completion == before { failures.append("pop completion missing") }
                 if ObjectIdentifier(top) == previous { failures.append("pop did not remove top screen") }
                 snapshot()
             case .popToRoot:
                 let before = completion
                 coordinator.popToRoot { self.completion += 1 }
-                wait { self.completion > before && self.top.title == "root" }
+                Await.awaitHostIdle(of: [coordinator.host], "popToRoot completed and root is on top", until: { self.completion > before && self.top.title == "root" }, timeout: 3)
                 if completion == before { failures.append("popToRoot completion missing") }
                 snapshot()
             case .popThen(let screen):
                 let before = completion
-                coordinator.popLast { self.completion += 1; self.route(screen) }
-                wait { self.completion > before }
+                // The route is asked for inside the completion; its arrival is awaited after the pop's wait, as the
+                // host is not idle while the completion runs.
+                var routed: ObjectIdentifier?
+                coordinator.popLast { self.completion += 1; routed = self.issueRoute(screen) }
+                Await.awaitHostIdle(of: [coordinator.host], "the pop completed", until: { self.completion > before }, timeout: 3)
+                if let routed { awaitRouted(screen, after: routed) }
                 if completion == before { failures.append("popThenRoute completion missing") }
                 snapshot()
             case .externalPresent(let title):
@@ -583,7 +596,7 @@ private final class CustomerRig {
                 screen.title = title
                 screen.modalPresentationStyle = .pageSheet
                 CustomerTopPresenter.run(from: navigation, screen: screen)
-                wait {
+                Await.awaitObserved("the external modal is presented and settled", timeout: 3) {
                     screen.presentingViewController != nil && screen.viewIfLoaded?.window != nil
                         && !screen.isBeingPresented && screen.transitionCoordinator == nil
                 }
@@ -593,7 +606,7 @@ private final class CustomerRig {
                 let screen = top
                 let before = presentedChain().count
                 screen.dismiss(animated: false)
-                wait {
+                Await.awaitObserved("the external dismissal is over", timeout: 3) {
                     self.presentedChain().count < before
                         && screen.presentingViewController == nil && screen.viewIfLoaded?.window == nil
                 }
@@ -603,7 +616,7 @@ private final class CustomerRig {
                 snapshot()
             case .externalDismissAll:
                 navigation.dismiss(animated: false)
-                wait { self.navigation.presentedViewController == nil }
+                Await.awaitObserved("nothing is presented on the navigation", timeout: 3) { self.navigation.presentedViewController == nil }
                 snapshot()
             }
         }
@@ -619,7 +632,7 @@ private final class CustomerRig {
     }
 
     func finish(_ id: String, top expected: String, minimumDismiss: Int) throws {
-        wait({ self.onDismiss >= minimumDismiss }, timeout: 1)
+        Await.awaitHostIdle(of: [coordinator.host], "the dismissals were reported", until: { self.onDismiss >= minimumDismiss }, timeout: 1)
         if onDismiss < minimumDismiss { failures.append("onDismiss \(onDismiss) < \(minimumDismiss)") }
         if top.title != expected { failures.append("top \(top.title ?? "nil") != \(expected)") }
         let event: [String: Any] = [
@@ -644,21 +657,6 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
         let data = try JSONSerialization.data(withJSONObject: event, options: [.sortedKeys])
         print("SCENARIO_EVENT " + String(decoding: data, as: UTF8.self))
         XCTAssertTrue(failures.isEmpty, "\(id): \(failures.joined(separator: "; "))")
-    }
-
-    private func waitUntil(_ condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(3)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
-    private func waitAsync(_ condition: @escaping () -> Bool) async -> Bool {
-        let deadline = Date().addingTimeInterval(3)
-        while !condition(), Date() < deadline {
-            try? await Task.sleep(nanoseconds: 20_000_000)
-        }
-        return condition()
     }
 
     private func scenario(_ id: String, _ steps: [CustomerRig.Step], top: String, dismiss: Int) throws {
@@ -689,10 +687,10 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
             try record(id, screens: screens, failures: ["replacement coordinator was not returned"])
             return
         }
-        waitUntil {
+        Await.awaitHostIdle(of: [host.host, replacement.current.host], "the replacement child appeared", until: {
             navigation.viewControllers.count == 2 && replacement.current.rootAppeared
                 && navigation.topViewController?.viewIfLoaded?.window != nil
-        }
+        }, timeout: 3)
         let first = replacement.current
         screens.append(visibleStack() + ":" + first.rootLabel)
         let nextLabel: String
@@ -703,12 +701,12 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
         }
         let next = CustomerCoordinator(rootLabel: nextLabel)
         replacement.replace(coordinator: next, animation: .default)
-        waitUntil { replacement.current === next && first.rootDisappeared && next.rootAppeared }
+        Await.awaitHostIdle(of: [host.host, first.host, next.host], "the replacement swapped the child", until: { replacement.current === next && first.rootDisappeared && next.rootAppeared }, timeout: 3)
         let oldScreenRemoved = first.rootDisappeared
         let nextArrived = next.rootAppeared && replacement.current === next
         screens.append(visibleStack() + ":" + next.rootLabel)
         next.dismissCoordinator { completed += 1 }
-        waitUntil { navigation.viewControllers.count == 1 && completed == 1 }
+        Await.awaitHostIdle(of: [host.host, next.host], "the replacement closed", until: { navigation.viewControllers.count == 1 && completed == 1 }, timeout: 3)
         screens.append(visibleStack())
         let failures = [
             oldScreenRemoved ? nil : "replacement left old child visible",
@@ -738,21 +736,23 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
         }
         market.viewControllers = tabNavigations
         market.modalPresentationStyle = .fullScreen
-        rig.navigation.present(market, animated: false)
-        waitUntil { market.presentingViewController != nil }
+        Await.awaitCallback("the market tabs are presented", timeout: 3) { fulfill in
+            rig.navigation.present(market, animated: false, completion: fulfill)
+        }
         var screens = ["home:\(underlying.joined(separator: ">"))", "market:0:market0"]
         market.selectedIndex = 1
         let selected = flows[1]
         var dismissed = 0
         var completed = 0
         selected.route(to: \.b, onDismiss: { dismissed += 1 })
-        waitUntil { tabNavigations[1].viewControllers.count == 2 }
+        Await.awaitHostIdle(of: [selected.host], "the tab push arrived", until: { tabNavigations[1].viewControllers.count == 2 }, timeout: 3)
         screens.append("market:1:" + tabNavigations[1].viewControllers.map { $0.title ?? "root" }.joined(separator: ">"))
         selected.popLast { completed += 1 }
-        waitUntil { tabNavigations[1].viewControllers.count == 1 && completed == 1 }
+        Await.awaitHostIdle(of: [selected.host], "the tab pop completed", until: { tabNavigations[1].viewControllers.count == 1 && completed == 1 }, timeout: 3)
         screens.append("market:1:market1")
-        market.dismiss(animated: false) { completed += 1 }
-        waitUntil { market.presentingViewController == nil && completed == 2 }
+        Await.awaitCallback("the market tabs are dismissed", timeout: 3) { fulfill in
+            market.dismiss(animated: false) { completed += 1; fulfill() }
+        }
         screens.append("home:" + rig.navigation.viewControllers.map { $0.title ?? "root" }.joined(separator: ">"))
         let failures = [
             tabNavigations[1].viewControllers.count == 1 ? nil : "market child remained",
@@ -793,17 +793,18 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
         var dismissed = 0
         var completed = 0
         sell.route(to: \.car, onDismiss: { dismissed += 1 })
-        waitUntil { navigation.viewControllers.count == 2 }
+        Await.awaitHostIdle(of: [sell.host], "the push arrived", until: { navigation.viewControllers.count == 2 }, timeout: 3)
         screens.append(navigation.viewControllers.map { $0.title ?? "root" }.joined(separator: ">"))
         let registration = UIViewController()
         registration.title = "registration"
-        navigation.topViewController?.present(registration, animated: false)
-        waitUntil { registration.presentingViewController != nil }
+        Await.awaitCallback("the registration is presented", timeout: 3) { fulfill in
+            navigation.topViewController?.present(registration, animated: false, completion: fulfill)
+        }
         screens.append("sell>car/registration")
         root.dismiss(animated: false)
-        waitUntil { registration.presentingViewController == nil }
+        Await.awaitObserved("the registration is dismissed", timeout: 3) { registration.presentingViewController == nil }
         sell.popToRoot { completed += 1 }
-        waitUntil { navigation.viewControllers.count == 1 && completed == 1 }
+        Await.awaitHostIdle(of: [sell.host], "the pop to root completed", until: { navigation.viewControllers.count == 1 && completed == 1 }, timeout: 3)
         sell.status.value = "myCar"
         screens.append(sell.status.value)
         let failures = [
@@ -850,15 +851,15 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
         var completions = 0
         var refreshes = 0
         embedded.route(to: \.sheet, onDismiss: { dismisses += 1 })
-        waitUntil { visibleStack().split(separator: "/").count >= 2 }
+        Await.awaitHostIdle(of: [embedded.host], "the sheet is visible", until: { visibleStack().split(separator: "/").count >= 2 }, timeout: 3)
         let sheetVisible = visibleStack().split(separator: "/").count >= 2
         screens.append(visibleStack())
         embedded.route(to: \.pan, onDismiss: { dismisses += 1 })
-        waitUntil { visibleStack().split(separator: "/").count >= 3 }
+        Await.awaitHostIdle(of: [embedded.host], "the pan is visible", until: { visibleStack().split(separator: "/").count >= 3 }, timeout: 3)
         let panVisible = visibleStack().split(separator: "/").count >= 3
         screens.append(visibleStack())
         _ = embedded.route(to: \.childFlow, onDismiss: { dismisses += 1 })
-        waitUntil { embedded.stack.isInStack(\CustomerCoordinator.childFlow) && visibleStack().split(separator: "/").count >= 4 }
+        Await.awaitHostIdle(of: [embedded.host], "the child flow is visible", until: { embedded.stack.isInStack(\CustomerCoordinator.childFlow) && visibleStack().split(separator: "/").count >= 4 }, timeout: 3)
         let childVisible = visibleStack().split(separator: "/").count >= 4
         screens.append(visibleStack())
         refreshes += 1 // application callback to the owning UIKit section
@@ -867,7 +868,7 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
             let before = visibleStack()
             let beforeCompletion = completions
             embedded.popLast { completions += 1 }
-            waitUntil { completions > beforeCompletion && visibleStack() != before }
+            Await.awaitHostIdle(of: [embedded.host], "the embedded pop completed and the stack changed", until: { completions > beforeCompletion && visibleStack() != before }, timeout: 3)
             if visibleStack() == before {
                 unwindFailures.append("embedded layer \(step) remained visible")
             }
@@ -903,29 +904,29 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
         var dismissed = 0
         var completed = 0
         owners.route(to: \.popup, onDismiss: { dismissed += 1 })
-        waitUntil { navigation.presentedViewController != nil || host.presentedViewController != nil }
+        Await.awaitHostIdle(of: [owners.host], "the owners popup arrived", until: { navigation.presentedViewController != nil || host.presentedViewController != nil }, timeout: 3)
         let popupArrived = navigation.presentedViewController != nil || host.presentedViewController != nil
         screens.append(popupArrived ? "detail/owners-popup" : "detail/missing-popup")
         owners.popLast { completed += 1 }
-        waitUntil { completed == 1 }
+        Await.awaitHostIdle(of: [owners.host], "the popup closed", until: { completed == 1 }, timeout: 3)
         recommended.route(to: \.b, onDismiss: { dismissed += 1 })
-        waitUntil { navigation.viewControllers.count == 2 }
+        Await.awaitHostIdle(of: [recommended.host], "the recommended push arrived", until: { navigation.viewControllers.count == 2 }, timeout: 3)
         let pushArrived = navigation.viewControllers.count == 2
         screens.append(pushArrived ? "detail>recommended-b" : "detail>missing-b")
         host.rootView = CustomerDetailSections(
             owners: owners, recommended: recommended, review: review, identity: UUID()
         )
-        waitUntil { navigation.viewControllers.count == 2 }
+        Await.awaitHostIdle(of: [recommended.host], "the refresh left the push in place", until: { navigation.viewControllers.count == 2 }, timeout: 3)
         let survivedRefresh = navigation.viewControllers.count == 2
         screens.append(survivedRefresh ? "detail>recommended-b:refresh" : "detail>lost-b:refresh")
         recommended.popLast { completed += 1 }
-        waitUntil { navigation.viewControllers.count == 1 && completed == 2 }
+        Await.awaitHostIdle(of: [recommended.host], "the recommended pop completed", until: { navigation.viewControllers.count == 1 && completed == 2 }, timeout: 3)
         review.route(to: \.zoom, onDismiss: { dismissed += 1 })
-        waitUntil { navigation.presentedViewController != nil || host.presentedViewController != nil }
+        Await.awaitHostIdle(of: [review.host], "the zoom arrived", until: { navigation.presentedViewController != nil || host.presentedViewController != nil }, timeout: 3)
         let zoomArrived = navigation.presentedViewController != nil || host.presentedViewController != nil
         screens.append(zoomArrived ? "detail/review-zoom" : "detail/missing-zoom")
         review.popLast { completed += 1 }
-        waitUntil { completed == 3 }
+        Await.awaitHostIdle(of: [review.host], "the zoom closed", until: { completed == 3 }, timeout: 3)
         screens.append("detail")
         let failures = [
             popupArrived ? nil : "owners section popup not visible",
@@ -968,7 +969,7 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
         foreground.run { rig.perform([.popThen(.pan)]) }
         if rig.screens.count != before { rig.failures.append("background failure route ran early") }
         foreground.resume()
-        waitUntil { rig.visibleTop.title == "pan" && rig.topIsSettled }
+        Await.awaitHostIdle(of: [rig.coordinator.host], "the failure pan is on top and settled", until: { rig.visibleTop.title == "pan" && rig.topIsSettled }, timeout: 3)
         if rig.visibleTop.title != "pan" || !rig.topIsSettled {
             rig.failures.append("failure pan did not settle after foreground pop")
         }
@@ -986,12 +987,12 @@ final class ScenarioCustomerFlowHostedTests: XCTestCase {
             completions += 1
             child.reportFailure { alertDismisses += 1 }
         }
-        waitUntil { completions == 1 && rig.coordinator.stack.isInStack(\CustomerCoordinator.popup) }
+        Await.awaitHostIdle(of: [rig.coordinator.host], "the alert popup arrived", until: { completions == 1 && rig.coordinator.stack.isInStack(\CustomerCoordinator.popup) }, timeout: 3)
         rig.snapshot()
         let alertVisible = rig.coordinator.stack.isInStack(\CustomerCoordinator.popup)
             && rig.screens.last?.contains("popup") == true
         rig.coordinator.popLast { completions += 1 }
-        waitUntil { completions == 2 && alertDismisses == 1 }
+        Await.awaitHostIdle(of: [rig.coordinator.host], "the alert closed", until: { completions == 2 && alertDismisses == 1 }, timeout: 3)
         rig.snapshot()
         let failures = [
             alertVisible ? nil : "weak alert router did not present popup",

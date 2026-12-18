@@ -81,24 +81,17 @@ final class PushShapedPresentationTests: XCTestCase {
         let modalNavigation = UINavigationController(rootViewController: UIViewController())
         let modal = holder(of: modalNavigation)
         coordinator.route(.modal, to: modal)
-        waitUntilStill(modal, fixture)
+        waitUntilStill(modal, fixture, coordinator.host)
         return modalNavigation
     }
 
-    private func waitUntilStill(_ modal: UIViewController, _ fixture: HostFixture) {
-        fixture.settle(until: {
+    private func waitUntilStill(_ modal: UIViewController, _ fixture: HostFixture, _ host: NavigationHost) {
+        fixture.awaitHostIdle(of: [host], "the modal is up and still", until: {
             fixture.base.presentedViewController === modal
                 && !modal.isBeingPresented
                 && modal.transitionCoordinator == nil
-        })
+        }, timeout: 3)
         XCTAssertTrue(fixture.base.presentedViewController === modal, "precondition: the modal is up")
-    }
-
-    private func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
     }
 
     @discardableResult
@@ -135,7 +128,7 @@ final class PushShapedPresentationTests: XCTestCase {
             ),
             to: Text("inside the modal")
         )
-        fixture.settle(until: { modalNavigation.viewControllers.count == 2 })
+        fixture.awaitHostIdle(of: [coordinator.host], "the push reaches the modal's own navigation", until: { modalNavigation.viewControllers.count == 2 }, timeout: 3)
 
         XCTAssertTrue(received === modalNavigation, "the modal's own navigation controller")
         XCTAssertEqual(modalNavigation.viewControllers.count, 2)
@@ -149,7 +142,7 @@ final class PushShapedPresentationTests: XCTestCase {
         let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
 
         coordinator.route(.push, to: Text("inside the modal"))
-        fixture.settle(until: { modalNavigation.viewControllers.count == 2 })
+        fixture.awaitHostIdle(of: [coordinator.host], "the push reaches the modal's own navigation", until: { modalNavigation.viewControllers.count == 2 }, timeout: 3)
 
         XCTAssertEqual(modalNavigation.viewControllers.count, 2)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
@@ -170,7 +163,7 @@ final class PushShapedPresentationTests: XCTestCase {
         let childNavigation = child.navigationController()
         let modal = holder(of: childNavigation)
         parent.route(.modal, to: modal)
-        waitUntilStill(modal, fixture)
+        waitUntilStill(modal, fixture, parent.host)
         var received: UINavigationController?
         let pushed = UIViewController()
 
@@ -185,7 +178,7 @@ final class PushShapedPresentationTests: XCTestCase {
             ),
             to: pushed
         )
-        fixture.settle(until: { childNavigation.viewControllers.count == 2 })
+        fixture.awaitHostIdle(of: [parent.host], "the push reaches the child's navigation", until: { childNavigation.viewControllers.count == 2 }, timeout: 3)
 
         XCTAssertTrue(received === childNavigation, "the child's navigation controller")
         XCTAssertTrue(childNavigation.viewControllers.last === pushed)
@@ -201,11 +194,11 @@ final class PushShapedPresentationTests: XCTestCase {
         let childNavigation = child.navigationController()
         let modal = holder(of: childNavigation)
         parent.route(.modal, to: modal)
-        waitUntilStill(modal, fixture)
+        waitUntilStill(modal, fixture, parent.host)
         let pushed = UIViewController()
 
         parent.route(.push, to: pushed)
-        fixture.settle(until: { childNavigation.viewControllers.count == 2 })
+        fixture.awaitHostIdle(of: [parent.host], "the push reaches the child's navigation", until: { childNavigation.viewControllers.count == 2 }, timeout: 3)
 
         XCTAssertTrue(childNavigation.viewControllers.last === pushed)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
@@ -218,18 +211,18 @@ final class PushShapedPresentationTests: XCTestCase {
         let coordinator = tracked(HostedCustomNavCoordinator())
         let hosting = UIHostingController(rootView: coordinator.view())
         showInHostedWindow(hosting)
-        settle(until: {
+        Await.awaitHostIdle(of: [coordinator.host], "the customize navigation controller is created and the host is bound", until: {
             coordinator.capturedNavigation != nil
                 && coordinator.host.base != nil
                 && coordinator.host.presentationContext() != nil
-        })
+        }, timeout: 3)
         guard let customNav = coordinator.capturedNavigation else {
             return XCTFail("customize navigation controller was never created")
         }
         XCTAssertEqual(customNav.viewControllers.count, 1)
 
         coordinator.route(.modal, to: Text("plain modal"), id: "modal")
-        settle(until: {
+        Await.awaitHostIdle(of: [coordinator.host], "the plain modal is up and still", until: {
             guard let modal = coordinator.stack.value.last?.viewController else { return false }
             return modal.presentingViewController != nil
                 && modal.viewIfLoaded?.window != nil
@@ -248,7 +241,7 @@ final class PushShapedPresentationTests: XCTestCase {
         coordinator.route(.push, to: Text("built-in nowhere"), id: "built-in-nowhere", onDismiss: {
             builtInDismissed += 1
         })
-        settle(until: { builtInDismissed == 1 && coordinator.failures.count == 1 })
+        Await.awaitHostIdle(of: [coordinator.host], "the built-in push fails and is dismissed", until: { builtInDismissed == 1 && coordinator.failures.count == 1 }, timeout: 3)
 
         XCTAssertEqual(builtInDismissed, 1)
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
@@ -270,9 +263,13 @@ final class PushShapedPresentationTests: XCTestCase {
         coordinator.route(customPush, to: Text("custom nowhere"), id: "custom-nowhere", onDismiss: {
             customDismissed += 1
         })
-        settle(until: { customDismissed == 1 && coordinator.failures.count == 2 })
+        Await.awaitHostIdle(of: [coordinator.host], "the custom push fails and is dismissed", until: { customDismissed == 1 && coordinator.failures.count == 2 }, timeout: 3)
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        // Inverted, no sentinel: the only route this host can take is another failing one, which would change the failure
+        // counts and `asserted.count` the test asserts.
+        Await.awaitNothingMoreObserved("the failed custom push calls its push closure, dismisses twice or fails a third time", for: 0.2) {
+            pushCalls > 0 || customDismissed > 1 || coordinator.failures.count > 2
+        }
         coordinator.host.reconcile()
 
         XCTAssertEqual(pushCalls, 0, "the push closure must not be called")
@@ -288,11 +285,11 @@ final class PushShapedPresentationTests: XCTestCase {
         let coordinator = tracked(HostedCustomNavCoordinator())
         let hosting = UIHostingController(rootView: coordinator.view())
         showInHostedWindow(hosting)
-        settle(until: {
+        Await.awaitHostIdle(of: [coordinator.host], "the customize navigation controller is created and the host is bound", until: {
             coordinator.capturedNavigation != nil
                 && coordinator.host.base != nil
                 && coordinator.host.presentationContext() != nil
-        })
+        }, timeout: 3)
         guard let customNav = coordinator.capturedNavigation else {
             return XCTFail("customize navigation controller was never created")
         }
@@ -301,7 +298,7 @@ final class PushShapedPresentationTests: XCTestCase {
         let modalNavigation = UINavigationController(rootViewController: UIViewController())
         let modal = holder(of: modalNavigation)
         coordinator.route(.modal, to: modal, id: "nav-modal")
-        settle(until: {
+        Await.awaitHostIdle(of: [coordinator.host], "the navigation modal is up and still", until: {
             modal.presentingViewController != nil
                 && modalNavigation.viewControllers.first?.viewIfLoaded?.window != nil
                 && !modal.isBeingPresented
@@ -311,7 +308,7 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertNotNil(modal.presentingViewController, "precondition: the modal is up")
 
         coordinator.route(.push, to: Text("inside modal nav"), id: "modal-pushed")
-        settle(until: {
+        Await.awaitHostIdle(of: [coordinator.host], "the push reaches the modal's navigation", until: {
             modalNavigation.viewControllers.count == 2
                 && modalNavigation.transitionCoordinator == nil
         }, timeout: 5)
@@ -327,14 +324,14 @@ final class PushShapedPresentationTests: XCTestCase {
         let presenter = UIViewController()
         presenter.view.backgroundColor = .systemBackground
         showInHostedWindow(presenter)
-        settle(until: { presenter.viewIfLoaded?.window != nil })
+        Await.awaitObserved("the presenter is in the window", timeout: 3) { presenter.viewIfLoaded?.window != nil }
 
         let child = HostedCustomNavCoordinator()
         XCTAssertNil(child.stack.parent)
         let modalHosting = UIHostingController(rootView: child.view())
 
         presenter.present(modalHosting, animated: true)
-        settle(until: {
+        Await.awaitHostIdle(of: [child.host], "the child modal is up and has set up its customize navigation container", until: {
             presenter.presentedViewController === modalHosting
                 && !modalHosting.isBeingPresented
                 && modalHosting.transitionCoordinator == nil
@@ -356,7 +353,7 @@ final class PushShapedPresentationTests: XCTestCase {
         child.dismissCoordinator {
             completionCalled = true
         }
-        settle(until: {
+        Await.awaitHostIdle(of: [child.host], "the modal is dismissed and the completion has run", until: {
             presenter.presentedViewController == nil
                 && modalHosting.presentingViewController == nil
                 && !modalHosting.isBeingDismissed
@@ -373,18 +370,18 @@ final class PushShapedPresentationTests: XCTestCase {
         let presenter = UIViewController()
         presenter.view.backgroundColor = .systemBackground
         showInHostedWindow(presenter)
-        settle(until: { presenter.viewIfLoaded?.window != nil })
+        Await.awaitObserved("the presenter is in the window", timeout: 3) { presenter.viewIfLoaded?.window != nil }
 
         let outerRoot = UIViewController()
         outerRoot.view.backgroundColor = .systemBackground
         let outerNav = UINavigationController(rootViewController: outerRoot)
         presenter.present(outerNav, animated: true)
-        settle(until: {
+        Await.awaitObserved("outerNav is presented and still", timeout: 5) {
             presenter.presentedViewController === outerNav
                 && !outerNav.isBeingPresented
                 && outerNav.transitionCoordinator == nil
                 && outerRoot.viewIfLoaded?.window != nil
-        }, timeout: 5)
+        }
         XCTAssertTrue(presenter.presentedViewController === outerNav, "precondition: outerNav is modally presented")
 
         let nested = HostedCustomNavCoordinator()
@@ -392,7 +389,7 @@ final class PushShapedPresentationTests: XCTestCase {
         let pushedHosting = UIHostingController(rootView: nested.view())
 
         outerNav.pushViewController(pushedHosting, animated: true)
-        settle(until: {
+        Await.awaitHostIdle(of: [nested.host], "the nested coordinator is pushed and has set up its customize navigation container", until: {
             outerNav.viewControllers.count == 2
                 && outerNav.transitionCoordinator == nil
                 && pushedHosting.viewIfLoaded?.window != nil
@@ -409,13 +406,16 @@ final class PushShapedPresentationTests: XCTestCase {
         nested.dismissCoordinator {
             completionCalled = true
         }
-        settle(until: {
+        Await.awaitHostIdle(of: [nested.host], "the nested coordinator's completion has run and the pop is over", until: {
             completionCalled
                 && (presenter.presentedViewController == nil
                     || (outerNav.viewControllers.count == 1 && outerNav.transitionCoordinator == nil))
                 && !outerNav.isBeingDismissed
         }, timeout: 5)
-        RunLoop.current.run(until: Date().addingTimeInterval(0.2))
+        // Inverted, no sentinel: `nested` has just closed itself and the outer modal has no coordinator of this test to route on.
+        Await.awaitNothingMoreObserved("the outer modal is dismissed after the nested coordinator closed", for: 0.2) {
+            presenter.presentedViewController !== outerNav
+        }
 
         XCTAssertTrue(completionCalled)
         XCTAssertTrue(
@@ -435,11 +435,11 @@ final class PushShapedPresentationTests: XCTestCase {
             state: state, coordinator: coordinator
         )))
         state.outer = true
-        settle(until: { coordinator.stack.parent is DismissProxy })
+        Await.awaitObserved("the coordinator has its DismissProxy", timeout: 3) { coordinator.stack.parent is DismissProxy }
 
         XCTAssertTrue(coordinator.stack.parent is DismissProxy)
         coordinator.dismissCoordinator()
-        settle(until: { !state.outer }, timeout: 5)
+        Await.awaitObserved("the sheet closes", timeout: 5) { !state.outer }
         XCTAssertFalse(state.outer, "the sheet inside NavigationStack must close")
     }
 
@@ -450,11 +450,11 @@ final class PushShapedPresentationTests: XCTestCase {
             state: state, coordinator: coordinator
         )))
         state.outer = true
-        settle(until: { coordinator.stack.parent is DismissProxy })
+        Await.awaitObserved("the coordinator has its DismissProxy", timeout: 3) { coordinator.stack.parent is DismissProxy }
 
         XCTAssertTrue(coordinator.stack.parent is DismissProxy)
         coordinator.dismissCoordinator()
-        settle(until: { !state.inner }, timeout: 5)
+        Await.awaitObserved("the inner sheet closes", timeout: 5) { !state.inner }
         XCTAssertFalse(state.inner, "the inner sheet must close")
         XCTAssertTrue(state.outer, "outer sheet must remain")
     }
@@ -468,12 +468,16 @@ final class PushShapedPresentationTests: XCTestCase {
             coordinator.view()
         })
         presenter.present(outer, animated: false)
-        settle(until: { coordinator.stack.parent is DismissProxy })
+        Await.awaitObserved("the coordinator has its DismissProxy", timeout: 3) { coordinator.stack.parent is DismissProxy }
 
         XCTExpectFailure("U1 원본부터 · 2.1.1은 같은 호출이 parent! 크래시 · 소유 경계 표지가 생기면 걷어냄(U3 lib 정리 또는 공개 API 결정)")
         var completionCount = 0
-        coordinator.dismissCoordinator { completionCount += 1 }
-        settle(until: { presenter.presentedViewController == nil }, timeout: 5)
+        Await.awaitCallback("the embedded coordinator's dismissal completes", timeout: 5) { fulfill in
+            coordinator.dismissCoordinator {
+                completionCount += 1
+                fulfill()
+            }
+        }
         XCTAssertEqual(completionCount, 1)
         XCTAssertTrue(presenter.presentedViewController === outer,
                       "an embedded coordinator must not close its containing modal")
@@ -485,11 +489,11 @@ final class PushShapedPresentationTests: XCTestCase {
         let coordinator = ParentlessExperimentCoordinator()
         let own = UIHostingController(rootView: coordinator.view())
         presenter.present(own, animated: false)
-        settle(until: { coordinator.stack.parent is DismissProxy })
+        Await.awaitObserved("the coordinator has its DismissProxy", timeout: 3) { coordinator.stack.parent is DismissProxy }
 
         var completionCount = 0
         coordinator.dismissCoordinator { completionCount += 1 }
-        settle(until: { presenter.presentedViewController == nil }, timeout: 5)
+        Await.awaitObserved("the sole-root coordinator's modal is gone", timeout: 5) { presenter.presentedViewController == nil }
         XCTAssertEqual(completionCount, 1)
         XCTAssertNil(presenter.presentedViewController,
                      "a sole-root coordinator must close its own UIKit modal")
@@ -509,13 +513,14 @@ final class PushShapedPresentationTests: XCTestCase {
             weakCoordinator = coordinator
             weakScreen = screen
             presenter.present(screen, animated: false)
-            settle(until: { coordinator.stack.parent is DismissProxy })
+            Await.awaitObserved("the coordinator has its DismissProxy", timeout: 3) { coordinator.stack.parent is DismissProxy }
             XCTAssertTrue(coordinator.stack.parent is DismissProxy)
-            presenter.dismiss(animated: false)
-            settle(until: { presenter.presentedViewController == nil })
+            Await.awaitCallback("the screen is dismissed", timeout: 3) { fulfill in
+                presenter.dismiss(animated: false) { fulfill() }
+            }
             XCTAssertNil(presenter.presentedViewController)
         }
-        settle(until: { weakScreen == nil && weakCoordinator == nil }, timeout: 0.5)
+        Await.awaitObserved("the screen and the coordinator are released", timeout: 0.5) { weakScreen == nil && weakCoordinator == nil }
 
         print("UV1_WEAK UIKit screenReleased=\(weakScreen == nil) coordinatorReleased=\(weakCoordinator == nil)")
         XCTAssertNil(weakScreen, "UIKit dismissal must release the hosting controller")
@@ -534,12 +539,14 @@ final class PushShapedPresentationTests: XCTestCase {
         autoreleasepool {
             let screen = UIHostingController(rootView: Text("x"))
             weakScreen = screen
-            presenter.present(screen, animated: false)
-            settle(until: { presenter.presentedViewController === screen })
-            presenter.dismiss(animated: false)
-            settle(until: { presenter.presentedViewController == nil })
+            Await.awaitCallback("the screen is presented", timeout: 3) { fulfill in
+                presenter.present(screen, animated: false) { fulfill() }
+            }
+            Await.awaitCallback("the screen is dismissed", timeout: 3) { fulfill in
+                presenter.dismiss(animated: false) { fulfill() }
+            }
         }
-        settle(until: { weakScreen == nil }, timeout: 0.5)
+        Await.awaitObserved("the screen is released", timeout: 0.5) { weakScreen == nil }
         print("UV1_WEAK plainHosting screenReleased=\(weakScreen == nil)")
         XCTAssertNil(weakScreen, "the plain hosting controller must release after UIKit dismissal")
         window.isHidden = true
@@ -551,12 +558,13 @@ final class PushShapedPresentationTests: XCTestCase {
         showInHostedWindow(presenter)
         let coordinator = ParentlessNativeHostedCoordinator()
         let screen = coordinator.viewController()
-        presenter.present(screen, animated: false)
-        settle(until: { screen.presentingViewController === presenter })
+        Await.awaitCallback("the screen is presented", timeout: 3) { fulfill in
+            presenter.present(screen, animated: false) { fulfill() }
+        }
         XCTAssertNil(coordinator.stack.parent)
         var completed = false
         coordinator.dismissCoordinator { completed = true }
-        settle(until: { presenter.presentedViewController == nil && completed }, timeout: 5)
+        Await.awaitHostIdle(of: [coordinator.host], "the coordinator's modal is dismissed and the completion has run", until: { presenter.presentedViewController == nil && completed }, timeout: 5)
         XCTAssertNil(presenter.presentedViewController)
         XCTAssertTrue(completed)
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
@@ -574,7 +582,7 @@ final class PushShapedPresentationTests: XCTestCase {
         presenter.present(screen, animated: true)
         let parentWasNilAtRequest = coordinator.stack.parent == nil
         coordinator.dismissCoordinator()
-        settle(until: { presenter.presentedViewController == nil }, timeout: 5)
+        Await.awaitHostIdle(of: [coordinator.host], "the root's own modal is dismissed", until: { presenter.presentedViewController == nil }, timeout: 5)
         XCTAssertTrue(parentWasNilAtRequest)
         XCTAssertNil(presenter.presentedViewController)
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
@@ -585,15 +593,16 @@ final class PushShapedPresentationTests: XCTestCase {
         showInHostedWindow(presenter)
         let outerRoot = UIViewController()
         let outerNav = UINavigationController(rootViewController: outerRoot)
-        presenter.present(outerNav, animated: false)
-        settle(until: { outerNav.presentingViewController === presenter })
+        Await.awaitCallback("outerNav is presented", timeout: 3) { fulfill in
+            presenter.present(outerNav, animated: false) { fulfill() }
+        }
         let coordinator = ParentlessNativeHostedCoordinator()
         let screen = coordinator.viewController()
         outerNav.pushViewController(screen, animated: false)
         XCTAssertNil(coordinator.stack.parent)
         XCTAssertTrue(outerNav.topViewController === screen)
         coordinator.dismissCoordinator()
-        settle(until: { outerNav.viewControllers.count == 1 })
+        Await.awaitHostIdle(of: [coordinator.host], "the pushed entry is popped", until: { outerNav.viewControllers.count == 1 }, timeout: 3)
         XCTAssertTrue(presenter.presentedViewController === outerNav)
         XCTAssertTrue(outerNav.topViewController === outerRoot)
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
@@ -604,14 +613,15 @@ final class PushShapedPresentationTests: XCTestCase {
         showInHostedWindow(presenter)
         let coordinator = ParentlessNativeHostedCoordinator()
         let screen = coordinator.viewController()
-        presenter.present(screen, animated: false)
-        settle(until: { screen.presentingViewController === presenter })
+        Await.awaitCallback("the screen is presented", timeout: 3) { fulfill in
+            presenter.present(screen, animated: false) { fulfill() }
+        }
         let proxy = DismissProxy()
         proxy.host = coordinator.host
         coordinator.stack.parent = proxy
         var completed = false
         coordinator.dismissCoordinator { completed = true }
-        settle(until: { presenter.presentedViewController == nil && completed }, timeout: 5)
+        Await.awaitHostIdle(of: [coordinator.host], "the coordinator's modal is dismissed and the completion has run", until: { presenter.presentedViewController == nil && completed }, timeout: 5)
         XCTAssertNil(presenter.presentedViewController)
         XCTAssertTrue(completed)
         XCTAssertTrue(asserted.isEmpty, "\(asserted)")
@@ -627,6 +637,135 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertEqual(asserted.count, 1)
         XCTAssertEqual(observed.count, 1)
         XCTAssertTrue(observed[0].contains("no presenting view controller"))
+    }
+
+    // MARK: - The default dismiss of a 2.x `UIKitPresentation(make:present:)`
+
+    // `UIKitPresentation(make:present:)` with no `dismiss:` takes the library's default dismiss.
+    // 2.1.1 (`Sources/PresentationType/UIKitPresentation.swift:33-48`) popped only when the
+    // navigation controller held MORE THAN TWO screens (`count > 2`); 3.0
+    // (`ClosurePresentation.defaultDismiss`) pops when it holds more than one (`count > 1`).
+    // `count` is read while the screen being closed is still in `viewControllers`, in both.
+    //
+    // So with the navigation controller holding [root, this screen] (depth 1) the two differ,
+    // and only there. 2.1.1 fell through to `viewController.dismiss(animated:)`, which UIKit hands
+    // up to whatever presented the navigation controller:
+    //   - navigation controller is the app's root, nothing presented it: nothing happened;
+    //   - navigation controller is itself a modal: the WHOLE modal closed.
+    // 3.0 pops the screen in both. Depth 2 and deeper pop in both versions.
+    //
+    // The tests pin 3.0. Where 2.1.1 differs the name says so. `popLast` is the close path: it
+    // reaches the closure through the host's teardown, which is where a non-built-in presentation's
+    // `dismiss` is called.
+
+    /// A 2.x-shaped presentation: `make` and `present` only. It pushes onto `navigation`, so where
+    /// the push lands is not what these tests ask. No `dismiss:`, which is the point.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    private func legacyPush(onto navigation: UINavigationController) -> AnyPresentationType {
+        AnyPresentationType(UIKitPresentation(
+            make: { content, _ in UIHostingController(rootView: content) },
+            present: { _, viewController in
+                navigation.pushViewController(viewController, animated: false)
+            }
+        ))
+    }
+
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    private func pushLegacyScreens(
+        _ count: Int,
+        onto navigation: UINavigationController,
+        by coordinator: PushCoordinator,
+        _ fixture: HostFixture
+    ) {
+        let first = navigation.viewControllers.count
+        for index in 0..<count {
+            coordinator.route(legacyPush(onto: navigation), to: Text("legacy \(index + 1)"))
+            fixture.awaitHostIdle(of: [coordinator.host], "legacy screen \(index + 1) is pushed", until: {
+                navigation.viewControllers.count == first + index + 1
+            }, timeout: 3)
+        }
+        XCTAssertEqual(navigation.viewControllers.count, first + count, "precondition: the screens are pushed")
+    }
+
+    /// Depth 1 on the app's own navigation controller. 2.1.1: `count == 2`, not `> 2`, so it fell
+    /// to `dismiss(animated:)` on a pushed screen nothing presented, which does nothing: the
+    /// screen stayed. 3.0 pops it.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testLegacyPresentWithoutDismiss_depthOne_onTheRootNavigation_Differs21_popsTheScreen() {
+        let coordinator = tracked(PushCoordinator())
+        let fixture = HostFixture(coordinator: coordinator)
+        pushLegacyScreens(1, onto: fixture.navigation, by: coordinator, fixture)
+        let root = fixture.navigation.viewControllers[0]
+
+        coordinator.popLast()
+        fixture.awaitHostIdle(of: [coordinator.host], "the screen is popped", until: {
+            fixture.navigation.viewControllers.count == 1 && fixture.navigation.transitionCoordinator == nil
+        }, timeout: 3)
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 1, "2.1.1 left it there")
+        XCTAssertTrue(fixture.navigation.viewControllers.first === root)
+        XCTAssertNil(fixture.base.presentedViewController)
+    }
+
+    /// Depth 2 on the app's own navigation controller. `count == 3`: both versions pop one screen.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testLegacyPresentWithoutDismiss_depthTwo_onTheRootNavigation_Same21_popsOneScreen() {
+        let coordinator = tracked(PushCoordinator())
+        let fixture = HostFixture(coordinator: coordinator)
+        pushLegacyScreens(2, onto: fixture.navigation, by: coordinator, fixture)
+        let firstScreen = fixture.navigation.viewControllers[1]
+
+        coordinator.popLast()
+        fixture.awaitHostIdle(of: [coordinator.host], "the top screen is popped", until: {
+            fixture.navigation.viewControllers.count == 2 && fixture.navigation.transitionCoordinator == nil
+        }, timeout: 3)
+
+        XCTAssertEqual(fixture.navigation.viewControllers.count, 2)
+        XCTAssertTrue(fixture.navigation.viewControllers.last === firstScreen)
+    }
+
+    /// Depth 1 on a navigation controller that is itself a modal. 2.1.1: `dismiss(animated:)` on
+    /// the pushed screen reached the presenting side and closed the whole modal, root and all.
+    /// 3.0 pops the screen and leaves the modal up on its root.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testLegacyPresentWithoutDismiss_depthOne_onAModalNavigation_Differs21_popsAndKeepsTheModal() {
+        let coordinator = tracked(PushCoordinator())
+        let fixture = HostFixture(coordinator: coordinator)
+        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
+        let modal = fixture.base.presentedViewController
+        let modalRoot = modalNavigation.viewControllers[0]
+        pushLegacyScreens(1, onto: modalNavigation, by: coordinator, fixture)
+
+        coordinator.popLast()
+        fixture.awaitHostIdle(of: [coordinator.host], "the screen is popped", until: {
+            modalNavigation.viewControllers.count == 1 && modalNavigation.transitionCoordinator == nil
+        }, timeout: 3)
+
+        XCTAssertEqual(modalNavigation.viewControllers.count, 1)
+        XCTAssertTrue(modalNavigation.viewControllers.first === modalRoot)
+        XCTAssertTrue(fixture.base.presentedViewController === modal, "2.1.1 closed the whole modal here")
+        XCTAssertFalse(modal?.isBeingDismissed ?? true, "and it is not on its way out either")
+    }
+
+    /// Depth 2 on a modal navigation controller: both versions pop one screen and keep the modal.
+    @available(*, deprecated, message: "builds a UIKitPresentation on purpose")
+    func testLegacyPresentWithoutDismiss_depthTwo_onAModalNavigation_Same21_popsOneScreenAndKeepsTheModal() {
+        let coordinator = tracked(PushCoordinator())
+        let fixture = HostFixture(coordinator: coordinator)
+        let modalNavigation = presentModalInsideNavigation(coordinator, fixture)
+        let modal = fixture.base.presentedViewController
+        pushLegacyScreens(2, onto: modalNavigation, by: coordinator, fixture)
+        let firstScreen = modalNavigation.viewControllers[1]
+
+        coordinator.popLast()
+        fixture.awaitHostIdle(of: [coordinator.host], "the top screen is popped", until: {
+            modalNavigation.viewControllers.count == 2 && modalNavigation.transitionCoordinator == nil
+        }, timeout: 3)
+
+        XCTAssertEqual(modalNavigation.viewControllers.count, 2)
+        XCTAssertTrue(modalNavigation.viewControllers.last === firstScreen)
+        XCTAssertTrue(fixture.base.presentedViewController === modal)
+        XCTAssertFalse(modal?.isBeingDismissed ?? true)
     }
 
 }
@@ -766,7 +905,7 @@ final class BuiltInModalReleaseHostedTests: XCTestCase {
             weakChild = child
 
             var screen: UIViewController?
-            fixture.settle(until: {
+            fixture.awaitHostIdle(of: [parent.host], "the modal is up", until: {
                 screen = fixture.base.presentedViewController
                 guard let presented = screen else { return false }
                 return !presented.isBeingPresented && presented.viewIfLoaded?.window != nil
@@ -777,15 +916,14 @@ final class BuiltInModalReleaseHostedTests: XCTestCase {
 
             if closing {
                 parent.popLast()
-                fixture.settle(until: { fixture.base.presentedViewController == nil }, timeout: 5)
+                fixture.awaitHostIdle(of: [parent.host], "the modal is taken back", until: { fixture.base.presentedViewController == nil }, timeout: 5)
                 XCTAssertNil(fixture.base.presentedViewController,
                              "the modal was not taken back", file: file, line: line)
             }
         }
 
-        let deadline = Date().addingTimeInterval(5)
-        while !(weakParent == nil && weakChild == nil && weakScreen == nil), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
+        Await.awaitObserved("the parent, the child and the screen are released", timeout: 5) {
+            weakParent == nil && weakChild == nil && weakScreen == nil
         }
 
         XCTAssertNil(weakChild, "the child coordinator is still alive", file: file, line: line)

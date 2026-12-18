@@ -2,10 +2,10 @@ import Foundation
 import SwiftUI
 
 /// The TabCoordinatable is used to represent a coordinator with a TabView
+@preconcurrency
 @MainActor
 public protocol TabCoordinatable: Coordinatable, ChildCoordinatorExposing {
     typealias Route = TabRoute
-    typealias Router = TabRouter<Self>
     var child: TabChild { get }
 
     associatedtype CustomizeViewType: View
@@ -23,22 +23,27 @@ public protocol TabCoordinatable: Coordinatable, ChildCoordinatorExposing {
      Searches the tabbar for the first route that matches the route and makes it the active tab.
 
      - Parameter route: The route that will be focused.
+
+     - Throws: `FocusError.routeNotFound`
+               if the route is not one of this coordinator's tabs.
      */
     @discardableResult func focusFirst<Output: Coordinatable>(
         _ route: KeyPath<Self, Content<Self, Output>>
-    ) -> Output
+    ) throws -> Output
 
     /**
      Searches the tabbar for the first route that matches the route and makes it the active tab.
 
      - Parameter route: The route that will be focused.
+
+     - Throws: `FocusError.routeNotFound`
+               if the route is not one of this coordinator's tabs.
      */
     @discardableResult func focusFirst<Output: View>(
         _ route: KeyPath<Self, Content<Self, Output>>
-    ) -> Self
+    ) throws -> Self
 }
 
-@MainActor
 extension TabCoordinatable {
 
     /// The tabs that are themselves coordinators, unwrapped from any erasure box.
@@ -54,10 +59,23 @@ extension TabCoordinatable {
     }
 }
 
-@MainActor
 public extension TabCoordinatable {
     func dismissChild<T: Coordinatable>(coordinator: T, action: (() -> Void)?) {
-        fatalError("Not implemented")
+        // A tab cannot be closed by what it shows: nothing is closed and `action` does not run.
+        // `dismissCoordinator` marked the child as asked to close before handing it up, and
+        // nothing will close it, so the mark is taken back or a second call would be reported
+        // as "already closed".
+        if let navigation = coordinator as? any NavigationCoordinatable {
+            Self.clearDismissalRequest(of: navigation)
+        }
+        PresentationMisuse.report("""
+            Stinsen: \(type(of: coordinator)) asked \(type(of: self)) to dismiss it, but a tab \
+            coordinator cannot close the screens it shows. Nothing was closed.
+            """)
+    }
+
+    private static func clearDismissalRequest<C: NavigationCoordinatable>(of coordinator: C) {
+        coordinator.stack.dismissalRequested = false
     }
 
     var parent: ChildDismissable? {
@@ -148,46 +166,42 @@ public extension TabCoordinatable {
         return tabBarController
     }
 
-    @discardableResult func focusFirst<Output: Coordinatable>(
-        _ route: KeyPath<Self, Content<Self, Output>>
-    ) -> Output {
+    /// The index of the first tab declared with `route`.
+    ///
+    /// Only the tabs this coordinator has — `child.allItems` — are searched, so a route that
+    /// is declared on the coordinator but was left out of `startingItems` is not found.
+    private func indexOfTab(_ route: AnyKeyPath) throws -> Int {
         if child.allItems == nil {
             setupAllTabs()
         }
 
-        guard let value = child.allItems.enumerated().first(where: { item in
-            guard item.element.keyPathIsEqual(route) else {
-                return false
-            }
+        guard let index = child.allItems.firstIndex(where: { $0.keyPathIsEqual(route) }) else {
+            throw FocusError.routeNotFound
+        }
+        return index
+    }
 
-            return true
-        }) else {
-            fatalError()
+    @discardableResult func focusFirst<Output: Coordinatable>(
+        _ route: KeyPath<Self, Content<Self, Output>>
+    ) throws -> Output {
+        let index = try indexOfTab(route)
+
+        // The tab for `route` was built from the closure `Content<Self, Output>` holds, so this
+        // cannot fail; it throws rather than trapping if that is ever not so, and before the
+        // selection moves.
+        guard let output = child.allItems[index].presentable as? Output else {
+            throw FocusError.routeNotFound
         }
 
-        self.child.activeTab = value.offset
+        self.child.activeTab = index
 
-        return value.element.presentable as! Output
+        return output
     }
 
     @discardableResult func focusFirst<Output: View>(
         _ route: KeyPath<Self, Content<Self, Output>>
-    ) -> Self {
-        if child.allItems == nil {
-            setupAllTabs()
-        }
-
-        guard let value = child.allItems.enumerated().first(where: { item in
-            guard item.element.keyPathIsEqual(route) else {
-                return false
-            }
-
-            return true
-        }) else {
-            fatalError()
-        }
-
-        self.child.activeTab = value.offset
+    ) throws -> Self {
+        self.child.activeTab = try indexOfTab(route)
 
         return self
     }

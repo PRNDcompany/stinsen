@@ -3,6 +3,7 @@ import SwiftUI
 import UIKit
 
 /// The NavigationViewCoordinator is used to represent a coordinator with a NavigationView
+@preconcurrency
 @MainActor
 open class ViewWrapperCoordinator<T: Coordinatable, V: View>: Coordinatable {
     public func dismissChild<U: Coordinatable>(coordinator: U, action: (() -> Void)?) {

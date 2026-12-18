@@ -69,6 +69,8 @@ final class ClosedCoordinatorReplayTests: XCTestCase {
     private var assertions: [String] = []
     private var originalHandler: ((String) -> Void)!
     private var originalObserver: ((String) -> Void)?
+    /// Set while a test waits for the next misuse report; ends that wait.
+    private var onReport: (() -> Void)?
 
     override func setUp() {
         super.setUp()
@@ -77,7 +79,10 @@ final class ClosedCoordinatorReplayTests: XCTestCase {
         originalHandler = PresentationMisuse.assertHandler
         originalObserver = PresentationMisuse.observer
         PresentationMisuse.assertHandler = { [unowned self] message in self.assertions.append(message) }
-        PresentationMisuse.observer = { [unowned self] message in self.reports.append(message) }
+        PresentationMisuse.observer = { [unowned self] message in
+            self.reports.append(message)
+            self.onReport?()
+        }
     }
 
     override func tearDown() {
@@ -89,13 +94,6 @@ final class ClosedCoordinatorReplayTests: XCTestCase {
     }
     private enum Shape: String {
         case parentlessModal, parentlessPush, parentedModal, parentedPush
-    }
-
-    private func settle(_ condition: () -> Bool) {
-        let deadline = Date().addingTimeInterval(5)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
     }
 
     private func event(_ fields: [String: Any]) {
@@ -115,7 +113,7 @@ final class ClosedCoordinatorReplayTests: XCTestCase {
         window.makeKeyAndVisible()
         navigation.loadViewIfNeeded()
         window.layoutIfNeeded()
-        settle { rootScreen.viewIfLoaded?.window != nil }
+        Await.awaitObserved("\(shape.rawValue) root screen reached a window") { rootScreen.viewIfLoaded?.window != nil }
 
         var child: ReplayChild
         var childScreen: UIViewController?
@@ -127,19 +125,24 @@ final class ClosedCoordinatorReplayTests: XCTestCase {
             childScreen = screen
             if shape == .parentlessModal {
                 screen.modalPresentationStyle = .fullScreen
-                navigation.present(screen, animated: false)
-                settle { screen.presentingViewController != nil && screen.viewIfLoaded?.window != nil }
+                Await.awaitCallback("\(shape.rawValue) child presented") { fulfill in
+                    navigation.present(screen, animated: false) { fulfill() }
+                }
             } else {
                 navigation.pushViewController(screen, animated: false)
-                settle { navigation.topViewController === screen && screen.viewIfLoaded?.window != nil }
+                Await.awaitObserved("\(shape.rawValue) child on top and in a window") {
+                    navigation.topViewController === screen && screen.viewIfLoaded?.window != nil
+                }
             }
         case .parentedModal:
             root.route(to: \.modalChild)
-            settle { root.child != nil && root.stack.currentRoute != -1 && root.child?.parent != nil }
+            Await.awaitHostIdle(of: [root.host], "\(shape.rawValue) modal child attached",
+                                 until: { root.child != nil && root.stack.currentRoute != -1 && root.child?.parent != nil })
             child = try XCTUnwrap(root.child)
         case .parentedPush:
             root.route(to: \.pushedChild)
-            settle { root.child != nil && root.stack.currentRoute != -1 && root.child?.parent != nil }
+            Await.awaitHostIdle(of: [root.host], "\(shape.rawValue) pushed child attached",
+                                 until: { root.child != nil && root.stack.currentRoute != -1 && root.child?.parent != nil })
             child = try XCTUnwrap(root.child)
         }
 
@@ -163,7 +166,8 @@ final class ClosedCoordinatorReplayTests: XCTestCase {
             case .parentedModal, .parentedPush: return root.stack.currentRoute == -1
             }
         }
-        settle { closed() && action1 > 0 }
+        Await.awaitHostIdle(of: [root.host, child.host], "\(shape.rawValue) first close ran its action",
+                             until: { closed() && action1 > 0 })
         let firstReady = closed() && action1 > 0
         event(["id": shape.rawValue, "stage": "first_close", "action1": action1, "closed": closed(), "ready_for_replay": firstReady, "parent_type": child.parent.map { String(describing: type(of: $0)) } ?? "nil", "root_route": root.stack.currentRoute, "nav_count": navigation.viewControllers.count])
         guard firstReady else {
@@ -177,8 +181,18 @@ final class ClosedCoordinatorReplayTests: XCTestCase {
         XCTAssertTrue(reports.isEmpty, "first close is valid")
         XCTAssertTrue(assertions.isEmpty, "first close does not assert")
 
-        child.dismissCoordinator { action2 += 1 }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.15))
+        Await.awaitCallback("\(shape.rawValue) replay reported to the PresentationMisuse observer", timeout: 2) { fulfill in
+            onReport = { [unowned self] in
+                self.onReport = nil
+                fulfill()
+            }
+            child.dismissCoordinator { action2 += 1 }
+        }
+        // Inverted, no sentinel: the coordinator is closed, so there is nothing of its own to route, and a route on the
+        // root would change the `closed()` state the assertions below read.
+        Await.awaitNothingMoreObserved("\(shape.rawValue) replay must report once and run no action", for: 0.15) {
+            self.reports.count > 1 || self.assertions.count > 0 || action1 > 1 || action2 > 0
+        }
         event(["id": shape.rawValue, "stage": "replay", "action1": action1, "action2": action2, "observer": reports.count, "assertions": assertions.count, "closed": closed(), "parent_type": child.parent.map { String(describing: type(of: $0)) } ?? "nil", "root_route": root.stack.currentRoute, "nav_count": navigation.viewControllers.count])
         XCTAssertEqual(action1, 1, "replay must not rerun the first action")
         XCTAssertEqual(action2, 0, "replay must not run another action")

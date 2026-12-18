@@ -9,12 +9,13 @@ import SwiftUI
 
 
 
-// TODO(R62): 공용 lib의 UIKitPresentation 직접 호출 11곳이 AnyPresentationType으로 옮겨 가고, 모든 앱이 이 어댑터가 들어간 Stinsen 버전 이상이면 이 파일을 지운다.
+// TODO(R62): 3.x 동안 남김, 4.0에서 제거.
 public struct UIKitPresentation<ViewController: UIViewController>: ContextualPresentationType {
 
 
     public typealias MakeUIViewControllerHandler = (_ content: AnyView, _ dismissHandler: @escaping () -> Void) -> ViewController
     public typealias DismissHandler = (_ viewController: UIViewController) -> Void
+    public typealias ContextualDismissHandler = (_ viewController: UIViewController, _ context: PresentationContext) -> Void
     public typealias PresentHandler = (_ parent: UIViewController, _ viewController: ViewController) -> Void
     public typealias ContextualPresentHandler = (_ parent: UIViewController, _ viewController: ViewController, _ context: PresentationContext) -> Void
 
@@ -57,14 +58,30 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
 
     @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
     public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping PresentHandler,
+                dismiss dismissHandler: @escaping ContextualDismissHandler,
+                kind: PresentationKind = .custom) {
+        self.presentation = ClosurePresentation(make: makeUIViewController, present: presentHandler,
+                                                dismiss: dismissHandler, kind: kind)
+        self.kind = kind
+    }
+
+    @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
+                present presentHandler: @escaping ContextualPresentHandler,
+                dismiss dismissHandler: @escaping ContextualDismissHandler,
+                kind: PresentationKind = .custom) {
+        self.presentation = ClosurePresentation(make: makeUIViewController, present: presentHandler,
+                                                dismiss: dismissHandler, kind: kind)
+        self.kind = kind
+    }
+
+    @available(*, deprecated, message: "Build presentations with AnyPresentationType(make:present:dismiss:) or AnyPresentationType(make:push:dismiss:). UIKitPresentation stays for existing code.")
+    public init(make makeUIViewController: @escaping MakeUIViewControllerHandler,
                 present presentHandler: @escaping ContextualPresentHandler,
                 kind: PresentationKind = .custom) {
         self.presentation = ClosurePresentation(make: makeUIViewController, present: presentHandler, kind: kind)
         self.kind = kind
-    }
-
-    public func makePresented<T: NavigationCoordinatable>(content: StackItemContent, nextId: Int, coordinator: T) -> ViewControllerPresented? {
-        presentation.makePresented(content: content, nextId: nextId, coordinator: coordinator)
     }
 
     public func makeViewController<Content>(content: Content) -> UIViewController where Content : View {
@@ -85,6 +102,10 @@ public struct UIKitPresentation<ViewController: UIViewController>: ContextualPre
 
     public func dismissed(viewController: UIViewController) {
         presentation.dismissed(viewController: viewController)
+    }
+
+    func dismissed(viewController: UIViewController, context: PresentationContext) {
+        presentation.dismissed(viewController: viewController, context: context)
     }
 
 }

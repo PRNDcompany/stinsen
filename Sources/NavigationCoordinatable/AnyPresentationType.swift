@@ -63,7 +63,7 @@ public struct AnyPresentationType: PresentationType {
     /// Whether this library built the presentation, rather than the app.
     ///
     /// Not the same question as `kind`, and the difference matters. `kind` is *declared*
-    /// by whoever built the presentation — the initialisers take it as a parameter — so an
+    /// by whoever built the presentation — an app's own `PresentationType` returns it — so an
     /// app's own presentation is free to call itself `.push`, and one that does is not a
     /// push at all. Teardown used to read `kind`: a presentation claiming `.push` was
     /// batch-popped through UIKit, and its `dismiss` closure — the reverse animation, the
@@ -98,10 +98,6 @@ public struct AnyPresentationType: PresentationType {
         self.presentationType = presentationType
     }
 
-    public func makePresented<T>(content: StackItemContent, nextId: Int, coordinator: T) -> ViewControllerPresented? where T: NavigationCoordinatable {
-        presentationType.makePresented(content: content, nextId: nextId, coordinator: coordinator)
-    }
-
     public func makeViewController<Content: View>(content: Content) -> UIViewController {
         presentationType.makeViewController(content: content)
     }
@@ -130,47 +126,65 @@ public struct AnyPresentationType: PresentationType {
     public func dismissed(viewController: UIViewController) {
         presentationType.dismissed(viewController: viewController)
     }
+
+    func dismissed(viewController: UIViewController, context: PresentationContext) {
+        if let contextual = presentationType as? ContextualPresentationType {
+            contextual.dismissed(viewController: viewController, context: context)
+        } else {
+            dismissed(viewController: viewController)
+        }
+    }
 }
 
 // MARK: - Convenience Initializers
 
 extension AnyPresentationType {
     /// Create an AnyPresentationType directly with closures.
-    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
-        dismiss: @escaping (UIViewController) -> Void,
-        kind: PresentationKind = .custom
+        dismiss: @escaping (UIViewController) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: .custom))
     }
 
     /// Create an AnyPresentationType with closures (default dismiss behavior).
-    // TODO(R62): 모든 앱이 Stinsen 2.2로 오르면 deprecated를 다시 붙인다.
+    public init<VC: UIViewController>(
+        make: @escaping (AnyView, @escaping () -> Void) -> VC,
+        present: @escaping (UIViewController, VC) -> Void
+    ) {
+        self.init(ClosurePresentation(make: make, present: present, kind: .custom))
+    }
+
+    public init<VC: UIViewController>(
+        make: @escaping (AnyView, @escaping () -> Void) -> VC,
+        present: @escaping (UIViewController, VC, PresentationContext) -> Void,
+        dismiss: @escaping (UIViewController) -> Void
+    ) {
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: .custom))
+    }
+
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC) -> Void,
-        kind: PresentationKind = .custom
+        dismiss: @escaping (UIViewController, PresentationContext) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: .custom))
     }
 
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
         present: @escaping (UIViewController, VC, PresentationContext) -> Void,
-        dismiss: @escaping (UIViewController) -> Void,
-        kind: PresentationKind = .custom
+        dismiss: @escaping (UIViewController, PresentationContext) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, dismiss: dismiss, kind: .custom))
     }
 
     public init<VC: UIViewController>(
         make: @escaping (AnyView, @escaping () -> Void) -> VC,
-        present: @escaping (UIViewController, VC, PresentationContext) -> Void,
-        kind: PresentationKind = .custom
+        present: @escaping (UIViewController, VC, PresentationContext) -> Void
     ) {
-        self.init(ClosurePresentation(make: make, present: present, kind: kind))
+        self.init(ClosurePresentation(make: make, present: present, kind: .custom))
     }
 
     /// Create an AnyPresentationType that pushes onto a navigation container the core
@@ -247,6 +261,68 @@ extension AnyPresentationType {
             return true
         }
     }
+
+    public init<VC: UIViewController>(
+        make: @escaping (AnyView, @escaping () -> Void) -> VC,
+        push: @escaping (_ navigationController: UINavigationController, _ viewController: VC) -> Void,
+        dismiss: @escaping (UIViewController, PresentationContext) -> Void
+    ) {
+        self.init(ClosurePresentation(
+            make: make,
+            present: { _, viewController in
+                PresentationMisuse.report("""
+                    Stinsen: a push-shaped presentation (kind: \(PresentationKind.push)) was asked to \
+                    `present` \(type(of: viewController)) from a parent screen. It pushes \
+                    onto a navigation controller the core hands it, and nothing did. \
+                    Nothing will happen; there is deliberately no fallback to \
+                    `parent.navigationController`.
+                    """)
+            },
+            dismiss: dismiss,
+            kind: .push
+        ))
+        target = .navigationContainer(push: { navigationController, viewController in
+            guard let typedViewController = viewController as? VC else {
+                PresentationMisuse.report("""
+                    Stinsen: this presentation can only push \(VC.self), but it was given \
+                    \(type(of: viewController)). A presentation built with \
+                    `AnyPresentationType(make:push:dismiss:)` is typed to whatever `make` \
+                    returns, so it cannot push a view controller of another type.
+                    """)
+                return false
+            }
+            push(navigationController, typedViewController)
+            return true
+        })
+    }
+
+    public init<VC: UIViewController>(
+        make: @escaping (AnyView, @escaping () -> Void) -> VC,
+        push: @escaping (_ navigationController: UINavigationController, _ viewController: VC, _ context: PresentationContext) -> Void,
+        dismiss: @escaping (UIViewController, PresentationContext) -> Void
+    ) {
+        self.init(ClosurePresentation(
+            make: make,
+            present: { _, _, _ in
+                PresentationMisuse.report("Stinsen: a push-shaped presentation was asked to present")
+            },
+            dismiss: dismiss,
+            kind: .push
+        ))
+        target = .navigationContainer(push: { navigationController, viewController in
+            guard let typedViewController = viewController as? VC else { return false }
+            push(navigationController, typedViewController, PresentationContext())
+            return true
+        })
+        contextualPush = { navigationController, viewController, context in
+            guard let typedViewController = viewController as? VC else {
+                PresentationMisuse.report("Stinsen: a push-shaped presentation received the wrong view controller type")
+                return false
+            }
+            push(navigationController, typedViewController, context)
+            return true
+        }
+    }
 }
 
 // MARK: - Standard Presentation Types
@@ -272,7 +348,7 @@ extension AnyPresentationType {
         target: PresentationTarget = .frontmostScreen,
         contextualPush: ((UINavigationController, UIViewController, PresentationContext) -> Bool)? = nil
     ) -> AnyPresentationType {
-        var presentation = AnyPresentationType(make: make, present: present, kind: kind)
+        var presentation = AnyPresentationType(ClosurePresentation(make: make, present: present, kind: kind))
         presentation.isBuiltIn = true
         presentation.target = target
         presentation.contextualPush = contextualPush

@@ -52,13 +52,6 @@ final class PresentationReleaseTests: XCTestCase {
         }
     }
 
-    private func pump(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     /// Shows a child coordinator with the presentation `build` makes, optionally takes it back,
     /// lets go of everything the test holds, and expects every weak reference to clear.
     private func assertReleased(
@@ -81,26 +74,30 @@ final class PresentationReleaseTests: XCTestCase {
             let child = parent.route(build(probe, recorder), to: TestChildCoordinator())
             weakChild = child
 
-            var screen: UIViewController?
-            fixture.settle(until: {
-                screen = fixture.navigation.viewControllers.count == 2 ? fixture.navigation.viewControllers.last : nil
-                return screen != nil && fixture.navigation.transitionCoordinator == nil
-            })
+            // The host's own transition is over and UIKit has finished the push under it. Not failing on the
+            // ceiling here: the assertion below says what was missing.
+            awaitHostIdle(of: [parent.host], "the screen has arrived and UIKit has finished the push", until: { [weak fixture] in
+                guard let navigation = fixture?.navigation else { return false }
+                return navigation.viewControllers.count == 2 && navigation.transitionCoordinator == nil
+            }, timeout: 3, failsOnTimeout: false)
+            let screen: UIViewController? = fixture.navigation.viewControllers.count == 2 ? fixture.navigation.viewControllers.last : nil
             XCTAssertNotNil(screen, "the screen never arrived, so there is nothing to release", file: file, line: line)
             recorder.screen = screen
-            screen = nil
 
             if closing {
                 parent.popLast()
-                fixture.settle(until: {
-                    fixture.navigation.viewControllers.count == 1 && fixture.navigation.transitionCoordinator == nil
-                })
+                awaitHostIdle(of: [parent.host], "the screen has been taken back and UIKit has finished the pop", until: { [weak fixture] in
+                    guard let navigation = fixture?.navigation else { return false }
+                    return navigation.viewControllers.count == 1 && navigation.transitionCoordinator == nil
+                }, timeout: 3, failsOnTimeout: false)
                 XCTAssertEqual(fixture.navigation.viewControllers.count, 1,
                                "the screen was not taken back", file: file, line: line)
             }
         }
 
-        pump(until: {
+        // Nothing announces a release, so it is asked at the end of every turn. Not failing on the ceiling:
+        // the assertions below name which reference was still held.
+        awaitObserved("every weak reference has cleared", timeout: 3, failsOnTimeout: false, until: {
             weakParent == nil && weakChild == nil && weakProbe == nil
                 && recorder.viewController == nil && recorder.screen == nil
         })

@@ -15,8 +15,8 @@
 //  screen that cannot arrive fails (`TransitionArrivalTests`), and `onDismiss` still runs
 //  exactly once — it is what an awaiting `route(to:)` is waiting for.
 //
-//  Waits are conditions (`settle(until:)`), never durations. The one fixed wait is in a test
-//  that asserts something did *not* happen again, which can only be "not for a while".
+//  Waits end on their event, never on a duration. The one fixed window is in tests that
+//  assert something did *not* happen again, which can only be "not for a while".
 //
 //  ### Where "no navigation container" comes from
 //
@@ -79,7 +79,7 @@ final class PushShapedPresentationTests: XCTestCase {
             ),
             to: Text("pushed")
         )
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 2", until: { fixture.navigation.viewControllers.count == 2 }, timeout: 3)
 
         XCTAssertEqual(received.count, 1, "called once")
         XCTAssertTrue(received.first === fixture.navigation,
@@ -107,7 +107,7 @@ final class PushShapedPresentationTests: XCTestCase {
 
         coordinator.route(push, to: Text("view"))
         coordinator.route(push, to: UIViewController())
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 3 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 3", until: { fixture.navigation.viewControllers.count == 3 }, timeout: 3)
 
         XCTAssertEqual(received.count, 2, "one call per overload")
         XCTAssertTrue(received.allSatisfy { $0 === fixture.navigation },
@@ -122,6 +122,7 @@ final class PushShapedPresentationTests: XCTestCase {
         let fixture = NavlessHostFixture(coordinator: coordinator)
         var pushCalls = 0
         var dismissed = 0
+        let dismissedRan = expectation(description: "dismissed: the route's onDismiss ran")
 
         coordinator.route(
             AnyPresentationType(
@@ -133,10 +134,10 @@ final class PushShapedPresentationTests: XCTestCase {
                 dismiss: { _ in }
             ),
             to: Text("nowhere"),
-            onDismiss: { dismissed += 1 }
+            onDismiss: { dismissed += 1; if dismissed == 1 { dismissedRan.fulfill() } }
         )
         // The failure is carried out a turn after the call returns, so it is waited for.
-        fixture.settle(until: { dismissed == 1 && !coordinator.failures.isEmpty })
+        wait(for: [dismissedRan], timeout: 3)
 
         XCTAssertEqual(pushCalls, 0, "the closure was never called")
         XCTAssertEqual(dismissed, 1, "onDismiss ran")
@@ -149,7 +150,10 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.count, 0, "the failed route is off the books")
 
         // Not a second time, whichever path comes along next.
-        fixture.settle(0.3)
+        // No navigation container to arrive on, so the route behind the failed one is a modal, and the anchor
+        // presenting it is what shows it went up (a bare host never reports the present as over).
+        coordinator.route(.modal, to: Text("sentinel"))
+        awaitObserved("the sentinel modal is put up behind the failed route", timeout: 3, until: { fixture.base.presentedViewController != nil })
         coordinator.host.reconcile()
         XCTAssertEqual(dismissed, 1, "exactly once")
         XCTAssertEqual(coordinator.failures.count, 1)
@@ -175,7 +179,7 @@ final class PushShapedPresentationTests: XCTestCase {
         coordinator.route(.modal, to: Text("next"))
         // `presentedViewController` is set when `present` is called, not when the transition
         // ends, which a bare host never reports.
-        fixture.settle(until: { fixture.base.presentedViewController != nil })
+        awaitObserved("fixture.base.presentedViewController != nil", timeout: 3, until: { fixture.base.presentedViewController != nil })
 
         XCTAssertEqual(dismissed, 1)
         XCTAssertNotNil(fixture.base.presentedViewController, "the route behind the failed one went up")
@@ -191,6 +195,7 @@ final class PushShapedPresentationTests: XCTestCase {
         let coordinator = PushCoordinator()
         let fixture = NavlessHostFixture(coordinator: coordinator)
         var freed = 0
+        let freedOnce = expectation(description: "the route's onDismiss resumed the awaiter")
 
         coordinator.route(
             AnyPresentationType(
@@ -201,9 +206,12 @@ final class PushShapedPresentationTests: XCTestCase {
                 dismiss: { _ in }
             ),
             to: Text("nowhere"),
-            onDismiss: { freed += 1 }
+            onDismiss: {
+                freed += 1
+                if freed == 1 { freedOnce.fulfill() }
+            }
         )
-        fixture.settle(until: { freed > 0 })
+        wait(for: [freedOnce], timeout: 3)
 
         XCTAssertEqual(freed, 1, "the awaiter was resumed, by the route's onDismiss")
     }
@@ -228,8 +236,12 @@ final class PushShapedPresentationTests: XCTestCase {
             dismiss: { _ in }
         )
 
-        coordinator.route(slide, to: UIViewController(), onDismiss: { dismissed += 1 })
-        fixture.settle(until: { dismissed == 1 }, timeout: 1.5)
+        fixture.awaitCallback("onDismiss runs for the route that failed", timeout: 1.5) { fulfill in
+            coordinator.route(slide, to: UIViewController(), onDismiss: {
+                dismissed += 1
+                if dismissed == 1 { fulfill() }
+            })
+        }
 
         XCTAssertEqual(dismissed, 1, "onDismiss ran")
         XCTAssertLessThan(Date().timeIntervalSince(started), NavigationHost.transitionTimeout,
@@ -251,22 +263,25 @@ final class PushShapedPresentationTests: XCTestCase {
         let fixture = HostFixture(coordinator: coordinator)
         let pushed = UIViewController()
         coordinator.route(.push, to: pushed)
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 2", until: { fixture.navigation.viewControllers.count == 2 }, timeout: 3)
         XCTAssertTrue(fixture.navigation.viewControllers.last === pushed, "precondition")
         var parentSeen: UIViewController?
 
-        coordinator.route(
-            AnyPresentationType(
-                make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
-                present: { parent, viewController in
-                    parentSeen = parent
-                    parent.present(viewController, animated: false)
-                },
-                dismiss: { _ in }
-            ),
-            to: Text("old shape")
-        )
-        fixture.settle(until: { parentSeen != nil })
+        fixture.awaitCallback("present: is called with the frontmost screen", timeout: 3) { fulfill in
+            coordinator.route(
+                AnyPresentationType(
+                    make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
+                    present: { parent, viewController in
+                        let first = parentSeen == nil
+                        parentSeen = parent
+                        parent.present(viewController, animated: false)
+                        if first { fulfill() }
+                    },
+                    dismiss: { _ in }
+                ),
+                to: Text("old shape")
+            )
+        }
 
         XCTAssertTrue(parentSeen === pushed, "the frontmost screen, not the anchor")
         XCTAssertFalse(parentSeen === fixture.base)
@@ -292,7 +307,7 @@ final class PushShapedPresentationTests: XCTestCase {
         let screen = UIViewController()
 
         coordinator.route(.push, to: screen)
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 2", until: { fixture.navigation.viewControllers.count == 2 }, timeout: 3)
 
         XCTAssertTrue(fixture.navigation.viewControllers.last === screen)
         XCTAssertTrue(asserted.isEmpty, "nothing was misused: \(asserted)")
@@ -304,10 +319,10 @@ final class PushShapedPresentationTests: XCTestCase {
         let fixture = HostFixture(coordinator: coordinator)
         var dismissed = 0
         coordinator.route(.push, to: Text("pushed"), onDismiss: { dismissed += 1 })
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 2", until: { fixture.navigation.viewControllers.count == 2 }, timeout: 3)
 
         coordinator.popLast()
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 1 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 1", until: { fixture.navigation.viewControllers.count == 1 }, timeout: 3)
 
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1)
         XCTAssertEqual(dismissed, 1)
@@ -317,10 +332,11 @@ final class PushShapedPresentationTests: XCTestCase {
         let coordinator = PushCoordinator()
         let fixture = NavlessHostFixture(coordinator: coordinator)
         var dismissed = 0
+        let dismissedRan = expectation(description: "dismissed: the route's onDismiss ran")
 
-        coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1 })
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1; if dismissed == 1 { dismissedRan.fulfill() } })
         // The failure is carried out a turn after the call returns, so it is waited for.
-        fixture.settle(until: { dismissed == 1 && !coordinator.failures.isEmpty })
+        wait(for: [dismissedRan], timeout: 3)
 
         XCTAssertEqual(dismissed, 1, "onDismiss ran")
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.noNavigationContainer])
@@ -330,7 +346,10 @@ final class PushShapedPresentationTests: XCTestCase {
         XCTAssertNil(fixture.base.presentedViewController, "nothing was put up instead")
         XCTAssertEqual(coordinator.stack.value.count, 0, "the failed route is off the books")
 
-        fixture.settle(0.3)   // asserting that nothing further happens
+        // No navigation container to arrive on, so the route behind the failed one is a modal, and the anchor
+        // presenting it is what shows it went up (a bare host never reports the present as over).
+        coordinator.route(.modal, to: Text("sentinel"))
+        awaitObserved("the sentinel modal is put up behind the failed route", timeout: 3, until: { fixture.base.presentedViewController != nil })
         coordinator.host.reconcile()
         XCTAssertEqual(dismissed, 1, "exactly once")
         XCTAssertEqual(coordinator.failures.count, 1)
@@ -345,7 +364,7 @@ final class PushShapedPresentationTests: XCTestCase {
         coordinator.route(.modal, to: Text("next"))
         // `presentedViewController` is set when `present` is called, not when the transition
         // ends, which a bare host never reports.
-        fixture.settle(until: { fixture.base.presentedViewController != nil })
+        awaitObserved("fixture.base.presentedViewController != nil", timeout: 3, until: { fixture.base.presentedViewController != nil })
 
         XCTAssertEqual(dismissed, 1)
         XCTAssertNotNil(fixture.base.presentedViewController, "the route behind the failed one went up")
@@ -356,9 +375,13 @@ final class PushShapedPresentationTests: XCTestCase {
         let coordinator = PushCoordinator()
         let fixture = NavlessHostFixture(coordinator: coordinator)
         var freed = 0
+        let freedOnce = expectation(description: "the route's onDismiss resumed the awaiter")
 
-        coordinator.route(.push, to: Text("nowhere"), onDismiss: { freed += 1 })
-        fixture.settle(until: { freed > 0 })
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: {
+            freed += 1
+            if freed == 1 { freedOnce.fulfill() }
+        })
+        wait(for: [freedOnce], timeout: 3)
 
         XCTAssertEqual(freed, 1, "the awaiter was resumed, by the route's onDismiss")
     }

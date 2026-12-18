@@ -9,6 +9,8 @@
 /* Begin PBXBuildFile section */
 		1049CC7F5C51B202A0B05225 /* TestbedScenariosScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C50488393BB63353B6DE8E5 /* TestbedScenariosScreen.swift */; };
 		1B050E18E01B8A9E641AEDD1 /* HostedPresentTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */; };
+		1B050E18E01B8A9E641AEDD2 /* RouteLineHostedTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = BF57DD1FF31EEA5EB79B5C86 /* RouteLineHostedTests.swift */; };
+		D4C700000000000000000001 /* RouteLineWaitTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = D4C700000000000000000002 /* RouteLineWaitTests.swift */; };
 		32F445E565376AA86717CE0D /* AppHostWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = B116FBD6AE12E277597B2128 /* AppHostWindow.swift */; };
 		36D533538E15AF4601849766 /* AnyPresentationType+HeroPush.swift in Sources */ = {isa = PBXBuildFile; fileRef = B4B3414FD4C5694B18E9E9AF /* AnyPresentationType+HeroPush.swift */; };
 		3D373B67A6A1F4CF66FF0A96 /* TestbedDragSheet.swift in Sources */ = {isa = PBXBuildFile; fileRef = DAD65BC83DCC81F0D5D4D9CE /* TestbedDragSheet.swift */; };
@@ -33,6 +35,19 @@
 		AC295BB11A4CAE3FBF47B061 /* AnyPresentationType+FullScreen.swift in Sources */ = {isa = PBXBuildFile; fileRef = 805A05F7CAFDD832113AF59E /* AnyPresentationType+FullScreen.swift */; };
 		B640699C4260ADDF34D41185 /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = E10B6CC143980ABA32182438 /* Foundation.framework */; };
 		B64A0267BFE23D2E908901A7 /* ChainDismissHopTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 84347F504E48A81975A64742 /* ChainDismissHopTests.swift */; };
+		E1A1000000000000000000F2 /* TransitionQueueContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000F1 /* TransitionQueueContractTests.swift */; };
+		E1A1000000000000000000F4 /* Q16TransitionQueueHoleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000F3 /* Q16TransitionQueueHoleTests.swift */; };
+		E1A1000000000000000000F6 /* Q16EntryPointHoleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000F5 /* Q16EntryPointHoleTests.swift */; };
+		E1A1000000000000000000F8 /* Q16MiscHoleTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000F7 /* Q16MiscHoleTests.swift */; };
+		E1A1000000000000000000FA /* R1CharacterizationTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000F9 /* R1CharacterizationTests.swift */; };
+		E1A1000000000000000000FC /* R1StatsObserver.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000FB /* R1StatsObserver.swift */; };
+		E1A1000000000000000000FE /* R1InteractiveTransitionTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000000FD /* R1InteractiveTransitionTests.swift */; };
+		E1A100000000000000000101 /* R1CompletionContractTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A100000000000000000100 /* R1CompletionContractTests.swift */; };
+		E1A1000000000000000001F1 /* R1DoubleCloseTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000001F0 /* R1DoubleCloseTests.swift */; };
+		E1A1000000000000000002A1 /* R18CloseSignalTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000002A0 /* R18CloseSignalTests.swift */; };
+		E1A1000000000000000002C1 /* Q2SelectTabGuardTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000002C0 /* Q2SelectTabGuardTests.swift */; };
+		E1A1000000000000000001F3 /* R16SignalSourceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000001F2 /* R16SignalSourceTests.swift */; };
+		E1A1000000000000000002B1 /* R16ContainerCallbackTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = E1A1000000000000000002B0 /* R16ContainerCallbackTests.swift */; };
 		D7162C74D961B4D0EC7B9706 /* EmbeddingDemos.swift in Sources */ = {isa = PBXBuildFile; fileRef = 60E48F02AB1F28A8B448AB1E /* EmbeddingDemos.swift */; };
 		DF7DEFE289EA12122F126469 /* RevoltUISystemBoundaryTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5F9B2CE5B980E3490ED986CD /* RevoltUISystemBoundaryTests.swift */; };
 		EB24976426C9192200A4C2D4 /* Stinsen in Frameworks */ = {isa = PBXBuildFile; productRef = EB24976326C9192200A4C2D4 /* Stinsen */; };
@@ -291,6 +306,19 @@
 		D4C200000000000000000002 /* OutsidePresentationChainTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = OutsidePresentationChainTests.swift; sourceTree = "<group>"; };
 		805A05F7CAFDD832113AF59E /* AnyPresentationType+FullScreen.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+FullScreen.swift"; sourceTree = "<group>"; };
 		84347F504E48A81975A64742 /* ChainDismissHopTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ChainDismissHopTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000000F1 /* TransitionQueueContractTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TransitionQueueContractTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000000F3 /* Q16TransitionQueueHoleTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Q16TransitionQueueHoleTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000000F5 /* Q16EntryPointHoleTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Q16EntryPointHoleTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000000F7 /* Q16MiscHoleTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Q16MiscHoleTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000000F9 /* R1CharacterizationTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1CharacterizationTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000000FB /* R1StatsObserver.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1StatsObserver.swift; sourceTree = "<group>"; };
+		E1A1000000000000000000FD /* R1InteractiveTransitionTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1InteractiveTransitionTests.swift; sourceTree = "<group>"; };
+		E1A100000000000000000100 /* R1CompletionContractTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1CompletionContractTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000001F0 /* R1DoubleCloseTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R1DoubleCloseTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000002A0 /* R18CloseSignalTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R18CloseSignalTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000002C0 /* Q2SelectTabGuardTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Q2SelectTabGuardTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000001F2 /* R16SignalSourceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R16SignalSourceTests.swift; sourceTree = "<group>"; };
+		E1A1000000000000000002B0 /* R16ContainerCallbackTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = R16ContainerCallbackTests.swift; sourceTree = "<group>"; };
 		98119509A87612CF4D3DFD97 /* AnyPresentationType+Animator.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Animator.swift"; sourceTree = "<group>"; };
 		9B1771D1DA9C63AF46DF68ED /* AnyPresentationType+Push.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+Push.swift"; sourceTree = "<group>"; };
 		9B1A8AD16D656EFF9D5132F0 /* Doubles.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = Doubles.swift; sourceTree = "<group>"; };
@@ -298,6 +326,8 @@
 		B116FBD6AE12E277597B2128 /* AppHostWindow.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppHostWindow.swift; sourceTree = "<group>"; };
 		B4B3414FD4C5694B18E9E9AF /* AnyPresentationType+HeroPush.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+HeroPush.swift"; sourceTree = "<group>"; };
 		BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = HostedPresentTests.swift; sourceTree = "<group>"; };
+		BF57DD1FF31EEA5EB79B5C86 /* RouteLineHostedTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RouteLineHostedTests.swift; sourceTree = "<group>"; };
+		D4C700000000000000000002 /* RouteLineWaitTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = RouteLineWaitTests.swift; sourceTree = "<group>"; };
 		C004492C588BB17104DF6049 /* AnyPresentationType+PopupModal.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = "AnyPresentationType+PopupModal.swift"; sourceTree = "<group>"; };
 		C4133BE00F15481F9FF461A2 /* TestCoordinators.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = TestCoordinators.swift; sourceTree = "<group>"; };
 		C8754C67C2A41A60778F37CE /* NavigationUITests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = NavigationUITests.swift; sourceTree = "<group>"; };
@@ -471,6 +501,8 @@
 			isa = PBXGroup;
 			children = (
 				BF57DD1FF31EEA5EB79B5C85 /* HostedPresentTests.swift */,
+				BF57DD1FF31EEA5EB79B5C86 /* RouteLineHostedTests.swift */,
+				D4C700000000000000000002 /* RouteLineWaitTests.swift */,
 				B116FBD6AE12E277597B2128 /* AppHostWindow.swift */,
 				074867F2031BAEBB45C5CD20 /* AppHostFixture.swift */,
 				44A6BC725780F784F3DB50DC /* TransitionArrivalTests.swift */,
@@ -484,6 +516,19 @@
 				D4C200000000000000000002 /* OutsidePresentationChainTests.swift */,
 				5F9B2CE5B980E3490ED986CD /* RevoltUISystemBoundaryTests.swift */,
 				84347F504E48A81975A64742 /* ChainDismissHopTests.swift */,
+				E1A1000000000000000000F1 /* TransitionQueueContractTests.swift */,
+				E1A1000000000000000000F3 /* Q16TransitionQueueHoleTests.swift */,
+				E1A1000000000000000000F5 /* Q16EntryPointHoleTests.swift */,
+				E1A1000000000000000000F7 /* Q16MiscHoleTests.swift */,
+				E1A1000000000000000000F9 /* R1CharacterizationTests.swift */,
+				E1A1000000000000000000FB /* R1StatsObserver.swift */,
+				E1A1000000000000000000FD /* R1InteractiveTransitionTests.swift */,
+				E1A100000000000000000100 /* R1CompletionContractTests.swift */,
+				E1A1000000000000000001F0 /* R1DoubleCloseTests.swift */,
+				E1A1000000000000000001F2 /* R16SignalSourceTests.swift */,
+				E1A1000000000000000002B0 /* R16ContainerCallbackTests.swift */,
+				E1A1000000000000000002A0 /* R18CloseSignalTests.swift */,
+				E1A1000000000000000002C0 /* Q2SelectTabGuardTests.swift */,
 			);
 			name = HostedTests;
 			path = HostedTests;
@@ -1103,6 +1148,8 @@
 			buildActionMask = 2147483647;
 			files = (
 				1B050E18E01B8A9E641AEDD1 /* HostedPresentTests.swift in Sources */,
+				1B050E18E01B8A9E641AEDD2 /* RouteLineHostedTests.swift in Sources */,
+				D4C700000000000000000001 /* RouteLineWaitTests.swift in Sources */,
 				32F445E565376AA86717CE0D /* AppHostWindow.swift in Sources */,
 				7F96F99F8ADCEEA869B26150 /* TestCoordinators.swift in Sources */,
 				EF03795222C1E7880C8A7DF3 /* AnyPresentationType+Animator.swift in Sources */,
@@ -1126,6 +1173,19 @@
 				D4C200000000000000000001 /* OutsidePresentationChainTests.swift in Sources */,
 				DF7DEFE289EA12122F126469 /* RevoltUISystemBoundaryTests.swift in Sources */,
 				B64A0267BFE23D2E908901A7 /* ChainDismissHopTests.swift in Sources */,
+				E1A1000000000000000000F2 /* TransitionQueueContractTests.swift in Sources */,
+				E1A1000000000000000000F4 /* Q16TransitionQueueHoleTests.swift in Sources */,
+				E1A1000000000000000000F6 /* Q16EntryPointHoleTests.swift in Sources */,
+				E1A1000000000000000000F8 /* Q16MiscHoleTests.swift in Sources */,
+				E1A1000000000000000000FA /* R1CharacterizationTests.swift in Sources */,
+				E1A1000000000000000000FC /* R1StatsObserver.swift in Sources */,
+				E1A1000000000000000000FE /* R1InteractiveTransitionTests.swift in Sources */,
+				E1A100000000000000000101 /* R1CompletionContractTests.swift in Sources */,
+				E1A1000000000000000001F1 /* R1DoubleCloseTests.swift in Sources */,
+				E1A1000000000000000001F3 /* R16SignalSourceTests.swift in Sources */,
+				E1A1000000000000000002B1 /* R16ContainerCallbackTests.swift in Sources */,
+				E1A1000000000000000002A1 /* R18CloseSignalTests.swift in Sources */,
+				E1A1000000000000000002C1 /* Q2SelectTabGuardTests.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -1368,6 +1428,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSPrincipalClass = R1StatsObserver;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.stinsen.StinsenHostedTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";
@@ -1403,6 +1464,7 @@
 				CLANG_ENABLE_OBJC_WEAK = NO;
 				CODE_SIGN_STYLE = Automatic;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_NSPrincipalClass = R1StatsObserver;
 				IPHONEOS_DEPLOYMENT_TARGET = 15.0;
 				PRODUCT_BUNDLE_IDENTIFIER = com.stinsen.StinsenHostedTests;
 				PRODUCT_NAME = "$(TARGET_NAME)";

@@ -190,12 +190,11 @@ final class NavigationStackTests: XCTestCase {
         XCTAssertFalse(stack.isInStack(\TestStackCoordinator.second))
     }
 
-    /// The `Int` API is deprecated but still shipped, and the testbed reads it.
+    /// `currentRoute(Int)` is deprecated but still shipped, and the testbed reads it.
     func testDeprecatedHashBasedQueriesStillAnswer() {
         coordinator.route(to: \.first)
 
         XCTAssertEqual(stack.currentRoute, (\TestStackCoordinator.first).hashValue)
-        XCTAssertTrue(stack.isInStack((\TestStackCoordinator.first).hashValue))
 
         coordinator.popToRoot()
         XCTAssertEqual(stack.currentRoute, -1)
@@ -277,14 +276,6 @@ final class TestStackCoordinator: NavigationCoordinatable {
 
 @MainActor
 class MockPresentationType: PresentationType {
-    func makePresented<T: NavigationCoordinatable>(
-        content: StackItemContent,
-        nextId: Int,
-        coordinator: T
-    ) -> ViewControllerPresented? {
-        return nil
-    }
-
     func makeViewController<Content: View>(content: Content) -> UIViewController {
         return UIHostingController(rootView: content)
     }

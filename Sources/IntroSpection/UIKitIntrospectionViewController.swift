@@ -32,8 +32,7 @@ struct UIKitIntrospectionViewController<TargetViewControllerType: UIViewControll
         viewController.accessibilityLabel = "IntrospectionUIViewController<\(TargetViewControllerType.self)>"
         viewController.view.accessibilityLabel = "IntrospectionUIView<\(TargetViewControllerType.self)>"
 
-        weak let coordinator = context.coordinator
-        viewController.handler = { _viewController in
+        viewController.handler = { [weak coordinator = context.coordinator] _viewController in
             self.findTargetView(_viewController, coordinator: coordinator)
         }
         return viewController

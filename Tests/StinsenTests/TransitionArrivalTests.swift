@@ -116,8 +116,9 @@ final class TransitionArrivalTests: XCTestCase {
         let coordinator = makeCoordinator()
         let fixture = NavlessFixture(coordinator: coordinator)
         var dismissed = 0
+        let dismissedRan = expectation(description: "dismissed: the route's onDismiss ran")
 
-        coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1 })
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: { dismissed += 1; if dismissed == 1 { dismissedRan.fulfill() } })
 
         // Inside the call, and on the same call stack after it: nothing has been taken back.
         XCTAssertEqual(dismissed, 0, "route(...) returned before anything was torn down")
@@ -125,7 +126,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertTrue(coordinator.failures.isEmpty)
         XCTAssertTrue(asserted.isEmpty)
 
-        fixture.settle(until: { dismissed == 1 })
+        wait(for: [dismissedRan], timeout: 3)
 
         XCTAssertEqual(dismissed, 1, "onDismiss ran, and without waiting for the timeout")
         XCTAssertEqual(coordinator.stack.value.count, 0, "the record is gone")
@@ -136,7 +137,10 @@ final class TransitionArrivalTests: XCTestCase {
                       "and it says what to do about it: \(asserted.first ?? "")")
 
         // Not a second time, whichever path comes along next.
-        fixture.settle(0.3)
+        // No navigation container to arrive on, so the route behind the failed one is a modal, and the anchor
+        // presenting it is what shows it went up (a bare host never reports the present as over).
+        coordinator.route(.modal, to: Text("sentinel"))
+        awaitObserved("the sentinel modal is put up behind the failed route", timeout: 3, until: { fixture.base.presentedViewController != nil })
         coordinator.host.reconcile()
         XCTAssertEqual(dismissed, 1, "exactly once")
         XCTAssertEqual(coordinator.failures.count, 1)
@@ -152,10 +156,11 @@ final class TransitionArrivalTests: XCTestCase {
         DeferredMisuseReportLifetime.register(coordinator.host)
         let fixture = NavlessFixture(coordinator: coordinator)
         var flowDismissed = 0
+        let flowDismissedRan = expectation(description: "flowDismissed: the route's onDismiss ran")
         var stepDismissed = 0
 
         let flow = try XCTUnwrap(
-            coordinator.route(to: \.childCoordinator, onDismiss: { flowDismissed += 1 })
+            coordinator.route(to: \.childCoordinator, onDismiss: { flowDismissed += 1; if flowDismissed == 1 { flowDismissedRan.fulfill() } })
                 .unwrap(TestChildCoordinator.self)
         )
         flow.route(.push, to: Text("step2"), onDismiss: { stepDismissed += 1 })
@@ -164,14 +169,17 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(flow.stack.value.count, 1, "the chained route is on the child's books")
         XCTAssertEqual(stepDismissed, 0)
 
-        fixture.settle(until: { flowDismissed == 1 })
+        wait(for: [flowDismissedRan], timeout: 3)
 
         XCTAssertEqual(flowDismissed, 1)
         XCTAssertEqual(stepDismissed, 1, "the cascade took the route chained onto the returned child")
         XCTAssertEqual(flow.stack.value.count, 0)
         XCTAssertNil(flow.parent, "no parent left on a child nobody holds")
 
-        fixture.settle(0.3)
+        // No navigation container to arrive on, so the route behind the failed one is a modal, and the anchor
+        // presenting it is what shows it went up (a bare host never reports the present as over).
+        coordinator.route(.modal, to: Text("sentinel"))
+        awaitObserved("the sentinel modal is put up behind the failed route", timeout: 3, until: { fixture.base.presentedViewController != nil })
         flow.host.reconcile()
         coordinator.host.reconcile()
         XCTAssertEqual(flowDismissed, 1, "exactly once")
@@ -187,8 +195,12 @@ final class TransitionArrivalTests: XCTestCase {
         PresentationMisuse.assertHandler = { _ in events.append("report") }
         coordinator.didFail = { events.append("screenDidFailToAppear") }
 
-        coordinator.route(.push, to: Text("nowhere"), onDismiss: { events.append("onDismiss") })
-        fixture.settle(until: { events.contains("onDismiss") })
+        let dismissRan = expectation(description: "onDismiss ran")
+        coordinator.route(.push, to: Text("nowhere"), onDismiss: {
+            events.append("onDismiss")
+            dismissRan.fulfill()
+        })
+        wait(for: [dismissRan], timeout: 3)
 
         XCTAssertEqual(events, ["report", "screenDidFailToAppear", "onDismiss"])
     }
@@ -202,6 +214,9 @@ final class TransitionArrivalTests: XCTestCase {
         let fixture = NavlessFixture(coordinator: coordinator)
         var attempts = 0
         var reportsSeenAtAttempt: [Int] = []
+        let threeFailures = expectation(description: "three attempts are told they failed")
+        threeFailures.expectedFulfillmentCount = 3
+        coordinator.didFail = { threeFailures.fulfill() }
 
         func attempt() {
             attempts += 1
@@ -214,7 +229,7 @@ final class TransitionArrivalTests: XCTestCase {
 
         XCTAssertEqual(attempts, 1, "the first failure was not carried out inside route(...)")
 
-        fixture.settle(until: { coordinator.failures.count == 3 })
+        wait(for: [threeFailures], timeout: 3)
 
         XCTAssertEqual(attempts, 3)
         XCTAssertEqual(coordinator.failures.count, 3)
@@ -237,7 +252,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(dismissed, 1, "the unwind dismissed it")
 
         coordinator.route(.modal, to: Text("after"))
-        fixture.settle(until: { fixture.base.presentedViewController != nil })
+        awaitObserved("fixture.base.presentedViewController != nil", timeout: 3, until: { fixture.base.presentedViewController != nil })
 
         XCTAssertNotNil(fixture.base.presentedViewController, "the queue was released")
         XCTAssertEqual(dismissed, 1, "exactly once")
@@ -256,7 +271,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.count, 2, "both recorded with nowhere to go yet")
 
         let fixture = NavlessFixture(coordinator: coordinator)
-        fixture.settle(until: { fixture.base.presentedViewController != nil })
+        awaitObserved("fixture.base.presentedViewController != nil", timeout: 3, until: { fixture.base.presentedViewController != nil })
 
         XCTAssertNotNil(fixture.base.presentedViewController, "the second one was presented")
         XCTAssertEqual(firstDismissed, 1)
@@ -294,6 +309,8 @@ final class TransitionArrivalTests: XCTestCase {
         let fixture = HostFixture(coordinator: coordinator)
         var dismissed = 0
         let started = Date()
+        let failed = expectation(description: "the route is told it failed")
+        coordinator.didFail = { failed.fulfill() }
 
         // Inside a pool of its own, as the caller of a real navigation is: a run loop turn
         // drains its pool, and this test body is not one.
@@ -303,7 +320,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.count, 1, "not judged on the same call stack: it may be late")
         coordinator.route(.push, to: Text("next"))
 
-        fixture.settle(until: { !coordinator.failures.isEmpty }, timeout: 1.5)
+        wait(for: [failed], timeout: 1.5)
 
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.notOnScreenAfterPresent])
         XCTAssertLessThan(Date().timeIntervalSince(started), NavigationHost.transitionTimeout,
@@ -312,7 +329,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(asserted.count, 1, "one report")
         XCTAssertEqual(observed.count, 1)
 
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 }, timeout: 1.5)
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 2", until: { fixture.navigation.viewControllers.count == 2 }, timeout: 1.5)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2, "and the next route went up")
         XCTAssertEqual(coordinator.stack.value.count, 1, "only the next route is left")
     }
@@ -324,16 +341,21 @@ final class TransitionArrivalTests: XCTestCase {
         let fixture = HostFixture(coordinator: coordinator)
         coordinator.host.transitionTimeoutForTesting = 0.5
         var dismissed = 0
+        let failed = expectation(description: "the route is told it timed out")
+        coordinator.didFail = { failed.fulfill() }
 
         coordinator.route(doesNothing, to: UIViewController(), onDismiss: { dismissed += 1 })
 
-        fixture.settle(0.2)
+        // 0.2 s is under the 0.5 s timeout set above: the window is the claim, "not failed yet".
+        fixture.awaitNothingMoreObserved("the route was failed before its shortened timeout ran out", for: 0.2) {
+            !coordinator.failures.isEmpty || dismissed != 0 || coordinator.stack.value.count != 1
+        }
         XCTAssertEqual(coordinator.stack.value.count, 1, "still waiting: it might be late")
         XCTAssertTrue(coordinator.stack.value.first?.state == .presenting)
         XCTAssertTrue(coordinator.failures.isEmpty)
         XCTAssertEqual(dismissed, 0)
 
-        fixture.settle(until: { !coordinator.failures.isEmpty }, timeout: 2)
+        wait(for: [failed], timeout: 2)
 
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.timedOut])
         XCTAssertEqual(dismissed, 1, "exactly once")
@@ -353,7 +375,7 @@ final class TransitionArrivalTests: XCTestCase {
         coordinator.route(.push, to: Text("next"))
         XCTAssertEqual(coordinator.stack.value.count, 2)
 
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 }, timeout: 2)
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 2", until: { fixture.navigation.viewControllers.count == 2 }, timeout: 2)
 
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2, "base + the route behind the failed one")
         XCTAssertEqual(coordinator.failures.count, 1)
@@ -371,6 +393,7 @@ final class TransitionArrivalTests: XCTestCase {
         let pushesLate = AnyPresentationType(
             make: { content, _ -> UIViewController in UIHostingController(rootView: content) },
             present: { parent, viewController in
+                // A delayed producer: the delay is the condition (later than the 0.3 s timeout above).
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) {
                     parent.navigationController?.pushViewController(viewController, animated: false)
                 }
@@ -378,12 +401,20 @@ final class TransitionArrivalTests: XCTestCase {
             dismiss: { _ in }
         )
 
+        let failed = expectation(description: "the route is told it timed out")
+        coordinator.didFail = { failed.fulfill() }
         coordinator.route(pushesLate, to: late)
-        fixture.settle(until: { !coordinator.failures.isEmpty }, timeout: 2)
+        wait(for: [failed], timeout: 2)
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.timedOut])
 
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 }, timeout: 2)
-        fixture.settle(0.2)
+        // The host gave the route up at 0.3 s; the screen is pushed by the delayed producer at 0.8 s, so there is
+        // no host transition to wait for.
+        fixture.awaitObserved("the late screen is pushed", timeout: 2, until: { fixture.navigation.viewControllers.count == 2 })
+        fixture.awaitNothingMoreObserved("the late screen was reported as the failed route, or the stack changed", for: 0.2) {
+            coordinator.appeared.contains { $0 === late }
+                || fixture.navigation.viewControllers.count != 2
+                || coordinator.stack.value.count != 1
+        }
 
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2, "it did arrive, late")
         XCTAssertFalse(coordinator.appeared.contains { $0 === late }, "and is not reported as the route that failed")
@@ -391,7 +422,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertNil(coordinator.stack.currentRouteKey)
 
         coordinator.popLast()
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 1 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 1", until: { fixture.navigation.viewControllers.count == 1 }, timeout: 3)
 
         XCTAssertEqual(fixture.navigation.viewControllers.count, 1, "and the coordinator can close it")
     }
@@ -415,8 +446,11 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertTrue(coordinator.stack.value.first?.state == .presenting, "not there yet, not failed either")
         XCTAssertTrue(coordinator.failures.isEmpty)
 
-        fixture.settle(until: { coordinator.stack.value.first?.state == .live }, timeout: 2)
-        fixture.settle(0.8)   // past the shortened timeout
+        fixture.awaitHostIdle(of: [coordinator.host], "coordinator.stack.value.first?.state == .live", until: { coordinator.stack.value.first?.state == .live }, timeout: 2)
+        // 0.8 s is past the 0.6 s timeout set above: the window is the claim, "still not failed after it".
+        fixture.awaitNothingMoreObserved("the late presentation was failed after all", for: 0.8) {
+            !coordinator.failures.isEmpty || coordinator.stack.value.first?.state != .live || dismissed != 0
+        }
 
         XCTAssertTrue(coordinator.stack.value.first?.state == .live)
         XCTAssertTrue(coordinator.failures.isEmpty)
@@ -441,6 +475,7 @@ final class TransitionArrivalTests: XCTestCase {
                 parent.addChild(container)
                 parent.view.addSubview(container.view)
                 container.didMove(toParent: parent)
+                // A delayed producer: the screen comes up after the first look, before the 0.4 s watchdog.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
                     container.addChild(viewController)
                     container.view.addSubview(viewController.view)
@@ -452,7 +487,7 @@ final class TransitionArrivalTests: XCTestCase {
         coordinator.route(intoSilentContainer, to: Text("silent"))
         coordinator.route(.push, to: Text("behind it"))
 
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 2 }, timeout: 2)
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 2", until: { fixture.navigation.viewControllers.count == 2 }, timeout: 2)
 
         XCTAssertNotNil(attached?.parent)
         XCTAssertEqual(fixture.navigation.viewControllers.count, 2, "the queue went on after the watchdog")
@@ -471,8 +506,10 @@ final class TransitionArrivalTests: XCTestCase {
         let fixture = NavlessFixture(coordinator: coordinator)
         defer { withExtendedLifetime(fixture) {} }
 
+        let failed = expectation(description: "the route is told it failed")
+        coordinator.didFail = { failed.fulfill() }
         coordinator.route(.push, to: Text("nowhere"))
-        fixture.settle(until: { !coordinator.failures.isEmpty })
+        wait(for: [failed], timeout: 3)
 
         XCTAssertEqual(observed.count, 1, "the log path was taken")
         XCTAssertTrue(observed.first?.contains("failed to appear") == true)
@@ -489,7 +526,7 @@ final class TransitionArrivalTests: XCTestCase {
         defer { withExtendedLifetime(fixture) {} }
 
         coordinator.route(.push, to: Text("nowhere"))
-        fixture.settle(until: { observed.count == 1 })
+        awaitObserved("observed.count == 1", timeout: 3, until: { self.observed.count == 1 })
 
         XCTAssertEqual(coordinator.stack.value.count, 0)
         XCTAssertEqual(observed.count, 1)
@@ -516,7 +553,7 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.map(\.state), [.live, .pending],
                        "the first arrived on return; the second is waiting its turn")
 
-        fixture.settle(until: { fixture.navigation.viewControllers.count == 3 })
+        fixture.awaitHostIdle(of: [coordinator.host], "fixture.navigation.viewControllers.count == 3", until: { fixture.navigation.viewControllers.count == 3 }, timeout: 3)
 
         XCTAssertEqual(fixture.navigation.viewControllers.count, 3, "and the second follows")
         XCTAssertTrue(coordinator.failures.isEmpty)
@@ -540,7 +577,7 @@ final class TransitionArrivalTests: XCTestCase {
         return (window, navigation, base)
     }
 
-    /// `scheduleRetry()` bounds how long a `.busy` context holds queued routes. Once the
+    /// `armBusyDeadline()` bounds how long a `.busy` context holds queued routes. Once the
     /// timeout expires, pending routes fail with `.timedOut` (logged, not DEBUG-asserted),
     /// run `onDismiss` once each, and clear the stack so a subsequent push lands once the
     /// context stops being busy.
@@ -555,16 +592,16 @@ final class TransitionArrivalTests: XCTestCase {
 
         var firstDismissed = 0
         var secondDismissed = 0
+        let bothFailed = expectation(description: "both pending routes fail with .timedOut")
+        bothFailed.expectedFulfillmentCount = 2
+        coordinator.didFail = { bothFailed.fulfill() }
         coordinator.route(.push, to: Text("pending 1"), onDismiss: { firstDismissed += 1 })
         coordinator.route(.push, to: Text("pending 2"), onDismiss: { secondDismissed += 1 })
 
         XCTAssertEqual(coordinator.stack.value.count, 2)
         XCTAssertTrue(coordinator.failures.isEmpty)
 
-        let deadline = Date().addingTimeInterval(2)
-        while coordinator.failures.count < 2, Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
+        wait(for: [bothFailed], timeout: 2)
 
         XCTAssertEqual(coordinator.failures.map { $0.reason }, [.timedOut, .timedOut])
         XCTAssertEqual(firstDismissed, 1)
@@ -573,21 +610,26 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(observed.count, 2)
         XCTAssertTrue(asserted.isEmpty)
 
-        busy.base.simulatedBusy = false
+        busy.base.endSimulatedBusy()
         let nextScreen = UIViewController()
         coordinator.route(.push, to: nextScreen)
 
-        let pushDeadline = Date().addingTimeInterval(2)
-        while (busy.navigation.viewControllers.count < 2 || coordinator.stack.value.first?.state != .live),
-              Date() < pushDeadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        awaitHostIdle(of: [coordinator.host], "the route pushed once the context stopped being busy", until: {
+            busy.navigation.viewControllers.count >= 2 && coordinator.stack.value.first?.state == .live
+        }, timeout: 2)
 
         XCTAssertEqual(busy.navigation.viewControllers.count, 2)
         XCTAssertTrue(busy.navigation.viewControllers.last === nextScreen)
         XCTAssertEqual(coordinator.stack.value.count, 1)
         XCTAssertEqual(coordinator.stack.value.first?.state, .live)
+
+        // A route behind it: once it has arrived, nothing the earlier ones set off is still to come.
+        coordinator.route(.push, to: UIViewController())
+        if let sentinel = coordinator.stack.value.last {
+            awaitArrival(of: sentinel.id, on: coordinator.host, "the sentinel route arrives behind the pushed screen", timeout: 3)
+        } else {
+            XCTFail("the sentinel route was not recorded")
+        }
         XCTAssertEqual(coordinator.failures.count, 2)
         XCTAssertTrue(asserted.isEmpty)
     }
@@ -613,7 +655,10 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(cancelledDismissed, 1)
         XCTAssertTrue(coordinator.stack.value.isEmpty)
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+        // 0.3 s is past the 0.2 s timeout set above: a stale deadline would have fired by now.
+        awaitNothingMoreObserved("a stale deadline failed a route after popToRoot", for: 0.3) {
+            !coordinator.failures.isEmpty
+        }
         XCTAssertTrue(coordinator.failures.isEmpty)
 
         let nextScreen = UIViewController()
@@ -622,17 +667,17 @@ final class TransitionArrivalTests: XCTestCase {
         XCTAssertEqual(coordinator.stack.value.count, 1)
         XCTAssertEqual(coordinator.stack.value.first?.state, .pending)
 
-        RunLoop.current.run(until: Date().addingTimeInterval(0.05))
+        awaitNothingMoreObserved("the new route failed against the stale deadline", for: 0.05) {
+            !coordinator.failures.isEmpty || coordinator.stack.value.count != 1
+        }
         XCTAssertTrue(coordinator.failures.isEmpty)
         XCTAssertEqual(coordinator.stack.value.count, 1)
 
-        busy.base.simulatedBusy = false
+        busy.base.endSimulatedBusy()
 
-        let pushDeadline = Date().addingTimeInterval(2)
-        while (busy.navigation.viewControllers.last !== nextScreen || coordinator.stack.value.first?.state != .live),
-              Date() < pushDeadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
+        awaitHostIdle(of: [coordinator.host], "the route pushed once the context stopped being busy", until: {
+            busy.navigation.viewControllers.last === nextScreen && coordinator.stack.value.first?.state == .live
+        }, timeout: 2)
 
         XCTAssertEqual(busy.navigation.viewControllers.count, 2)
         XCTAssertTrue(busy.navigation.viewControllers.last === nextScreen)
@@ -691,17 +736,6 @@ private final class NavlessFixture {
         coordinator.host.bind(base: base)
     }
 
-    func settle(_ duration: TimeInterval) {
-        RunLoop.current.run(until: Date().addingTimeInterval(duration))
-    }
-
-    func settle(until condition: () -> Bool, timeout: TimeInterval = 3) {
-        let deadline = Date().addingTimeInterval(timeout)
-        while !condition(), Date() < deadline {
-            RunLoop.current.run(until: Date().addingTimeInterval(0.02))
-        }
-    }
-
     deinit {
         window.isHidden = true
     }
@@ -714,7 +748,19 @@ private final class SilentContainer: UIViewController {
 private final class BusyControlViewController: UIViewController {
     var simulatedBusy = false
 
-    override var isBeingDismissed: Bool {
-        simulatedBusy || super.isBeingDismissed
+    override var isBeingPresented: Bool {
+        simulatedBusy || super.isBeingPresented
+    }
+
+    /// Ends the busy the way UIKit ends a presentation that has no coordinator: the screen
+    /// finishes appearing, so it gets `viewDidAppear` (and its lifecycle probe hears it).
+    /// The screen is first taken out of the appeared state, because UIKit sends no
+    /// `viewDidAppear` to one that already is.
+    func endSimulatedBusy() {
+        beginAppearanceTransition(false, animated: false)
+        endAppearanceTransition()
+        simulatedBusy = false
+        beginAppearanceTransition(true, animated: false)
+        endAppearanceTransition()
     }
 }

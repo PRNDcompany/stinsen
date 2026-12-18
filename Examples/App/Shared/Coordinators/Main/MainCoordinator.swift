@@ -75,7 +75,7 @@ final class MainCoordinator: NavigationCoordinatable {
         do {
             switch try DeepLink(url: url, todosStore: coordinator.todosStore) {
             case .todo(let id):
-                coordinator
+                try coordinator
                     .focusFirst(\.todos)
                     .child
                     .route(to: \.todo, id)

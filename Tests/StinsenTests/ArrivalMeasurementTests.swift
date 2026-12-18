@@ -50,9 +50,15 @@ final class ArrivalMeasurementTests: XCTestCase {
             return [("completionRegistered", "n/a"), ("completionFired", "n/a")]
         }
         var fired = false
+        let completed = expectation(description: "UIKit calls the completion registered on the transition coordinator")
         let start = Date()
-        let registered = coordinator.animate(alongsideTransition: nil) { _ in fired = true }
-        fixture.settle(until: { fired }, timeout: 2)
+        let registered = coordinator.animate(alongsideTransition: nil) { _ in
+            fired = true
+            completed.fulfill()
+        }
+        // The completion not coming is a result here ("never(2s)"), not a failure, so the wait is the
+        // waiter's own and its outcome is read from `fired`.
+        _ = XCTWaiter().wait(for: [completed], timeout: 2)
         let elapsed = fired ? String(format: "%.3fs", Date().timeIntervalSince(start)) : "never(2s)"
         return [
             ("completionRegistered", "\(registered)"),
@@ -84,7 +90,7 @@ final class ArrivalMeasurementTests: XCTestCase {
         facts += measureCompletion(of: screenCoordinator ?? navCoordinator, fixture: fixture)
         record("push-animated", facts)
 
-        fixture.settle(until: { fixture.navigation.transitionCoordinator == nil && screen.viewIfLoaded?.window != nil })
+        fixture.awaitObserved("fixture.navigation.transitionCoordinator == nil && screen.viewIf ...", timeout: 3, until: { fixture.navigation.transitionCoordinator == nil && screen.viewIfLoaded?.window != nil })
         XCTAssertTrue(fixture.navigation.viewControllers.contains { $0 === screen }, "the push lands either way")
     }
 
@@ -100,7 +106,7 @@ final class ArrivalMeasurementTests: XCTestCase {
         fixture.navigation.pushViewController(second, animated: true)
 
         let immediately = fixture.navigation.viewControllers.count
-        fixture.settle(until: { fixture.navigation.transitionCoordinator == nil && second.viewIfLoaded?.window != nil })
+        fixture.awaitObserved("fixture.navigation.transitionCoordinator == nil && second.viewIf ...", timeout: 3, until: { fixture.navigation.transitionCoordinator == nil && second.viewIfLoaded?.window != nil })
         record("second-push-same-turn", [
             ("countRightAfter", "\(immediately)"),
             ("countAfterSettle", "\(fixture.navigation.viewControllers.count)"),
@@ -151,7 +157,9 @@ final class ArrivalMeasurementTests: XCTestCase {
         facts += measureCompletion(of: screenCoordinator ?? presenterCoordinator, fixture: fixture)
         record("present-animated", facts)
 
-        fixture.settle(until: { screen.viewIfLoaded?.window != nil && !screen.isBeingPresented })
+        // A bare XCTest host may never report the present as over, so running out the ceiling is not a failure
+        // here; the assertion below says what has to hold either way.
+        awaitObserved("the presented screen is in a window and no longer being presented", timeout: 3, failsOnTimeout: false, until: { screen.viewIfLoaded?.window != nil && !screen.isBeingPresented })
         XCTAssertTrue(fixture.base.presentedViewController === screen, "the presentation lands either way")
     }
 
@@ -167,7 +175,11 @@ final class ArrivalMeasurementTests: XCTestCase {
         let originalHandler = PresentationMisuse.assertHandler
         DeferredMisuseReportLifetime.begin()
         var reportDelivered = false
-        PresentationMisuse.assertHandler = { _ in reportDelivered = true }
+        let reportSeen = expectation(description: "the misuse report was delivered")
+        PresentationMisuse.assertHandler = { _ in
+            reportDelivered = true
+            reportSeen.fulfill()
+        }
         defer {
             DeferredMisuseReportLifetime.end()
             PresentationMisuse.assertHandler = originalHandler
@@ -187,10 +199,12 @@ final class ArrivalMeasurementTests: XCTestCase {
         let rightAfter = coordinator.stack.value.first?.viewController != nil
 
         var afterOneTurn: Bool?
+        let turnPassed = expectation(description: "one run loop turn passed")
         DispatchQueue.main.async {
             afterOneTurn = coordinator.stack.value.first?.viewController != nil
+            turnPassed.fulfill()
         }
-        fixture.settle(until: { afterOneTurn != nil && reportDelivered }, timeout: 1)
+        wait(for: [turnPassed, reportSeen], timeout: 1)
 
         record("nothing-shown-viewController-alive", [
             ("rightAfterReturn", "\(rightAfter)"),

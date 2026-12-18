@@ -48,6 +48,14 @@ struct NavigationCoordinatableView<T: NavigationCoordinatable>: View {
                     coordinator.host.bind(base: $0)
                 })
             ))
+            // This is the `view()` entry: no `CoordinatorNavigationViewController` runs a
+            // containment transition here, so nothing else empties the slot an animated
+            // switch left, and its item would keep the outgoing coordinator alive until the
+            // next switch overwrote it. The renderer reads only the active slot, and
+            // SwiftUI keeps the outgoing view value itself for its removal transition.
+            .onChange(of: root.activeSlotIndex) { _ in
+                root.releaseInactiveSlot()
+            }
     }
 
     init(coordinator: T) {
@@ -84,6 +92,14 @@ struct NavigationRootView<T: NavigationCoordinatable>: View {
             slotView
         }
         .onAppear {
+            // Released by its parent: the close was carried out, only the screen is still
+            // on its way off. Neither the flag nor the parent is this view's to restore.
+            if coordinator.stack.parent == nil && coordinator.stack.hasHadParent { return }
+            // Shown again: a close asked for before this rendering has nothing left to
+            // protect. A forward that reached no one (a wrapper with no parent yet, a proxy
+            // with nothing to close) cannot report that, and a parent that stayed the same
+            // would not clear the flag either.
+            coordinator.stack.dismissalRequested = false
             guard coordinator.stack.parent == nil else { return }
             context.dismissProxy.dismissAction = dismissAction
             // `host`는 지금(onAppear 시점)이 아니라 나중에 실제로 dismiss가 호출되는
@@ -136,14 +152,27 @@ final class DismissProxy: ChildDismissable {
             return
         }
         dismissAction?()
-        action?()
+        guard let action else { return }
+        // SwiftUI says when it dismissed, not when the dismissal ended, so this is an
+        // approximation: a turn after asking, and once the UIKit transition under this
+        // coordinator's anchor, if there is one, has ended.
+        NavigationHost.afterSettles(
+            watching: { [weak host] in
+                host?.base?.transitionCoordinator ?? host?.base?.navigationController?.transitionCoordinator
+            },
+            then: action
+        )
     }
 
     /// Uses the bound anchor before SwiftUI's `onAppear` installs a proxy, including
     /// `viewController()`, which has no SwiftUI lifecycle callback. A coordinator embedded
     /// inside an app-owned presented hosting controller shares that controller's boundary;
     /// the caller cannot yet distinguish it from owning the whole presentation.
-    static func dismissFromBoundHost(_ host: NavigationHost, action: (() -> Void)?) -> Bool {
+    static func dismissFromBoundHost(
+        _ host: NavigationHost,
+        context: PresentationContext = PresentationContext(),
+        action: (() -> Void)?
+    ) -> Bool {
         guard let base = host.base else { return false }
 
         if let navigationController = base.navigationController {
@@ -153,18 +182,18 @@ final class DismissProxy: ChildDismissable {
             }
             if index > 0 {
                 navigationController.popToViewController(
-                    navigationController.viewControllers[index - 1], animated: true
+                    navigationController.viewControllers[index - 1], animated: context.animated
                 )
-                action?()
+                afterPop(of: navigationController, action)
                 return true
             }
             if let (outerNav, previous) = enclosingNavigationPopTarget(for: navigationController) {
-                outerNav.popToViewController(previous, animated: true)
-                action?()
+                outerNav.popToViewController(previous, animated: context.animated)
+                afterPop(of: outerNav, action)
                 return true
             }
             if let presenting = navigationController.presentingViewController {
-                presenting.dismiss(animated: true, completion: action)
+                presenting.dismiss(animated: context.animated, completion: action)
                 return true
             }
             return false
@@ -175,12 +204,27 @@ final class DismissProxy: ChildDismissable {
         var current: UIViewController? = base
         while let controller = current {
             if let presenting = controller.presentingViewController {
-                presenting.dismiss(animated: true, completion: action)
+                presenting.dismiss(animated: context.animated, completion: action)
                 return true
             }
             current = controller.parent
         }
         return false
+    }
+
+    /// Runs `action` once the pop just asked of `navigationController` has finished: when the
+    /// transition that pop started completes (finished or cancelled), or a run loop turn later
+    /// when it started none (not animated) or its coordinator will not take a completion.
+    private static func afterPop(of navigationController: UINavigationController, _ action: (() -> Void)?) {
+        guard let action else { return }
+        // Never before the call returns: a pop that started no transition runs it a turn later.
+        guard let transition = navigationController.transitionCoordinator else {
+            DispatchQueue.main.async { action() }
+            return
+        }
+        if !transition.animate(alongsideTransition: nil, completion: { _ in action() }) {
+            DispatchQueue.main.async { action() }
+        }
     }
 
     /// Returns the enclosing navigation controller and preceding stack entry when

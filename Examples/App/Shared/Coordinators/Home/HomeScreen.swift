@@ -3,7 +3,7 @@ import SwiftUI
 import Stinsen
 
 struct HomeScreen: View {
-    @EnvironmentObject private var authenticatedRouter: AuthenticatedCoordinator.Router
+    private let authenticatedRouter: TabRouter<AuthenticatedCoordinator>
     @ObservedObject private var todosStore: TodosStore
 
     var body: some View {
@@ -15,7 +15,7 @@ struct HomeScreen: View {
                 VStack {
                     ForEach(todosStore.favorites) { todo in
                         Button(todo.name) {
-                            authenticatedRouter
+                            _ = try? authenticatedRouter
                                 .focusFirst(\.todos)
                                 .child
                                 .popToRoot()
@@ -29,14 +29,16 @@ struct HomeScreen: View {
         .navigationTitle(with: "Home")
     }
     
-    init(todosStore: TodosStore) {
+    init(todosStore: TodosStore, authenticatedRouter: TabRouter<AuthenticatedCoordinator>) {
         self.todosStore = todosStore
+        self.authenticatedRouter = authenticatedRouter
     }
 }
 
 struct HomeScreen_Previews: PreviewProvider {
     static var previews: some View {
-        HomeScreen(todosStore: TodosStore(user: User(username: "user@example.com", accessToken: UUID().uuidString)))
+        let user = User(username: "user@example.com", accessToken: UUID().uuidString)
+        HomeScreen(todosStore: TodosStore(user: user), authenticatedRouter: TabRouter(coordinator: AuthenticatedCoordinator(user: user)))
     }
 }
 

@@ -10,8 +10,8 @@ import Foundation
 ///
 /// ### This is a declaration, not a fact
 ///
-/// The initialisers take `kind` as a parameter, so it says what the presentation's author
-/// *meant*, and an app's presentation may declare `.push` while doing something else
+/// A conforming `PresentationType` returns `kind` itself, so it says what the presentation's
+/// author *meant*, and an app's presentation may declare `.push` while doing something else
 /// entirely. That makes it fit for exactly one job:
 ///
 /// **Diagnostics.** A `.push` with no `UINavigationController` in scope is a real mistake,
@@ -32,7 +32,7 @@ import Foundation
 ///   while custom ones need an attachment check. They do not — "is this view controller
 ///   still attached to anything" is correct for every kind.
 ///
-/// Existing `AnyPresentationType` initialisers default to `.custom`, so app code that
+/// `AnyPresentationType`'s closure initialisers build `.custom` presentations, so app code that
 /// builds its own presentations keeps compiling and keeps working.
 public enum PresentationKind: Hashable, Sendable {
     case push

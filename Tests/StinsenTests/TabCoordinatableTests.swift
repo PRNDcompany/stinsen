@@ -69,19 +69,26 @@ final class TabCoordinatableTests: XCTestCase {
         })
         coordinator.addTab(Text("Tab 2"), tabItem: { _ in Text("T2") })
 
-        // Select same tab again → isRepeat = true
+        // Changed with Q1.6c-TAB: choosing a tab from code is not a user tap (as in UIKit), so
+        // onTapped is reached through the user's path, `userSelectedTab`, and not `selectTab`.
         coordinator.selectTab(0)
-        XCTAssertEqual(tappedRepeat, true)
-
-        // Select different tab → isRepeat = false
         coordinator.selectTab(1)
         coordinator.selectTab(0)
+        XCTAssertNil(tappedRepeat)
+
+        // User taps the same tab again → isRepeat = true
+        coordinator.child.userSelectedTab(0)
+        XCTAssertEqual(tappedRepeat, true)
+
+        // User taps a different tab → isRepeat = false
+        coordinator.child.userSelectedTab(1)
+        coordinator.child.userSelectedTab(0)
         XCTAssertEqual(tappedRepeat, false)
     }
 
     // MARK: - TabChild Tests
 
-    func testTabChildActiveTabDidSetTriggersOnTapped() {
+    func testTabChildUserSelectionTriggersOnTapped_codeAssignmentDoesNot() {
         let child = TabChild(activeTab: 0)
         var tappedCount = 0
 
@@ -103,8 +110,29 @@ final class TabCoordinatableTests: XCTestCase {
         ]
         child.activeItem = child.allItems[0]
 
+        // Changed with Q1.6c-TAB: assigning activeTab from code is not a user tap; only
+        // userSelectedTab (the tab bar's path) announces to onTapped.
         child.activeTab = 1
+        XCTAssertEqual(tappedCount, 0)
+
+        child.userSelectedTab(0)
         XCTAssertEqual(tappedCount, 1)
+    }
+
+    func testTabFocusFirst_tabNotInItems_throwsRouteNotFound() {
+        let coordinator = FocusTabsCoordinator()
+        coordinator.setupAllTabs()
+        XCTAssertEqual(coordinator.child.allItems.count, 2)
+        coordinator.selectTab(1)
+
+        // `third` is declared on the coordinator but is not one of its `startingItems`.
+        XCTAssertThrowsError(try coordinator.focusFirst(\.third)) { error in
+            XCTAssertEqual(error as? FocusError, .routeNotFound)
+        }
+        XCTAssertEqual(coordinator.child.activeTab, 1, "a route that is not a tab leaves the selection where it was")
+
+        XCTAssertNoThrow(try coordinator.focusFirst(\.first))
+        XCTAssertEqual(coordinator.child.activeTab, 0)
     }
 
     func testTabChildAllItemViewsReturnsNilWhenNoItems() {
@@ -163,9 +191,11 @@ final class TabCoordinatableTests: XCTestCase {
             weakCoordinator = WeakObject(coordinator)
             weakTabs = coordinator.tabbedCoordinators.map { WeakObject($0) }
 
-            coordinator.selectTab(1)
-            coordinator.selectTab(0)
-            coordinator.selectTab(0)
+            // Changed with Q1.6c-TAB: onTapped is reached by user taps only, so the taps that
+            // exercise the closures (and what they capture) are the user's, not selectTab's.
+            coordinator.child.userSelectedTab(1)
+            coordinator.child.userSelectedTab(0)
+            coordinator.child.userSelectedTab(0)
 
             // Guards against a test that taps nothing and passes for the wrong reason.
             XCTAssertEqual(coordinator.taps, [false, false, true])
@@ -219,6 +249,57 @@ final class TabCoordinatableTests: XCTestCase {
         XCTAssertNil(weakCoordinator.object)
         XCTAssertNil(weakTab.object)
     }
+
+    // MARK: - A tab's child asking the tab to close it (R1.4c, Q5)
+
+    /// A tab coordinator cannot close the screens it shows. That used to be a `fatalError`; it is
+    /// now a misuse report that closes nothing, runs no `action`, and takes back the "close was
+    /// asked for" mark, so the same child asking again gets the same answer and not "already
+    /// closed".
+    ///
+    /// The library does not make a tab the parent of the coordinators it shows, so the test sets
+    /// it, as an app would that wanted this path.
+    func testTabChildDismissCoordinator_isReportedAsMisuse_neverRunsAction_andAsksAgainTheSameWay() {
+        let originalHandler = PresentationMisuse.assertHandler
+        let originalObserver = PresentationMisuse.observer
+        var asserted: [String] = []
+        var observed: [String] = []
+        PresentationMisuse.assertHandler = { asserted.append($0) }
+        PresentationMisuse.observer = { observed.append($0) }
+        defer {
+            PresentationMisuse.assertHandler = originalHandler
+            PresentationMisuse.observer = originalObserver
+        }
+
+        let tab = CoordinatorTabsTestCoordinator()
+        tab.setupAllTabs()
+        guard let leaf = tab.tabbedCoordinators.first as? CoordinatorTabLeaf else {
+            return XCTFail("the first tab must be the coordinator the test closes")
+        }
+        leaf.parent = tab
+
+        var actions = 0
+        leaf.dismissCoordinator { actions += 1 }
+        XCTAssertEqual(actions, 0, "a refused close must not run the caller's action")
+        XCTAssertEqual(observed.count, 1, "the refusal is reported once")
+        XCTAssertEqual(asserted.count, 1, "and asserts in DEBUG, like any misuse")
+        XCTAssertFalse(leaf.stack.dismissalRequested, "nothing will close it, so it must not stay marked as asked to close")
+
+        leaf.dismissCoordinator { actions += 1 }
+        XCTAssertEqual(actions, 0)
+        XCTAssertEqual(observed.count, 2, "the second ask is refused the same way")
+        XCTAssertTrue(observed.allSatisfy { $0.contains("tab") && !$0.contains("already closed") },
+            "the second ask is not reported as a repeat of a close that happened")
+
+        // The refused ask lets go of the closure it was given.
+        weak var probe: CompletionProbe?
+        autoreleasepool {
+            let held = CompletionProbe()
+            probe = held
+            leaf.dismissCoordinator { _ = held }
+        }
+        XCTAssertNil(probe, "a refused close must not keep the caller's action alive")
+    }
 }
 
 // MARK: - Test Helpers
@@ -226,6 +307,20 @@ final class TabCoordinatableTests: XCTestCase {
 @MainActor
 final class ImperativeTabCoordinator: TabCoordinatable {
     let child = TabChild(activeTab: 0)
+}
+
+/// Three tabs declared, two of them in `startingItems`.
+@MainActor
+private final class FocusTabsCoordinator: TabCoordinatable {
+    var child = TabChild(startingItems: [\FocusTabsCoordinator.first, \FocusTabsCoordinator.second])
+
+    @Route(tabItem: makeTabItem) var first = makeView
+    @Route(tabItem: makeTabItem) var second = makeView
+    @Route(tabItem: makeTabItem) var third = makeView
+
+    func makeView() -> some View { EmptyView() }
+
+    @ViewBuilder func makeTabItem(isActive: Bool) -> some View { EmptyView() }
 }
 
 @MainActor

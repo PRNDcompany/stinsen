@@ -32,6 +32,9 @@ final class CoordinatorTabBarController: UITabBarController, ScreenLifecycleRepo
     /// Set while responding to the other side, so a change does not bounce back.
     private var isSyncing = false
 
+    /// Set while a selection change waits for the running transition.
+    private var isAwaitingTransition = false
+
     init(coordinator: any Coordinatable, child: TabChild) {
         self.coordinator = coordinator
         self.child = child
@@ -112,13 +115,34 @@ final class CoordinatorTabBarController: UITabBarController, ScreenLifecycleRepo
     }
 
     private func observeSelection() {
-        subscription = child.activeTabDidChange.sink { [weak self] index in
-            guard let self, !self.isSyncing else { return }
-            guard self.viewControllers?.indices.contains(index) == true else { return }
-            self.isSyncing = true
-            self.selectedIndex = index
-            self.isSyncing = false
+        subscription = child.activeTabDidChange.sink { [weak self] _ in
+            self?.syncSelection(afterRunning: true)
         }
+    }
+
+    /// Moves the bar to the model's tab, but not mid-transition: swapping the showing tab
+    /// out takes it out of the window and its push never reports `viewDidAppear` (measured:
+    /// only when shown again), which leaves the flow's queue waiting. So it waits for the
+    /// transition, then follows `activeTab` as it stands.
+    private func syncSelection(afterRunning mustWait: Bool) {
+        guard !isSyncing else { return }
+        if mustWait, !isAwaitingTransition, let running = selectedViewController?.transitionCoordinator {
+            let queued = running.animate(alongsideTransition: nil) { [weak self] _ in
+                // A turn later: the arrival is reported from inside this very completion.
+                DispatchQueue.main.async {
+                    self?.isAwaitingTransition = false
+                    self?.syncSelection(afterRunning: false)
+                }
+            }
+            isAwaitingTransition = queued
+        }
+        // While waiting, the completion above applies the latest `activeTab`.
+        guard !isAwaitingTransition else { return }
+        let index = child.activeTab
+        guard viewControllers?.indices.contains(index) == true else { return }
+        isSyncing = true
+        selectedIndex = index
+        isSyncing = false
     }
 }
 
@@ -129,7 +153,7 @@ extension CoordinatorTabBarController: UITabBarControllerDelegate {
         // Assigned unconditionally, including when it is already the active tab: that is
         // what makes "tapped the tab I am already on" observable, which is how a tab
         // coordinator is told to pop its flow back to the start.
-        child.activeTab = index
+        child.userSelectedTab(index)
         isSyncing = false
     }
 }

@@ -1,6 +1,7 @@
 import Foundation
 import SwiftUI
 
+@preconcurrency
 @MainActor
 public protocol PresentationType {
     /// How this presentation puts a screen on screen.
@@ -11,7 +12,6 @@ public protocol PresentationType {
     /// be misreported as `.custom`.
     var kind: PresentationKind { get }
 
-    func makePresented<T: NavigationCoordinatable>(content: StackItemContent, nextId: Int, coordinator: T) -> ViewControllerPresented?
     func makeViewController<Content: View>(content: Content) -> UIViewController
     func presented(parent: UIViewController, content: UIViewController, onAppeared: @escaping () -> Void, onDismissed: @escaping () -> Void)
     func dismissed(viewController: UIViewController)
